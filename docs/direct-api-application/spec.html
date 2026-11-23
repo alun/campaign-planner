@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Ожима Промо — спецификация приложения для API Яндекс Директа</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm; }
+  body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 10pt; color: #1d1d2b; line-height: 1.4; }
+  h1 { font-size: 19pt; margin: 0 0 2mm; color: #22214f; }
+  h2 { font-size: 13pt; margin: 5mm 0 2mm; color: #22214f; border-bottom: 1px solid #e3e2ef; padding-bottom: 1mm; }
+  .sub { color: #66657a; margin-bottom: 4mm; }
+  table { border-collapse: collapse; width: 100%; font-size: 9.5pt; }
+  th, td { border: 1px solid #dddcea; padding: 1.6mm 2mm; text-align: left; vertical-align: top; }
+  th { background: #f4f3fb; }
+  code { font-family: Menlo, monospace; font-size: 9pt; background: #f4f3fb; padding: 0 1mm; border-radius: 2px; }
+  ol, ul { margin: 1mm 0 1mm 5mm; padding-left: 3mm; }
+  .screens { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4mm; margin-top: 3mm; }
+  .screen { border: 1.5px solid #22214f; border-radius: 3mm; padding: 3mm; font-size: 8.6pt; min-height: 62mm; page-break-inside: avoid; }
+  .screen .t { font-weight: 600; font-size: 9.5pt; margin-bottom: 2mm; color: #22214f; }
+  .bar { height: 2.2mm; background: #e3e2ef; border-radius: 1mm; margin: 1.2mm 0; }
+  .btn { display: inline-block; margin-top: 2mm; background: #ff7a5c; color: #fff; border-radius: 1.5mm; padding: 1mm 3mm; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; border-bottom: 1px dashed #dddcea; padding: 0.8mm 0; }
+  .ok { color: #1a8a4a; } .warn { color: #c0392b; }
+  .page-break { page-break-before: always; }
+</style>
+</head>
+<body>
+
+<h1>Ожима Промо</h1>
+<div class="sub">Сервис автоматического запуска рекламы в Яндекс Директе для малого бизнеса.<br>
+Спецификация приложения к заявке на доступ к API Директа.</div>
+
+<h2>1. Назначение</h2>
+<p>Владелец небольшого бизнеса (салон, студия, доставка) рассказывает о бизнесе и задаёт бюджет. Сервис сам готовит
+Единую перфоманс-кампанию (ЕПК) с показами в Поиске и РСЯ: тексты, изображения, ключевые фразы, регион и стратегию.
+Все настройки показываются простым языком. Запуск происходит <b>только после явного подтверждения владельца</b>.
+После запуска сервис контролирует бюджет и показывает воронку: показы → клики → обращения → клиенты.</p>
+
+<h2>2. Пользовательский сценарий</h2>
+<ol>
+  <li>Вход через Яндекс ID.</li>
+  <li>Подключение собственного кабинета Директа и счётчика Метрики отдельным OAuth-разрешением (<code>direct:api</code>, <code>metrika:*</code>).</li>
+  <li>Проверка данных для маркировки рекламы. Если они не заполнены, запуск блокируется и сервис объясняет, что и где заполнить.</li>
+  <li>Сайт, услуги, регион → сервис формирует описание бизнеса, владелец его проверяет.</li>
+  <li>Бюджет и даты: сервис подсказывает минимальную сумму и рекомендуемый диапазон.</li>
+  <li>Предпросмотр объявлений, изображений, фраз и параметров → «Подтвердить запуск».</li>
+  <li>Статусы модерации и показов, статистика, контроль расхода.</li>
+</ol>
+
+<h2>3. Ключевые экраны (макеты)</h2>
+<div class="screens">
+  <div class="screen">
+    <div class="t">Подключение кабинета</div>
+    <div class="row"><span>Яндекс ID</span><span class="ok">✓ вход выполнен</span></div>
+    <div class="row"><span>Кабинет Директа</span><span class="ok">✓ подключён</span></div>
+    <div class="row"><span>Метрика</span><span class="ok">✓ счётчик выбран</span></div>
+    <div class="row"><span>Маркировка</span><span class="warn">! не заполнен ИНН</span></div>
+    <p style="margin-top:2mm">Заполните данные рекламодателя в Директе: Настройки → Данные для маркировки. Без них запуск невозможен.</p>
+    <span class="btn">Проверить снова</span>
+  </div>
+  <div class="screen">
+    <div class="t">Проверка перед запуском</div>
+    <div class="row"><span>Где покажем</span><span>Поиск и сайты Яндекса</span></div>
+    <div class="row"><span>Регион</span><span>Новосибирск</span></div>
+    <div class="row"><span>Бюджет</span><span>15 000 ₽ / 30 дней</span></div>
+    <div class="row"><span>Стратегия</span><span>Максимум кликов</span></div>
+    <div class="row"><span>Объявления</span><span>5 заголовков, 4 картинки</span></div>
+    <div class="bar" style="width:90%"></div><div class="bar" style="width:70%"></div>
+    <p>Ожидаемо: ~300–450 кликов за период.</p>
+    <span class="btn">Подтвердить запуск</span>
+  </div>
+  <div class="screen">
+    <div class="t">Результаты</div>
+    <div class="row"><span>Показы</span><span>48 210</span></div>
+    <div class="row"><span>Клики</span><span>612</span></div>
+    <div class="row"><span>Обращения</span><span>41</span></div>
+    <div class="row"><span>Клиенты</span><span>12</span></div>
+    <div class="row"><span>Расход</span><span>9 870 ₽ из 15 000 ₽</span></div>
+    <div class="row"><span>Цена клиента</span><span>823 ₽</span></div>
+    <p style="margin-top:2mm">Поиск: 64% расхода, 9 клиентов · РСЯ: 36%, 3 клиента</p>
+  </div>
+</div>
+<p style="font-size:8.5pt;color:#66657a">Цифры на макетах условные.</p>
+
+<h2 class="page-break">4. Взаимодействие с API Директа (JSON API v5)</h2>
+<table>
+  <tr><th>Этап</th><th>Сервисы и методы</th><th>Когда</th></tr>
+  <tr><td>Проверка кабинета</td><td><code>Clients.get</code>: данные аккаунта, маркировка, валюта</td><td>При подключении и перед запуском</td></tr>
+  <tr><td>Подготовка</td><td><code>KeywordsResearch</code>, прогноз бюджета, <code>Dictionaries.get</code> (регионы)</td><td>По действию пользователя</td></tr>
+  <tr><td>Создание</td><td><code>AdImages.add</code>, <code>Campaigns.add</code> (ЕПК, бюджет на период), <code>AdGroups.add</code>, <code>Ads.add</code>, <code>Keywords.add</code></td><td>После подтверждения</td></tr>
+  <tr><td>Сверка и запуск</td><td><code>Campaigns.get</code>, <code>Ads.get</code> → сравнение с утверждённой версией → <code>Ads.moderate</code>, <code>Campaigns.resume</code></td><td>Только при совпадении параметров</td></tr>
+  <tr><td>Мониторинг</td><td><code>Campaigns.get</code> (статусы, бюджет), <code>Changes.check</code> (внешние изменения)</td><td>Каждые 15–30 мин</td></tr>
+  <tr><td>Отчёты</td><td><code>Reports</code>: показы, клики, расход, конверсии; разбивка по площадкам</td><td>Раз в час</td></tr>
+  <tr><td>Контроль бюджета</td><td><code>Campaigns.suspend</code> при достижении порога расхода</td><td>Автоматически</td></tr>
+</table>
+
+<h2>5. Контроль бюджета</h2>
+<ul>
+  <li>Сумма, валюта, даты и режим НДС фиксируются при утверждении.</li>
+  <li>В Директе выставляется бюджет на период с запасом (по умолчанию 90% от утверждённой суммы), автопродление отключается.</li>
+  <li>Пока параметры, прочитанные из API, не совпадут с утверждёнными, кампания не переводится в состояние показов.</li>
+  <li>Порог расхода отслеживается по отчётам. При его достижении кампания приостанавливается.</li>
+  <li>Если лимит изменили вручную в кабинете, изменение фиксируется и сервис пытается приостановить кампанию.</li>
+</ul>
+
+<h2>6. Надёжность и нагрузка</h2>
+<ul>
+  <li>Нагрузка небольшая: единицы кампаний на кабинет, запросы по расписанию.</li>
+  <li>Учитываются баллы API (заголовок <code>Units</code>). При ошибках лимитов запрос повторяется с экспоненциальной задержкой.</li>
+  <li>Повторное подтверждение или сбой запроса не создают дублей: перед повтором состояние сверяется с Директом, идентификаторы объектов сохраняются.</li>
+  <li>Разработка и автотесты ведутся в песочнице API, реальный кабинет используется для проверки модерации, показов и отчётов.</li>
+</ul>
+
+<h2>7. Безопасность</h2>
+<ul>
+  <li>OAuth 2.0 (authorization code). Токены хранятся на сервере в зашифрованном виде и не попадают в журналы.</li>
+  <li>Параметры OAuth-приложения задаются конфигурацией. Каждый оператор сервиса использует собственное приложение.</li>
+  <li>Сервис работает только с кабинетами, которые подключил их владелец. Агентских схем нет.</li>
+</ul>
+
+</body>
+</html>
