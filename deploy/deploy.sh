@@ -1,0 +1,34 @@
+#!/bin/bash
+# Сборка образа и выкладка в кластер katlex: ./deploy/deploy.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+CTX=${KUBE_CONTEXT:-katlex}
+NS=shoutout
+IMAGE=ghcr.io/alun/shoutout:$(git rev-parse --short HEAD)$([ -z "$(git status --porcelain -- app pyproject.toml uv.lock Dockerfile)" ] || echo -dirty-$(date +%s))
+k() { kubectl --context "$CTX" "$@"; }
+
+docker buildx build --platform linux/amd64 -t "$IMAGE" --push .
+
+k get ns $NS >/dev/null 2>&1 || k create ns $NS
+# regcred для ghcr.io — копия из соседнего namespace
+k -n $NS get secret regcred >/dev/null 2>&1 || \
+  k -n goulash get secret regcred -o json | jq 'del(.metadata.namespace,.metadata.uid,.metadata.resourceVersion,.metadata.creationTimestamp,.metadata.managedFields,.metadata.annotations)' | k -n $NS apply -f -
+
+# Секреты: из .env (OAuth, ключи) + пароль БД, сгенерированный один раз
+set -a; . ./.env; set +a
+PG_PASS=$(k -n $NS get secret shoutout-secrets -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>/dev/null | base64 -d || true)
+PG_PASS=${PG_PASS:-$(openssl rand -hex 16)}
+k -n $NS create secret generic shoutout-secrets --dry-run=client -o yaml \
+  --from-literal=YANDEX_CLIENT_ID="$YANDEX_CLIENT_ID" \
+  --from-literal=YANDEX_CLIENT_SECRET="$YANDEX_CLIENT_SECRET" \
+  --from-literal=SESSION_SECRET="$SESSION_SECRET" \
+  --from-literal=TOKEN_ENCRYPTION_KEY="$TOKEN_ENCRYPTION_KEY" \
+  --from-literal=POSTGRES_PASSWORD="$PG_PASS" \
+  --from-literal=DATABASE_URL="postgresql+psycopg://shoutout:$PG_PASS@postgres:5432/shoutout" \
+  | k apply -f -
+
+k apply -f deploy/k8s/postgres.yaml
+sed "s|IMAGE|$IMAGE|" deploy/k8s/app.yaml | k apply -f -
+k -n $NS rollout restart deploy/web >/dev/null
+k -n $NS rollout status deploy/web --timeout=180s
+echo "Готово: https://shoutout.katlex.com ($IMAGE)"

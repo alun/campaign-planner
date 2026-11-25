@@ -1,0 +1,22 @@
+# Локальный запуск одной командой: docker compose up --build
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: shoutout
+      POSTGRES_PASSWORD: shoutout
+      POSTGRES_DB: shoutout
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "shoutout"]
+      interval: 5s
+  app:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://shoutout:shoutout@db:5432/shoutout
+    ports: ["${PORT:-18743}:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  db:

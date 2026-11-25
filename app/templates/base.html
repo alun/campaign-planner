@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Shoutout — реклама без агентства{% endblock %}</title>
+<style>
+  :root { --fg:#1d1d1f; --muted:#6e6e73; --bg:#f5f5f7; --card:#fff; --accent:#fc3f1d; --ok:#1a7f37; --warn:#b54708; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; background:var(--card); border-bottom:1px solid #e5e5ea; }
+  header .brand { font-weight:700; font-size:18px; text-decoration:none; color:var(--fg); }
+  header form { margin:0; }
+  main { max-width:760px; margin:0 auto; padding:24px 16px 60px; }
+  .card { background:var(--card); border-radius:14px; padding:20px; margin-bottom:16px; box-shadow:0 1px 2px rgba(0,0,0,.05); }
+  h1 { font-size:28px; line-height:1.2; margin:8px 0 12px; }
+  h2 { font-size:19px; margin:0 0 10px; }
+  .muted { color:var(--muted); }
+  .btn { display:inline-block; padding:12px 20px; border-radius:10px; border:0; font-size:16px; font-weight:600; cursor:pointer; text-decoration:none; }
+  .btn-ya { background:#000; color:#fff; }
+  .btn-ya::before { content:"Я"; display:inline-block; width:22px; height:22px; margin-right:10px; border-radius:50%; background:var(--accent); color:#fff; text-align:center; line-height:22px; font-size:14px; }
+  .btn-link { background:none; color:var(--muted); padding:6px 8px; font-weight:400; font-size:14px; }
+  .btn-secondary { background:#e5e5ea; color:var(--fg); }
+  .ok { color:var(--ok); } .warn { color:var(--warn); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { text-align:left; padding:6px 4px; border-bottom:1px solid #eee; }
+  ol.steps li { margin-bottom:6px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Shoutout</a>
+  {% if user %}
+  <form method="post" action="/logout"><span class="muted">{{ user.name or user.login }}</span>
+    <button class="btn btn-link" type="submit">Выйти</button></form>
+  {% endif %}
+</header>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>

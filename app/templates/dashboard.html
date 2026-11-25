@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Здравствуйте{% if user.name %}, {{ user.name }}{% endif %}!</h1>
+
+<div class="card">
+  <h2>Рекламный кабинет Директа</h2>
+  {% if not account %}
+    <p>Чтобы сервис мог создавать и запускать рекламу, подключите кабинет Яндекс Директа и Метрику.
+      Кабинет может быть заведён на другой логин Яндекса — на следующем шаге вы сможете выбрать нужный аккаунт.</p>
+    <p><a class="btn btn-ya" href="/account/connect">Подключить кабинет</a></p>
+  {% else %}
+    <p class="ok">✓ Подключён кабинет <b>{{ account.login }}</b>{% if account.currency %} · валюта {{ account.currency }}{% endif %}</p>
+    {% if direct_error %}
+      <p class="warn">Не удалось получить кампании: {{ direct_error }}</p>
+    {% else %}
+      <p>Кампаний в кабинете: <b>{{ campaigns|length }}</b>
+        <span class="muted">(сервис не изменяет кампании, созданные вне его)</span></p>
+      {% if campaigns %}
+      <table><tr><th>Кампания</th><th>Тип</th><th>Состояние</th></tr>
+        {% for c in campaigns[:10] %}<tr><td>{{ c.Name }}</td><td>{{ c.Type }}</td><td>{{ c.State }}</td></tr>{% endfor %}
+      </table>
+      {% endif %}
+    {% endif %}
+    <form method="post" action="/account/disconnect" style="margin-top:12px">
+      <a class="btn btn-link" href="/account/connect">Подключить другой кабинет</a>
+      <button class="btn btn-link" type="submit">Отключить</button>
+    </form>
+  {% endif %}
+</div>
+
+{% if account %}
+<div class="card">
+  <h2>Яндекс Метрика</h2>
+  {% if metrika_error %}
+    <p class="warn">Не удалось получить счётчики: {{ metrika_error }}</p>
+  {% elif counters %}
+    <p>Доступно счётчиков: <b>{{ counters|length }}</b></p>
+    <table><tr><th>Счётчик</th><th>Сайт</th></tr>
+      {% for c in counters[:10] %}<tr><td>{{ c.name }} <span class="muted">#{{ c.id }}</span></td><td>{{ c.site }}</td></tr>{% endfor %}
+    </table>
+  {% else %}
+    <p class="warn">Логину {{ account.login }} не виден ни один счётчик Метрики.</p>
+    <p>Если счётчик вашего сайта заведён на другой логин, попросите его владельца выдать доступ:
+      Метрика → Настройки счётчика → Доступы → Добавить пользователя → укажите логин <b>{{ account.login }}</b>.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Следующий шаг</h2>
+  <p class="muted">Скоро здесь появится мастер запуска кампании: сайт и описание бизнеса, бюджет и даты,
+    предпросмотр объявлений.</p>
+</div>
+{% endif %}
+{% endblock %}
