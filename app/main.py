@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import business, yandex
+from app import business, plan, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, Business, User, get_session, init_db, utcnow
@@ -25,12 +25,14 @@ app.add_middleware(
     max_age=60 * 60 * 24 * 30,
 )
 app.include_router(business.router)
+app.include_router(plan.router)
 
 
 @app.on_event("startup")
 def _startup() -> None:
     init_db()
     business.recover()
+    plan.recover()
 
 
 @app.get("/healthz")

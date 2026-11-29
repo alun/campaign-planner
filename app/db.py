@@ -71,6 +71,22 @@ class Business(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Plan(Base):
+    """План кампании: бюджет, прогноз и объявления до отправки в Директ."""
+
+    __tablename__ = "plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id"), index=True)
+    state: Mapped[str] = mapped_column(String(32))  # running | ready
+    error: Mapped[str | None] = mapped_column(Text)
+    budget: Mapped[int]  # ₽, сколько утвердил владелец
+    days: Mapped[int]
+    forecast: Mapped[dict | None] = mapped_column(JSON)
+    ads: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class WordstatCache(Base):
     """Ответы Вордстата: квота 100 запросов в час, данные меняются медленно."""
 

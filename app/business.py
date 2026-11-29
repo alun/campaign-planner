@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
 from app import keywords, profile, site
-from app.db import Business, get_session
+from app.db import Business, Plan, get_session
 from app.errors import UserError
 from app.web import current_user, error_page, render
 
@@ -25,7 +25,7 @@ def recover() -> None:
         s.commit()
 
 
-def _own(request: Request, business_id: int) -> Business | None:
+def own(request: Request, business_id: int) -> Business | None:
     user = current_user(request)
     if not user:
         return None
@@ -39,7 +39,7 @@ def _save(business_id: int, **values) -> None:
         s.commit()
 
 
-async def _form(request: Request) -> dict[str, list[str]]:
+async def read_form(request: Request) -> dict[str, list[str]]:
     return parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
 
 
@@ -61,9 +61,9 @@ async def _profile_task(business_id: int, url: str) -> None:
     await _run(business_id, "profile_ready", work)
 
 
-async def _keywords_task(business_id: int, prof: dict) -> None:
+async def _keywords_task(business_id: int, prof: dict, previous: dict | None) -> None:
     async def work():
-        return {"state": "keywords_ready", "keywords": await keywords.collect(prof), "error": None}
+        return {"state": "keywords_ready", "keywords": await keywords.collect(prof, previous), "error": None}
     await _run(business_id, "profile_confirmed", work)
 
 
@@ -73,7 +73,7 @@ async def create(request: Request, tasks: BackgroundTasks):
     if not user:
         return RedirectResponse("/", status_code=303)
     try:
-        url = site.normalize_url(((await _form(request)).get("url") or [""])[0])
+        url = site.normalize_url(((await read_form(request)).get("url") or [""])[0])
     except UserError as e:
         return error_page(request, "Не получилось открыть сайт", str(e))
     with get_session() as s:
@@ -86,24 +86,39 @@ async def create(request: Request, tasks: BackgroundTasks):
 
 @router.get("/business/{business_id}")
 def show(request: Request, business_id: int):
-    b = _own(request, business_id)
+    b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
-    return render(request, "business.html", user=current_user(request), b=b, sections=profile.SECTIONS,
+    with get_session() as s:
+        plans = s.scalars(select(Plan).where(Plan.business_id == b.id).order_by(Plan.id.desc())).all()
+    return render(request, "business.html", plans=plans, user=current_user(request), b=b, sections=profile.SECTIONS,
                   profile=b.profile or profile.empty(), running=b.state.endswith("_running"))
 
 
 @router.post("/business/{business_id}/profile")
 async def confirm(request: Request, business_id: int, tasks: BackgroundTasks):
-    b = _own(request, business_id)
+    b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
     if not b.state.endswith("_running"):
-        prof = profile.from_form(await _form(request), b.profile or {})
+        prof = profile.from_form(await read_form(request), b.profile or {})
         if not prof["services"]:
             _save(b.id, profile=prof, state="profile_ready", keywords=None,
                   error="Добавьте хотя бы одну услугу: по ним подбираются запросы.")
         else:
             _save(b.id, profile=prof, state="keywords_running", keywords=None, error=None)
-            tasks.add_task(_keywords_task, b.id, prof)
+            tasks.add_task(_keywords_task, b.id, prof, b.keywords)
+    return RedirectResponse(f"/business/{b.id}", status_code=303)
+
+
+@router.post("/business/{business_id}/keywords")
+async def save_keywords(request: Request, business_id: int):
+    b = own(request, business_id)
+    if not b:
+        return RedirectResponse("/", status_code=303)
+    if b.state == "keywords_ready":
+        try:
+            _save(b.id, keywords=keywords.from_form(await read_form(request), b.keywords))
+        except UserError as e:
+            return error_page(request, "Фразы не сохранены", str(e))
     return RedirectResponse(f"/business/{b.id}", status_code=303)

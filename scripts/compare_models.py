@@ -29,7 +29,7 @@ async def main(url: str, city: str | None, models: list[str]) -> None:
             for key, title in profile.SECTIONS.items():
                 for i in r.data[key]:
                     print(f"  {title} [{i['basis']}]: {i['value']}")
-            print(json.dumps(await keywords.collect(r.data, model), ensure_ascii=False, indent=1))
+            print(json.dumps(await keywords.collect(r.data, model=model), ensure_ascii=False, indent=1))
         except UserError as e:
             print(f"=== {model}: ошибка: {e}")
 

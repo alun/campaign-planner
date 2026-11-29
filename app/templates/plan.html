@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/business/{{ b.id }}">← {{ b.url }}</a></p>
+<h1>{{ p.budget }} ₽ на {{ p.days }} дн.</h1>
+{% if p.error %}<div class="card"><p class="warn">{{ p.error }}</p></div>{% endif %}
+{% if running %}
+<div class="card"><h2>Считаем прогноз и пишем объявления…</h2>
+  <p class="muted">Обычно это занимает одну-две минуты. Страница обновится сама.</p></div>
+<script>setTimeout(() => location.reload(), 5000)</script>
+{% else %}
+{% if p.forecast %}
+<div class="card">
+  <h2>Чего ждать</h2>
+  {% set f = p.forecast %}
+  {% if f.error %}<p class="warn">{{ f.error }}</p>
+  {% elif f.level == "nodata" %}<p class="warn">У Директа мало данных по этим запросам, прогноза нет. Начните с небольшой суммы.</p>
+  {% else %}
+  <p>Примерно <b>{{ f.clicks }}</b> переходов на сайт по <b>{{ f.cpc }} ₽</b>. Это прогноз Директа для Поиска, а не обещание: реальная цена может отличаться в разы.</p>
+  {% if f.level == "demand" %}<p class="warn">Столько денег поиск по этим запросам не потратит: спроса хватит примерно на {{ f.spend }} ₽.
+    Уменьшите бюджет, увеличьте срок или добавьте запросы.</p>
+  {% elif f.level == "few" %}<p class="warn">Переходов мало, чтобы судить о рекламе. Увеличьте бюджет или уберите самые дорогие запросы.</p>{% endif %}
+  {% endif %}
+</div>
+{% endif %}
+{% if p.ads %}
+<div class="card">
+  <h2>Объявления</h2>
+  <p class="muted">Директ сам выбирает сочетания заголовков и текстов. Ниже примеры, как это выглядит.</p>
+  {% for g in p.ads.groups %}
+  <h3>{{ g.name }}</h3>
+  {% if g.titles and g.texts %}
+  <p class="muted" style="margin:0">Поиск</p>
+  <div style="border:1px solid #e5e5ea;border-radius:10px;padding:12px;margin-bottom:8px">
+    <div style="color:#0044bb;font-size:18px">{{ g.titles[0] }}{% if g.titles|length > 1 %} – {{ g.titles[1] }}{% endif %}</div>
+    <div class="muted" style="font-size:13px">Реклама · {{ b.url }}</div>
+    <div>{{ g.texts[0] }}</div>
+    {% if p.ads.callouts %}<div class="muted" style="font-size:13px">{{ p.ads.callouts|join(" · ") }}</div>{% endif %}
+  </div>
+  <p class="muted" style="margin:0">Сайты-партнёры Яндекса</p>
+  <div style="border:1px solid #e5e5ea;border-radius:10px;padding:12px;max-width:300px">
+    <div style="background:#eee;height:110px;border-radius:8px;margin-bottom:8px" class="muted">&nbsp;Здесь будет картинка</div>
+    <b>{{ g.titles[-1] }}</b><div style="font-size:14px">{{ g.texts[-1] }}</div>
+  </div>
+  {% else %}<p class="warn">Для этой группы не получилось написать объявления без выдуманных фактов. Напишите их ниже сами.</p>{% endif %}
+  {% endfor %}
+  <details><summary>Все варианты и правка</summary>
+  <form method="post" action="/plan/{{ p.id }}/ads">
+    {% for g in p.ads.groups %}
+    <h3>{{ g.name }}</h3>
+    <label>Заголовки, до 56 символов, каждый с новой строки<textarea name="t{{ loop.index0 }}" rows="8">{{ g.titles|join("\n") }}</textarea></label>
+    <label>Тексты, до 81 символа<textarea name="x{{ loop.index0 }}" rows="4">{{ g.texts|join("\n") }}</textarea></label>
+    {% endfor %}
+    <label>Уточнения, до 25 символов<textarea name="callouts" rows="4">{{ p.ads.callouts|join("\n") }}</textarea></label>
+    <p class="muted">Сохраняя, вы подтверждаете, что цены и условия в тексте верны.</p>
+    <button class="btn btn-ya-plain" type="submit">Сохранить объявления</button>
+  </form></details>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

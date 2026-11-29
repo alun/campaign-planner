@@ -15,14 +15,14 @@ SECTIONS = {
     "goals": "Чего ждём от рекламы",
 }
 _ITEM = llm.obj(value=llm.STR, basis={"type": "string", "enum": ["site", "assumption"]}, quote=llm.STR)
-SCHEMA = llm.obj(city=llm.STR, **{k: llm.arr(_ITEM) for k in SECTIONS})
+SCHEMA = llm.obj(city=llm.STR, foreign_names=llm.arr(llm.STR), **{k: llm.arr(_ITEM) for k in SECTIONS})
 
 
 def _norm(s: str) -> str:
     return " ".join(re.sub(r"[\s\u00a0\u202f]+", " ", s).lower().replace("ё", "е").split())
 
 
-def _digits(s: str) -> set[str]:
+def digits(s: str) -> set[str]:
     return set(re.findall(r"\d+", re.sub(r"(?<=\d)[\s\u00a0\u202f](?=\d{3}(?!\d))", "", s)))
 
 
@@ -32,7 +32,7 @@ def verify(profile: dict, site_text: str) -> dict:
     for key in SECTIONS:
         for item in profile[key]:
             quote = _norm(item["quote"])
-            confirmed = bool(quote) and quote in text and _digits(item["value"]) <= _digits(item["quote"])
+            confirmed = bool(quote) and quote in text and digits(item["value"]) <= digits(item["quote"])
             if item["basis"] == "site" and not confirmed:
                 item["basis"], item["quote"] = "assumption", ""
     return profile
@@ -45,12 +45,13 @@ async def build(site_text: str, model: str | None = None) -> llm.Result:
 
 
 def empty() -> dict:
-    return {"city": "", **{k: [] for k in SECTIONS}}
+    return {"city": "", "foreign_names": [], **{k: [] for k in SECTIONS}}
 
 
 def from_form(form: dict[str, list[str]], old: dict) -> dict:
     """Владелец проверил профиль: пункты без правок с подтверждением сайта остаются, прочее подтверждает он сам."""
-    new = {"city": (form.get("city") or [""])[0].strip()[:100]}
+    new = {"city": (form.get("city") or [""])[0].strip()[:100],
+           "foreign_names": old.get("foreign_names", [])}
     for key in SECTIONS:
         known = {i["value"]: i for i in old.get(key, [])}
         new[key] = []

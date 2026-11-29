@@ -6,7 +6,7 @@ import itsdangerous
 import pytest
 from fastapi.testclient import TestClient
 
-from app import keywords, llm, profile, site, wordstat
+from app import ads, forecast, keywords, llm, profile, site, wordstat
 from app.config import settings
 from app.db import Business, User, get_session
 from app.errors import UserError
@@ -105,8 +105,11 @@ def test_full_flow(monkeypatch):
         data = {"profile": prof(city="Москва", services=[{"value": "Маникюр — 2000 ₽", "basis": "site",
                                                          "quote": "Маникюр с покрытием 2 000 ₽"}],
                                 audience=[{"value": "Женщины", "basis": "assumption", "quote": ""}]),
-                "seeds": {"seeds": ["маникюр"]},
-                "keywords": {"groups": [{"name": "Маникюр", "ids": [0]}], "minus_words": ["курсы"]}}[name]
+                "seeds": {"seeds": ["маникюр"]}, "more_seeds": {"seeds": ["ногти"]},
+                "keywords": {"groups": [{"name": "Маникюр", "ids": [0]}], "minus_words": ["курсы"], "foreign_brands": []},
+                "ads": {"groups": [{"index": 0, "titles": ["Маникюр за 2000 ₽", "Маникюр за 999 ₽", "Запись на маникюр", "Маникюр в Москве"],
+                                    "texts": ["Маникюр с записью на удобное время.", "Лучший маникюр города", "Запишитесь сегодня."]}],
+                        "callouts": ["Онлайн-запись"]}}[name]
         return llm.Result(data, 0, 0, 0)
 
     async def call(method, body):
@@ -131,6 +134,76 @@ def test_full_flow(monkeypatch):
             b = s.query(Business).one()
         page = c.post(f"/business/{b.id}/profile", data={"city": "Москва", "services": "Маникюр — 2000 ₽"})
         assert "маникюр цена" in page.text and "редкая" not in page.text and "курсы" in page.text
+        page = c.post(f"/business/{b.id}/keywords", data={"g0": "маникюр цена\nманикюр рядом", "minus": "курсы, маникюр"})
+        assert "добавлен вами" in page.text
+        assert c.post(f"/business/{b.id}/plan", data={"budget": "100", "days": "7"}).status_code == 400
+        page = c.post(f"/business/{b.id}/plan", data={"budget": "10 000", "days": "7"})
+        assert "Маникюр за 2000 ₽" in page.text and "999" not in page.text and "Лучший" not in page.text
+        assert "Подключите кабинет" in page.text
+        plan_url = page.url.path
+        assert c.post(plan_url + "/ads", data={"t0": "а" * 60, "x0": "Текст"}).status_code == 400
+        assert "Новый заголовок" in c.post(plan_url + "/ads", data={"t0": "Новый заголовок", "x0": "Текст"}).text
         c.cookies.clear()
         _login(c, other.id)
         assert "маникюр цена" not in c.get(f"/business/{b.id}").text
+        assert "Новый заголовок" not in c.get(plan_url).text
+
+
+def test_foreign_brands_removed():
+    cands = [("доставка яндекс", 50), ("доставка северяне", 40), ("доставка", 30)]
+    r = keywords.assemble({"groups": [{"name": "g", "ids": [0, 1, 2]}], "minus_words": [],
+                           "foreign_brands": ["яндекс", "северяне", "нету"]}, cands, "Ресторан Северяне")
+    assert [p["phrase"] for p in r["groups"][0]["phrases"]] == ["доставка северяне", "доставка"]
+    assert r["minus_words"] == ["яндекс"]
+
+
+def test_same_profile_reuses_seeds(monkeypatch):
+    calls = []
+
+    async def ask(name, user, schema, model=None):
+        calls.append(name)
+        return llm.Result({"groups": [{"name": "g", "ids": [0]}], "minus_words": [], "foreign_brands": [],
+                           "seeds": ["a b"]}, 0, 0, 0)
+
+    async def top(phrase, regions):
+        return [(phrase + " x", 10)]
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(wordstat, "top", top)
+    p = prof(services=[{"value": "A", "basis": "site", "quote": "A"}])
+    first = asyncio.run(keywords.collect(p))
+    assert calls == ["seeds", "more_seeds", "keywords"]
+    second = asyncio.run(keywords.collect(p, first))
+    assert calls[3:] == ["keywords"] and second["seeds"] == first["seeds"]
+
+
+@pytest.mark.parametrize("line", ["Цена 1500 ₽", "Кейс для Черкизово", "Лучший семинар", "Звоните +7 983 525-13-13",
+                                  "СКИДКИ СЕГОДНЯ", "Ура!!", "а" * 57, "Гарантия результата"])
+def test_bad_ad_lines(line):
+    assert ads.problem(line, 56, "Семинар 4 часа", ["Черкизово"])
+
+
+def test_good_ad_line():
+    assert ads.problem("Семинар по ИИ за 4 часа", 56, "Семинар 4 часа", ["Черкизово"]) is None
+
+
+def test_estimate():
+    m = {"shows": 3073, "clicks": 156, "cost": 188000.0}
+    assert forecast.estimate(m, 10000, 7)["level"] == "few"
+    assert forecast.estimate(m, 384000, 30)["level"] == "demand"
+    assert forecast.estimate({"shows": 5, "clicks": 0, "cost": 0.0}, 5000, 7)["level"] == "nodata"
+
+
+def test_forecast_deletes_report(monkeypatch):
+    calls = []
+
+    async def call(token, method, param=None):
+        calls.append(method)
+        return {"CreateNewForecast": 7, "GetForecastList": [{"ForecastID": 7, "StatusForecast": "Done"}],
+                "GetForecast": {"Common": {"Shows": 1, "PremiumClicks": 2, "PremiumMin": 3.5}}}.get(method, 1)
+
+    async def sleep(_):
+        pass
+    monkeypatch.setattr(forecast, "_call", call)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    assert asyncio.run(forecast.request("t", ["a"], ["213"])) == {"shows": 1, "clicks": 2, "cost": 3.5}
+    assert calls[-1] == "DeleteForecastReport"
