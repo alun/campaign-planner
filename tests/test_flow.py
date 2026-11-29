@@ -6,6 +6,7 @@ import itsdangerous
 import pytest
 from fastapi.testclient import TestClient
 
+from app import web
 from app import ads, forecast, keywords, llm, profile, site, wordstat
 from app.config import settings
 from app.db import Business, User, get_session
@@ -207,3 +208,10 @@ def test_forecast_deletes_report(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", sleep)
     assert asyncio.run(forecast.request("t", ["a"], ["213"])) == {"shows": 1, "clicks": 2, "cost": 3.5}
     assert calls[-1] == "DeleteForecastReport"
+
+
+def test_allowed_logins(monkeypatch):
+    from types import SimpleNamespace
+    assert web.allowed("anyone")
+    monkeypatch.setattr(web, "settings", SimpleNamespace(allowed_logins=frozenset({"alexey-l"})))
+    assert web.allowed("Alexey.L") and not web.allowed("other")

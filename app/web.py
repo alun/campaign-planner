@@ -6,9 +6,14 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from app.config import norm_login, settings
 from app.db import User, get_session
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+def allowed(login: str) -> bool:
+    return not settings.allowed_logins or norm_login(login) in settings.allowed_logins
 
 
 def current_user(request: Request) -> User | None:
@@ -16,7 +21,8 @@ def current_user(request: Request) -> User | None:
     if not user_id:
         return None
     with get_session() as s:
-        return s.get(User, user_id)
+        user = s.get(User, user_id)
+    return user if user and allowed(user.login) else None
 
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:

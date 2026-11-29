@@ -11,7 +11,7 @@ from app import business, plan, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, Business, User, get_session, init_db, utcnow
-from app.web import current_user, error_page, render
+from app.web import allowed, current_user, error_page, render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("shoutout")
@@ -91,6 +91,9 @@ async def oauth_callback(request: Request, code: str | None = None, state: str |
 
 async def _finish_login(request: Request, token: dict):
     info = await yandex.user_info(token["access_token"])
+    if not allowed(info.get("login", "")):
+        return error_page(request, "Сервис пока открыт не для всех",
+                          "Попросите владельца сервиса добавить ваш логин Яндекса в список доступа.", status=403)
     with get_session() as s:
         user = s.scalar(select(User).where(User.yandex_id == str(info["id"])))
         if user is None:

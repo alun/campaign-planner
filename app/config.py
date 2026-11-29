@@ -9,6 +9,11 @@ def _env(name: str, default: str | None = None) -> str:
     return value
 
 
+def norm_login(login: str) -> str:
+    """В логинах Яндекса точка и дефис равнозначны."""
+    return login.strip().lower().replace(".", "-")
+
+
 @dataclass(frozen=True)
 class Settings:
     yandex_client_id: str
@@ -18,6 +23,7 @@ class Settings:
     session_secret: str
     token_encryption_key: str
     secure_cookies: bool
+    allowed_logins: frozenset[str]
     openai_api_key: str | None
     llm_base_url: str
     llm_model: str
@@ -36,6 +42,7 @@ def load() -> Settings:
         session_secret=_env("SESSION_SECRET"),
         token_encryption_key=_env("TOKEN_ENCRYPTION_KEY"),
         secure_cookies=redirect.startswith("https://"),
+        allowed_logins=frozenset(norm_login(x) for x in os.environ.get("ALLOWED_LOGINS", "").split(",") if x.strip()),
         openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
         llm_base_url=(os.environ.get("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/"),
         llm_model=os.environ.get("LLM_MODEL") or "gpt-6.1-sol",

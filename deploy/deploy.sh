@@ -8,10 +8,18 @@ IMAGE=ghcr.io/alun/shoutout:$(git rev-parse --short HEAD)$([ -z "$(git status --
 k() { kubectl --context "$CTX" "$@"; }
 
 set -a; . ./.env; set +a
-if [ -n "${LLM_BASE_URL:-}" ]; then
-  # В .env тестовый прокси: его адрес и ключ на сервер не отправляем
+if [ "${LLM_VIA_CLUSTER_PROXY:-}" = 1 ]; then
+  # Тестовый LiteLLM в кластере: подписка личная, поэтому только со списком логинов
+  if [ -z "${ALLOWED_LOGINS:-}" ]; then
+    echo "LLM_VIA_CLUSTER_PROXY требует ALLOWED_LOGINS: иначе подпиской сможет пользоваться любой." >&2; exit 1
+  fi
+  LLM_BASE_URL=http://litellm:4000/v1
+  OPENAI_API_KEY=$(k -n $NS get secret litellm-secrets -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)
+elif [ -n "${LLM_BASE_URL:-}" ]; then
+  # В .env локальный прокси: его адрес и ключ на сервер не отправляем
   echo "ВНИМАНИЕ: в .env задан LLM_BASE_URL. Выкладка идёт без ключа модели: описание, фразы и объявления работать не будут." >&2
   OPENAI_API_KEY=
+  LLM_BASE_URL=
 fi
 
 docker buildx build --platform linux/amd64 -t "$IMAGE" --push .
@@ -30,6 +38,8 @@ k -n $NS create secret generic shoutout-secrets --dry-run=client -o yaml \
   --from-literal=SESSION_SECRET="$SESSION_SECRET" \
   --from-literal=TOKEN_ENCRYPTION_KEY="$TOKEN_ENCRYPTION_KEY" \
   --from-literal=OPENAI_API_KEY="${OPENAI_API_KEY:-}" \
+  --from-literal=ALLOWED_LOGINS="${ALLOWED_LOGINS:-}" \
+  --from-literal=LLM_BASE_URL="${LLM_BASE_URL:-}" \
   --from-literal=LLM_MODEL="${LLM_MODEL:-}" \
   --from-literal=LLM_REASONING="${LLM_REASONING:-}" \
   --from-literal=WORDSTAT_API_KEY="${WORDSTAT_API_KEY:-}" \
