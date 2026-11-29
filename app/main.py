@@ -1,18 +1,17 @@
 import logging
 import secrets
 from datetime import timedelta
-from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import yandex
+from app import business, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
-from app.db import AdAccount, User, get_session, init_db, utcnow
+from app.db import AdAccount, Business, User, get_session, init_db, utcnow
+from app.web import current_user, error_page, render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("shoutout")
@@ -25,31 +24,13 @@ app.add_middleware(
     same_site="lax",
     max_age=60 * 60 * 24 * 30,
 )
-templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+app.include_router(business.router)
 
 
 @app.on_event("startup")
 def _startup() -> None:
     init_db()
-
-
-def current_user(request: Request) -> User | None:
-    user_id = request.session.get("user_id")
-    if not user_id:
-        return None
-    with get_session() as s:
-        return s.get(User, user_id)
-
-
-def render(request: Request, name: str, **ctx) -> HTMLResponse:
-    return templates.TemplateResponse(request, name, ctx)
-
-
-def error_page(request: Request, title: str, action: str, status: int = 400) -> HTMLResponse:
-    """Каждое сообщение об ошибке содержит конкретное действие для владельца (раздел 3 ТЗ)."""
-    resp = render(request, "error.html", title=title, action=action, user=current_user(request))
-    resp.status_code = status
-    return resp
+    business.recover()
 
 
 @app.get("/healthz")
@@ -176,7 +157,8 @@ async def dashboard(request: Request):
         return RedirectResponse("/", status_code=303)
     with get_session() as s:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
-    ctx: dict = {"user": user, "account": acc}
+        businesses = s.scalars(select(Business).where(Business.user_id == user.id).order_by(Business.id.desc())).all()
+    ctx: dict = {"user": user, "account": acc, "businesses": businesses}
     if acc:
         token = decrypt(acc.access_token_enc)
         try:

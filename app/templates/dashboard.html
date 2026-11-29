@@ -44,11 +44,15 @@
       Метрика → Настройки счётчика → Доступы → Добавить пользователя → укажите логин <b>{{ account.login }}</b>.</p>
   {% endif %}
 </div>
+{% endif %}
 
 <div class="card">
-  <h2>Следующий шаг</h2>
-  <p class="muted">Скоро здесь появится мастер запуска кампании: сайт и описание бизнеса, бюджет и даты,
-    предпросмотр объявлений.</p>
+  <h2>Ваш бизнес</h2>
+  <p>Укажите сайт: сервис прочитает его, составит описание и подберёт запросы, по которым вас ищут.</p>
+  <form method="post" action="/business">
+    <input name="url" required placeholder="moy-salon.ru" aria-label="Адрес сайта">
+    <button class="btn btn-ya-plain" type="submit">Прочитать сайт</button>
+  </form>
+  {% for b in businesses %}<p><a href="/business/{{ b.id }}">{{ b.url }}</a></p>{% endfor %}
 </div>
-{% endif %}
 {% endblock %}

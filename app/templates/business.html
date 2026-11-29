@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ b.url }}</h1>
+{% if b.error %}<div class="card"><p class="warn">{{ b.error }}</p></div>{% endif %}
+{% if running %}
+<div class="card">
+  <h2>{{ "Читаем сайт и составляем описание…" if b.state == "profile_running" else "Подбираем запросы в Вордстате…" }}</h2>
+  <p class="muted">Обычно это занимает около минуты. Страница обновится сама.</p>
+</div>
+<script>setTimeout(() => location.reload(), 4000)</script>
+{% else %}
+{% if b.keywords %}
+<div class="card">
+  <h2>По каким запросам покажем рекламу</h2>
+  <p class="muted">Проверено запросов: {{ b.keywords.collected }}. Регион:
+    {{ b.keywords.city if b.keywords.region_ids else "вся территория показов, город не указан" }}</p>
+  {% for g in b.keywords.groups %}
+  <h3>{{ g.name }}</h3>
+  <table><tr><th>Запрос</th><th>Ищут в месяц</th></tr>
+    {% for p in g.phrases %}<tr><td>{{ p.phrase }}</td><td>{{ p.count }}</td></tr>{% endfor %}</table>
+  {% endfor %}
+  {% if b.keywords.minus_words %}<p><b>Не показываем, если в запросе есть:</b> {{ b.keywords.minus_words|join(", ") }}</p>{% endif %}
+</div>
+{% endif %}
+<div class="card">
+  <h2>Описание бизнеса</h2>
+  <p class="muted">Проверьте и поправьте, каждый пункт с новой строки. В рекламе используем только то, что вы подтвердите.</p>
+  <form method="post" action="/business/{{ b.id }}/profile">
+    <label>Города показа через запятую<input name="city" value="{{ profile.city }}"></label>
+    {% for key, title in sections.items() %}
+    <label>{{ title }}
+      <textarea name="{{ key }}" rows="{{ [profile[key]|length + 1, 2]|max }}">{% for i in profile[key] %}{{ i.value }}
+{% endfor %}</textarea></label>
+    {% for i in profile[key] if i.basis == "assumption" %}<p><span class="tag">предположение</span> {{ i.value }}</p>{% endfor %}
+    {% endfor %}
+    <button class="btn btn-ya-plain" type="submit">Всё верно, подобрать запросы</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

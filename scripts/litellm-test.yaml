@@ -1,0 +1,8 @@
+# Только для локальных тестов: модели через подписку ChatGPT. На продакшене — OpenAI API напрямую.
+model_list:
+  - model_name: gpt-6.1-sol
+    model_info: {mode: responses}
+    litellm_params: {model: chatgpt/gpt-6.1-sol}
+  - model_name: gpt-6-luna
+    model_info: {mode: responses}
+    litellm_params: {model: chatgpt/gpt-6-luna}

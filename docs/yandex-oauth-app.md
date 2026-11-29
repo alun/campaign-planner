@@ -6,7 +6,7 @@
 через сервис. Тип приложения после создания не меняется.
 Ограничение типа «Для авторизации пользователей»: не более 3 групп прав (группа — часть scope до двоеточия).
 Лимит подтверждён формой («Превышено количество доступов в разных сервисах»), поэтому набор — 3 группы:
-`login`, `direct`, `metrika`. `wordstat:api` в это приложение не входит (см. ниже).
+`login`, `direct`, `metrika`. `wordstat:api` в это приложение не входит: у Вордстата отдельный ключ, см. `docs/wordstat-key.md`.
 ClientID и Client secret хранятся только в `.env` (`YANDEX_CLIENT_ID`, `YANDEX_CLIENT_SECRET`), в репозиторий не попадают.
 
 ## Права доступа (раздел «Доступ к данным»)
@@ -26,22 +26,6 @@ ClientID и Client secret хранятся только в `.env` (`YANDEX_CLIEN
 
 Добавлять не нужно: `partner_office:advmarkup` (прямой API ОРД, для агентств; Директ маркирует сам),
 `metrika:expenses`, `audience:*`.
-
-## Вордстат (опционально, Yandex Cloud Search API)
-
-Старое OAuth-API Вордстата закрыто; Вордстат теперь входит в Yandex Cloud Search API v2
-(https://yandex.ru/support2/wordstat/ru/content/api-wordstat). Данные не зависят от пользователя,
-поэтому используется ключ сервисного аккаунта сервиса, а не токен владельца кабинета.
-
-1. Yandex Cloud: каталог с привязанным платёжным аккаунтом.
-2. Сервисный аккаунт с ролью `search-api.webSearch.user` на каталог.
-3. API-ключ сервисного аккаунта с областью действия `yc.search-api.execute`.
-4. В `.env`: `WORDSTAT_API_KEY`, `WORDSTAT_FOLDER_ID`.
-
-Запрос: `POST https://searchapi.api.cloud.yandex.net/v2/wordstat/topRequests`,
-заголовок `Authorization: Api-Key <ключ>`, в теле `folderId`
-(см. https://aistudio.yandex.ru/docs/ru/search-api/operations/wordstat-gettop.html).
-Платно (тарифы Search API). Если ключ не задан, сервис работает без частотности.
 
 ## Redirect URI
 

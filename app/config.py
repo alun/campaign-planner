@@ -18,6 +18,12 @@ class Settings:
     session_secret: str
     token_encryption_key: str
     secure_cookies: bool
+    openai_api_key: str | None
+    llm_base_url: str
+    llm_model: str
+    llm_reasoning: str | None
+    wordstat_api_key: str | None
+    wordstat_folder_id: str | None
 
 
 def load() -> Settings:
@@ -30,6 +36,12 @@ def load() -> Settings:
         session_secret=_env("SESSION_SECRET"),
         token_encryption_key=_env("TOKEN_ENCRYPTION_KEY"),
         secure_cookies=redirect.startswith("https://"),
+        openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
+        llm_base_url=(os.environ.get("LLM_BASE_URL") or "https://api.openai.com/v1").rstrip("/"),
+        llm_model=os.environ.get("LLM_MODEL") or "gpt-6.1-sol",
+        llm_reasoning=os.environ.get("LLM_REASONING") or None,
+        wordstat_api_key=os.environ.get("WORDSTAT_API_KEY") or None,
+        wordstat_folder_id=os.environ.get("WORDSTAT_FOLDER_ID") or None,
     )
 
 
