@@ -201,8 +201,12 @@ def test_same_profile_reuses_seeds(monkeypatch):
     async def top(phrase, regions):
         return [(phrase + " x", 10)]
     monkeypatch.setattr(llm, "ask", ask)
+
+    async def tree(method, body):
+        return {"regions": [{"id": "213", "label": "Москва"}]}
+    monkeypatch.setattr(wordstat, "_call", tree)
     monkeypatch.setattr(wordstat, "top", top)
-    p = prof(services=[{"value": "A", "basis": "site", "quote": "A"}])
+    p = prof(city="Москва", services=[{"value": "A", "basis": "site", "quote": "A"}])
     first = asyncio.run(keywords.collect(p))
     assert calls == ["seeds", "more_seeds", "keywords"]
     second = asyncio.run(keywords.collect(p, first))
@@ -242,13 +246,17 @@ def test_forecast_deletes_report(monkeypatch):
     async def call(token, method, param=None):
         calls.append(method)
         return {"CreateNewForecast": 7, "GetForecastList": [{"ForecastID": 7, "StatusForecast": "Done"}],
-                "GetForecast": {"Common": {"Shows": 1, "PremiumClicks": 2, "PremiumMin": 3.5}}}.get(method, 1)
+                "GetForecast": {"Common": {"Shows": 1, "PremiumClicks": 2, "PremiumMin": 3.5}, "Phrases": [
+                    {"Phrase": "a", "Shows": 1, "PremiumClicks": 2, "PremiumMin": 1.75},
+                    {"Phrase": "b", "Shows": 0, "PremiumClicks": 0, "PremiumMin": 9}]}}.get(method, 1)
 
     async def sleep(_):
         pass
     monkeypatch.setattr(forecast, "_call", call)
     monkeypatch.setattr(asyncio, "sleep", sleep)
-    assert asyncio.run(forecast.request("t", ["a"], ["213"])) == {"shows": 1, "clicks": 2, "cost": 3.5}
+    assert asyncio.run(forecast.request("t", ["a"], ["213"])) == {
+        "shows": 1, "clicks": 2, "cost": 3.5, "asked": 1, "phrases": [{"phrase": "a", "shows": 1, "clicks": 2, "cpc": 2},
+                                                                     {"phrase": "b", "shows": 0, "clicks": 0, "cpc": None}]}
     assert calls[-1] == "DeleteForecastReport"
 
 
@@ -477,3 +485,76 @@ def test_groups_do_not_repeat_each_other(monkeypatch):
     first, second = asyncio.run(ads.write(prof(), kw))["groups"]
     assert len(first["ads"]) == 2 and len(second["ads"]) == 1  # одно объявление остаётся, чтобы группа не была пустой
     assert "уже есть в другой группе" in [u for n, u in asked if n == "ads"][1]
+
+
+def test_forecast_view_counts_from_real_sum():
+    # цифры плана 6: 10 000 ₽ на 14 дней, в Директ уходит 7377 ₽
+    saved = {"monthly": {"shows": 12543, "clicks": 337, "cost": 421436.34}, "clicks": 8, "cpc": 1251, "level": "few"}
+    f = forecast.view(saved, 7377, 14)
+    assert (f["clicks"], f["shows"], f["cpc"], f["ctr"], f["phrases"]) == (6, 220, 1251, 2.7, [])
+    assert forecast.view(None, 1, 1) is None and forecast.view({"error": "x"}, 1, 1) == {"error": "x"}
+    saved["monthly"]["phrases"] = [{"phrase": p, "shows": 1, "clicks": 1, "cpc": c} for p, c in (("a", None), ("b", 5), ("c", 9))]
+    assert [p["phrase"] for p in forecast.view(saved, 7377, 14)["phrases"]] == ["c", "b", "a"]
+
+
+def _groups_kw(*groups):
+    return {"groups": [{"name": n, "phrases": [{"phrase": p, "count": 9} for p in ps]} for n, *ps in groups]}
+
+
+def test_weak_groups_are_merged():
+    kw = _groups_kw(("Пицца", "пицца на дом", "пицца с доставкой"), ("Роллы", "роллы цена"), ("Сеты", "роллы сеты"))
+    monthly = {"phrases": [{"phrase": "пицца на дом", "clicks": 90}, {"phrase": "роллы цена", "clicks": 40},
+                           {"phrase": "сеты роллы", "clicks": 3}]}
+    assert keywords.layout(kw, monthly, 15) is None  # хватает на три группы
+    parts = keywords.layout(kw, monthly, 6)
+    assert parts == [[0], [1, 2]]  # слабая группа уходит к похожей
+    made = keywords.arrange(kw, parts)["groups"]
+    assert [g["name"] for g in made] == ["Пицца", "Роллы + Сеты"]
+    assert [p["phrase"] for p in made[1]["phrases"]] == ["роллы цена", "роллы сеты"]
+    assert keywords.arrange({"groups": kw["groups"][:2]}, parts)["groups"] == kw["groups"][:2]  # группу с тех пор удалили
+    big = _groups_kw(*((n, *(f"{n}{k}" for k in range(150))) for n in "абв"))
+    assert keywords.layout(big, {}, 1) is None  # в группу Директа столько не войдёт
+
+
+def test_region_is_required(monkeypatch):
+    async def collect(prof, previous=None, model=None, token=None):
+        return {**_groups_kw(("g", "роллы")), "minus_words": [], "region_ids": ["225"], "collected": 1, "city": prof["city"]}
+
+    async def tree(method, body):
+        return {"regions": [{"id": "225", "label": "Россия"}]}
+    monkeypatch.setattr(wordstat, "_call", tree)
+    for empty in ("", " , "):
+        with pytest.raises(UserError, match="по всей России"):
+            asyncio.run(regions.resolve(empty, None))
+    assert asyncio.run(regions.resolve("Вся Россия", None))[0] == ["225"]
+    monkeypatch.setattr(keywords, "collect", collect)
+    with TestClient(app) as c:
+        with get_session() as s:
+            u = User(yandex_id="r1", login="r")
+            s.add(u)
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="profile_ready", profile=prof())
+            old = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", profile=prof(), keywords={
+                **_groups_kw(("g", "роллы")), "minus_words": [], "region_ids": [], "collected": 1, "city": ""})
+            s.add_all([b, old])
+            s.commit()
+        _login(c, u.id)
+        send = lambda **kw: c.post(f"/business/{b.id}/profile", data={"services": "Роллы", **kw}).text  # noqa: E731
+        assert "Укажите города показа" in send(city=" , ")
+        assert "что-то одно" in send(city="Москва", everywhere="yes")
+        page = send(everywhere="yes")
+        assert "Регион:\n    Вся Россия" in page and "checked" in page and 'name="city" value=""' in page
+        assert "план составить нельзя" in c.get(f"/business/{old.id}").text
+        r = c.post(f"/business/{old.id}/plan", data={"budget": "10000", "days": "7"})
+        assert r.status_code == 400 and "не указан город" in r.text
+
+
+def test_refused_sitelinks_are_explained(monkeypatch):
+    async def opens(url):
+        return not url.endswith("1")
+    monkeypatch.setattr(site, "opens", opens)
+    pages = [{"url": f"https://a.ru/{n}", "label": "x"} for n in range(2)]
+    raw = [{"page": n, "title": t, "text": ""} for n, t in ((0, "Меню"), (1, "Цены"), (7, "Нет"), (0, "Ещё"))]
+    good, refused = asyncio.run(ads._links(raw, pages, "", [], set()))
+    assert good == [] and [x.split(":")[0] for x in refused] == ["Цены", "Нет", "Ещё"]
+    assert "не открылись" in refused[0]

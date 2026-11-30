@@ -88,6 +88,7 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
     """Утверждённая версия кампании: сохраняется у нас и больше не меняется."""
     today = today or datetime.now(timezone(timedelta(hours=3))).date()
     start = today + timedelta(days=1)
+    kw = keywords.arrange(kw, plan["ads"].get("layout"))
     groups = [{"name": f"{n + 1}. {g['name']}"[:255], "phrases": [p["phrase"] for p in g["phrases"]],
                "ads": variants(a), "url": a.get("url") or url}
               for n, (g, a) in enumerate(zip(kw["groups"], plan["ads"]["groups"]))]

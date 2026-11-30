@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, topics, yandex
+from app import ads, direct, forecast, keywords, topics, yandex
 from app.business import own, read_form
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Plan, get_session
@@ -52,6 +52,11 @@ def _banned(b: Business) -> str | None:
         "Уберите запросы, которые Директ не разрешает: " + ", ".join(phrases) if phrases else None)
 
 
+def _no_region(b: Business) -> str | None:
+    return None if b.keywords["region_ids"] else (
+        "В описании бизнеса не указан город. Укажите города или всю Россию и подберите запросы заново.")
+
+
 def _set_draft(draft_id: int, **values) -> None:
     with get_session() as s:
         s.execute(update(Draft).where(Draft.id == draft_id).values(**values))
@@ -68,14 +73,17 @@ async def _forecast(b: Business, budget: int, days: int) -> dict:
                                          b.keywords["region_ids"])
     except UserError as e:
         return {"error": str(e)}
-    return {"monthly": monthly, **forecast.estimate(monthly, budget, days)}
+    return {"monthly": monthly, **forecast.estimate(monthly, direct.limit(budget), days)}
 
 
 async def _task(plan_id: int, b: Business, budget: int, days: int) -> None:
     values: dict = {"state": "ready"}
     try:
         values["forecast"] = await _forecast(b, budget, days)
-        values["ads"] = await ads.write(b.profile, b.keywords)
+        f, parts = values["forecast"], None
+        if f.get("clicks"):
+            parts = keywords.layout(b.keywords, f["monthly"], f["clicks"])
+        values["ads"] = {**await ads.write(b.profile, keywords.arrange(b.keywords, parts)), "layout": parts}
     except UserError as e:
         values["error"] = str(e)
     except Exception:
@@ -95,6 +103,8 @@ async def create(request: Request, business_id: int, tasks: BackgroundTasks):
         return RedirectResponse(f"/business/{b.id}", status_code=303)
     if why := _banned(b):
         return error_page(request, "Директ не примет такую рекламу", why)
+    if why := _no_region(b):
+        return error_page(request, "Не указано, где показывать", why)
     form = await read_form(request)
     try:
         budget, days = int(form["budget"][0].replace(" ", "")), int(form["days"][0])
@@ -120,7 +130,8 @@ def show(request: Request, plan_id: int):
     if not found:
         return RedirectResponse("/", status_code=303)
     p, b = found
-    return render(request, "plan.html", user=current_user(request), p=p, b=b, d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
+    return render(request, "plan.html", user=current_user(request), p=p, b=b, f=forecast.view(p.forecast, direct.limit(p.budget), p.days),
+                  d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
@@ -137,7 +148,7 @@ async def save_ads(request: Request, plan_id: int):
         if errors:
             return error_page(request, "Объявления не сохранены", "Вернитесь назад и поправьте: " + "; ".join(errors))
         with get_session() as s:
-            s.execute(update(Plan).where(Plan.id == p.id).values(ads=new))
+            s.execute(update(Plan).where(Plan.id == p.id).values(ads={**p.ads, **new}))
             s.commit()
     return RedirectResponse(f"/plan/{p.id}", status_code=303)
 
@@ -178,10 +189,12 @@ async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
     if d and d.account_id != acc.external_id:
         return error_page(request, "Подключён другой кабинет", "Черновик начат в другом кабинете. Подключите его или создайте новый план.")
     if not d:
-        if b.state != "keywords_ready" or [g["name"] for g in b.keywords["groups"]] != [g["name"] for g in p.ads["groups"]]:
+        if b.state != "keywords_ready" or [g["name"] for g in keywords.arrange(b.keywords, p.ads.get("layout"))["groups"]] != [g["name"] for g in p.ads["groups"]]:
             return error_page(request, "Запросы изменились", "После создания плана вы поменяли запросы. Создайте новый план.")
         if why := _banned(b):
             return error_page(request, "Директ не примет такую рекламу", why)
+        if why := _no_region(b):
+            return error_page(request, "Не указано, где показывать", why)
         empty = [g["name"] for g in p.ads["groups"] if not direct.variants(g)]
         if empty:
             return error_page(request, "Не хватает объявлений", "Напишите хотя бы одно объявление для групп: " + ", ".join(empty))

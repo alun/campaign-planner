@@ -1,12 +1,15 @@
 """Подбор фраз: запросы из Вордстата, отбор и группировка моделью. Модель выбирает номера и не может придумать фразу."""
 
 import re
+from itertools import zip_longest
 
 from app import llm, profile, regions as geo, topics, wordstat
 from app.errors import UserError
 
 MIN_COUNT = 6  # фразам с 0–5 показами Директ ставит «мало показов»
 MAX_CANDIDATES = 300
+MIN_CLICKS, MIN_GROUPS = 5, 2  # переходов на группу; в одну всё не сливаем: объявления перестанут отвечать на запрос
+MAX_IN_GROUP = 199  # в группе Директа до 200 условий вместе с автотаргетингом
 SEEDS = llm.obj(seeds=llm.arr(llm.STR))
 SELECTION = llm.obj(groups=llm.arr(llm.obj(name=llm.STR, ids=llm.arr(llm.INT))), minus_words=llm.arr(llm.STR),
                     foreign_brands=llm.arr(llm.STR))
@@ -64,6 +67,46 @@ def _clean(seeds: list[str], seen: list[str], limit: int) -> list[str]:
             known.add(frozenset(s.split()))
             out.append(s)
     return out
+
+
+def _key(phrase: str) -> frozenset[str]:
+    return frozenset(WORD.findall(phrase.lower()))
+
+
+def layout(kw: dict, monthly: dict, clicks: int) -> list[list[int]] | None:
+    """Какие группы объединить, чтобы каждой досталось хотя бы MIN_CLICKS переходов. None — объединять не нужно."""
+    groups = kw["groups"]
+    want = max(MIN_GROUPS, clicks // MIN_CLICKS)
+    by_phrase = {_key(p["phrase"]): p["clicks"] for p in monthly.get("phrases") or []}
+    parts = [{"ids": [n], "size": len(g["phrases"]), "clicks": sum(by_phrase.get(_key(p["phrase"]), 0) for p in g["phrases"]),
+              "stems": stems(" ".join(p["phrase"] for p in g["phrases"]))} for n, g in enumerate(groups)]
+
+    def near(a: dict, b: dict) -> float:
+        return len(a["stems"] & b["stems"]) / (len(a["stems"] | b["stems"]) or 1)
+
+    while len(parts) > want:
+        pairs = [(weak, other) for weak in sorted(parts, key=lambda x: x["clicks"]) for other in parts
+                 if other is not weak and weak["size"] + other["size"] <= MAX_IN_GROUP]
+        if not pairs:
+            break
+        weak = pairs[0][0]  # самую слабую группу присоединяем к самой похожей
+        other = max((o for w, o in pairs if w is weak), key=lambda o: (near(weak, o), -o["clicks"]))
+        other.update(ids=sorted(other["ids"] + weak["ids"]), size=other["size"] + weak["size"],
+                     clicks=other["clicks"] + weak["clicks"], stems=other["stems"] | weak["stems"])
+        parts.remove(weak)
+    return sorted(p["ids"] for p in parts) if len(parts) < len(groups) else None
+
+
+def arrange(kw: dict, parts: list[list[int]] | None) -> dict:
+    """Запросы с объединёнными группами плана. Если группы с тех пор изменились, возвращаем как есть."""
+    groups = kw["groups"]
+    if not parts or sorted(n for ids in parts for n in ids) != list(range(len(groups))):
+        return kw
+    merged = []
+    for ids in parts:
+        rows = zip_longest(*(groups[n]["phrases"] for n in ids))  # по очереди, чтобы модель видела все темы
+        merged.append({"name": " + ".join(groups[n]["name"] for n in ids), "phrases": [p for row in rows for p in row if p]})
+    return {**kw, "groups": merged}
 
 
 async def collect(prof: dict, previous: dict | None = None, model: str | None = None,

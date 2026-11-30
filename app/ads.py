@@ -1,11 +1,13 @@
 """Объявления: тексты пишет модель, а факты, длину и запреты проверяет код."""
 
+import logging
 import re
 from urllib.parse import urldefrag
 
 from app import direct, keywords, llm, profile, site, topics
 from app.errors import UserError
 
+log = logging.getLogger("shoutout.ads")
 TITLE, TEXT, CALLOUT = 56, 81, 25
 MAX_WORD = 22
 LINK_TITLE, LINK_TEXT = 30, 60
@@ -120,18 +122,28 @@ def link_problem(x: dict, before: list[dict], known: str, foreign: list[str], ow
     return None
 
 
-async def _links(raw: list[dict], pages: list[dict], known: str, foreign: list[str], own: set[str]) -> list[dict]:
-    """Страницу модель выбирает по номеру. Меньше четырёх ссылок не показываем совсем."""
+async def _links(raw: list[dict], pages: list[dict], known: str, foreign: list[str], own: set[str]) -> tuple[list[dict], list[str]]:
+    """Страницу модель выбирает по номеру. Меньше четырёх ссылок не показываем совсем. Второй список — что отклонено и почему."""
     good: list[dict] = []
+    refused: list[str] = []
     for r in raw[:16]:
-        if len(good) == LINKS[1] or not 0 <= r["page"] < len(pages):
+        if len(good) == LINKS[1]:
+            break
+        if not 0 <= r["page"] < len(pages):
+            refused.append(f"{r['title']}: такой страницы нет в списке")
             continue
         x = {"title": " ".join(r["title"].split()), "text": " ".join(r["text"].split()), "url": pages[r["page"]]["url"]}
         if x["text"] and link_problem({**x, "title": "."}, [], known, foreign, own):
             x["text"] = ""  # описание необязательно
-        if not link_problem(x, good, known, foreign, own) and await site.opens(x["url"]):
+        why = link_problem(x, good, known, foreign, own)
+        if not why and not await site.opens(x["url"]):
+            why = "страница или раздел не открылись"
+        if why:
+            refused.append(f"{x['title']}: {why}")
+        else:
             good.append(x)
-    return good if len(good) >= LINKS[0] else []
+    log.info("sitelinks: страниц %s, предложено %s, принято %s, отклонено: %s", len(pages), len(raw), len(good), "; ".join(refused) or "нет")
+    return (good if len(good) >= LINKS[0] else []), refused
 
 
 async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
@@ -189,7 +201,8 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
         notes = (f"\n\nУже приняты, не повторяй ни в одной группе. Допиши недостающие до трёх:\n{kept or 'нет'}"
                  "\n\nОтклонены, напиши другие:\n" + "\n".join(rejected[:40]))
     groups = [{"name": g["name"], "url": urls.get(n), "ads": done[n]} for n, g in enumerate(kw["groups"])]
-    return {"groups": groups, "callouts": callouts, "sitelinks": await _links(links, pages, known, foreign, own)}
+    good, refused = await _links(links, pages, known, foreign, own)
+    return {"groups": groups, "callouts": callouts, "sitelinks": good, "sitelinks_refused": refused}
 
 
 def from_form(form: dict[str, list[str]], old: dict, base: str,

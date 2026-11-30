@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
-from app import keywords, profile, site, topics
+from app import keywords, profile, regions, site, topics
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Plan, get_session
 from app.errors import UserError
@@ -99,7 +99,8 @@ def show(request: Request, business_id: int):
     with get_session() as s:
         plans = s.scalars(select(Plan).where(Plan.business_id == b.id).order_by(Plan.id.desc())).all()
     return render(request, "business.html", plans=plans, user=current_user(request), b=b, sections=profile.SECTIONS,
-                  profile=b.profile or profile.empty(), warnings=topics.warnings(b.profile or {}), running=b.state.endswith("_running"))
+                  profile=b.profile or profile.empty(),
+                  everywhere=regions.everywhere((b.profile or {}).get("city", "")), warnings=topics.warnings(b.profile or {}), running=b.state.endswith("_running"))
 
 
 @router.post("/business/{business_id}/profile")
@@ -108,12 +109,20 @@ async def confirm(request: Request, business_id: int, tasks: BackgroundTasks):
     if not b:
         return RedirectResponse("/", status_code=303)
     if not b.state.endswith("_running"):
-        prof = profile.from_form(await read_form(request), b.profile or {})
+        form = await read_form(request)
+        prof = profile.from_form(form, b.profile or {})
+        everywhere, both = "everywhere" in form, False
+        if everywhere:
+            both = regions.named(prof["city"]) and not regions.everywhere(prof["city"])
+            prof["city"] = prof["city"] if both else regions.ALL
         if not prof["services"]:
             _save(b.id, profile=prof, state="profile_ready", keywords=None,
                   error="Добавьте хотя бы одну услугу: по ним подбираются запросы.")
         elif why := topics.stop(prof):
             _save(b.id, profile=prof, state="profile_ready", keywords=None, error=why)
+        elif both or not regions.named(prof["city"]):
+            _save(b.id, profile=prof, state="profile_ready", keywords=None,
+                  error="Выберите что-то одно: города или всю Россию." if both else regions.ASK)
         else:
             _save(b.id, profile=prof, state="keywords_running", keywords=None, error=None)
             tasks.add_task(_keywords_task, b.id, prof, b.keywords)

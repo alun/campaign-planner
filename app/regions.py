@@ -5,6 +5,9 @@ import asyncio
 from app import direct, wordstat
 from app.errors import UserError
 
+ALL = "Вся Россия"
+ASK = "Укажите города показа через запятую или отметьте «Показывать по всей России»: без этого реклама пошла бы на всю страну."
+
 _geo: dict[int, dict] = {}
 _lock = asyncio.Lock()
 
@@ -45,8 +48,18 @@ def pick(geo: dict[int, dict], name: str, near: list[int]) -> int | None:
     return None
 
 
+def named(cities: str) -> bool:
+    return any(c.strip() for c in cities.split(","))
+
+
+def everywhere(cities: str) -> bool:
+    return _norm(cities) in ("россия", _norm(ALL))
+
+
 async def resolve(cities: str, token: str | None) -> tuple[list[str], list[str]]:
     """(регионы показа, регионы для частот Вордстата). Если город не нашёлся, показывать рекламу некуда: останавливаемся."""
+    if not named(cities):
+        raise UserError(ASK)
     known, unknown = await wordstat.region_ids(cities)
     if not unknown:
         return known, known

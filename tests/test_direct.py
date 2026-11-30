@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from app import direct, yandex
+from app import ads, direct, forecast, yandex
 from app.crypto import encrypt
 from app.db import AdAccount, Business, Draft, Plan, User, get_session
 from app.errors import UserError
@@ -423,3 +423,42 @@ def test_old_spec_without_sitelinks(monkeypatch):
     fake = Fake()
     monkeypatch.setattr(direct, "call", fake)
     assert asyncio.run(direct.save("t", s, lambda c: None)) == [] and not fake.db["sitelinks"]
+
+
+def test_merged_groups_reach_the_draft(monkeypatch):
+    fake = Fake()
+
+    async def counters(token):
+        return []
+
+    async def monthly(token, phrases, regions):
+        return {"shows": 900, "clicks": 30, "cost": 30000.0, "asked": 3, "phrases": [
+            {"phrase": "маникюр цена", "shows": 600, "clicks": 25, "cpc": 900}, {"phrase": "педикюр", "shows": 200, "clicks": 4, "cpc": 1500},
+            {"phrase": "педикюр цена", "shows": 100, "clicks": 1, "cpc": 2000}]}
+
+    async def write(prof, kw, model=None):
+        return {"groups": [{"name": g["name"], "url": None, "ads": [{"angle": "query", "title": g["name"][:50], "text": "Запишитесь"}]}
+                           for g in kw["groups"]], "callouts": [], "sitelinks": [], "sitelinks_refused": ["Цены: длинно"]}
+    monkeypatch.setattr(direct, "call", fake)
+    monkeypatch.setattr(yandex, "metrika_counters", counters)
+    monkeypatch.setattr(ads, "write", write)
+    monkeypatch.setattr(forecast, "request", monthly)
+    kw = {**KW, "collected": 3, "city": "Москва", "groups": [*KW["groups"], {"name": "Цены", "phrases": [{"phrase": "педикюр цена", "count": 3}]}]}
+    with TestClient(app) as c:
+        with get_session() as s:
+            u = User(yandex_id="m1", login="m")
+            s.add(u)
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", keywords=kw, profile={})
+            s.add_all([b, AdAccount(user_id=u.id, external_id="778", login="m", access_token_enc=encrypt("t"))])
+            s.commit()
+        _login(c, u.id)
+        page = c.post(f"/business/{b.id}/plan", data={"budget": "10000", "days": "14"})
+        url = page.url.path
+        assert "Часть групп объединена" in page.text and "2000 ₽" in page.text and "Цены: длинно" in page.text
+        assert page.text.index("педикюр цена</td>") < page.text.index("маникюр цена</td>")
+        c.post(url + "/ads", data={"t0_0": "Маникюр", "x0_0": "Ждём", "t1_0": "Педикюр", "x1_0": "Запись"})
+        assert "Посмотреть" in c.get(url).text and c.get(url + "/demo").status_code == 200
+        assert "совпали с планом" in c.post(url + "/draft").text
+    assert [g["Name"] for g in fake.db["adgroups"]] == ["1. Маникюр", "2. Педикюр + Цены"]
+    assert len([k for k in fake.db["keywords"] if k["Keyword"] != direct.AUTO]) == 3

@@ -14,7 +14,8 @@
 <div class="card">
   <h2>По каким запросам покажем рекламу</h2>
   <p class="muted">Проверено запросов: {{ b.keywords.collected }}. Регион:
-    {{ b.keywords.city if b.keywords.region_ids else "вся территория показов, город не указан" }}</p>
+    {{ b.keywords.city if b.keywords.region_ids else "не указан" }}</p>
+  {% if not b.keywords.region_ids %}<p class="warn">Город не указан, поэтому план составить нельзя. Укажите города в описании ниже и подберите запросы заново.</p>{% endif %}
   {% if b.keywords.stat_ids and b.keywords.stat_ids != b.keywords.region_ids %}<p class="muted">В Вордстате нет части этих городов, поэтому «Ищут в месяц» посчитано по ближайшей территории, которая там есть. Рекламу покажем только в указанных городах.</p>{% endif %}
   {% for g in b.keywords.groups %}
   <h3>{{ g.name }}</h3>
@@ -47,7 +48,8 @@
   <h2>Описание бизнеса</h2>
   <p class="muted">Проверьте и поправьте, каждый пункт с новой строки. В рекламе используем только то, что вы подтвердите.</p>
   <form method="post" action="/business/{{ b.id }}/profile">
-    <label>Города показа через запятую<input name="city" value="{{ profile.city }}"></label>
+    <label>Города показа через запятую<input name="city" value="{{ "" if everywhere else profile.city }}"></label>
+    <p><label><input type="checkbox" name="everywhere" value="yes" style="width:auto"{% if everywhere %} checked{% endif %}> Показывать по всей России</label></p>
     {% for key, title in sections.items() %}
     <label>{{ title }}
       <textarea name="{{ key }}" rows="{{ [profile[key]|length + 1, 2]|max }}">{% for i in profile[key] %}{{ i.value }}

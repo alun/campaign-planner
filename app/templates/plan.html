@@ -9,18 +9,27 @@
   <p class="muted">Обычно это занимает одну-две минуты. Страница обновится сама.</p></div>
 <script>setTimeout(() => location.reload(), 5000)</script>
 {% else %}
-{% if p.forecast %}
+{% if f %}
 <div class="card">
   <h2>Чего ждать</h2>
-  {% set f = p.forecast %}
   {% if f.error %}<p class="warn">{{ f.error }}</p>
   {% elif f.level == "nodata" %}<p class="warn">У Директа мало данных по этим запросам, прогноза нет. Начните с небольшой суммы.</p>
   {% else %}
-  <p>Примерно <b>{{ f.clicks }}</b> переходов на сайт по <b>{{ f.cpc }} ₽</b>. Это прогноз Директа только для Поиска, а не обещание: реальная цена может отличаться в разы.</p>
-  {% if f.level == "demand" %}<p class="warn">Столько денег поиск по этим запросам не потратит: спроса хватит примерно на {{ f.spend }} ₽.
+  <p>Примерно <b>{{ f.shows }}</b> показов в Поиске и <b>{{ f.clicks }}</b> переходов на сайт по <b>{{ f.cpc }} ₽</b>.
+    Объявление открывают в {{ f.ctr|string|replace(".", ",") }}% показов, платите только за переходы. Посчитано от {{ limit }} ₽, которые уйдут в Директ. Это прогноз Директа только для Поиска, а не обещание: реальная цена может отличаться в разы.</p>
+  {% if f.level == "demand" %}<p class="warn">Столько денег поиск по этим запросам не потратит: спроса хватит примерно на {{ f.spend }} ₽ из {{ limit }} ₽.
     Остаток могут потратить сайты-партнёры Яндекса: прогноза по ним нет, переходы там обычно дешевле, но случайных больше.
     Чтобы тратить меньше, уменьшите бюджет, увеличьте срок, добавьте запросы или оставьте только Поиск.</p>
   {% elif f.level == "few" %}<p class="warn">Переходов мало, чтобы судить о рекламе. Увеличьте бюджет или уберите самые дорогие запросы.</p>{% endif %}
+  {% if f.phrases %}
+  {% macro rows(items) %}<table><tr><th>Запрос</th><th>Цена перехода</th><th>Показов в месяц</th><th>Переходов в месяц</th></tr>
+    {% for x in items %}<tr><td>{{ x.phrase }}</td><td>{{ x.cpc ~ " ₽" if x.cpc else "нет данных" }}</td><td>{{ x.shows }}</td><td>{{ x.clicks }}</td></tr>{% endfor %}</table>{% endmacro %}
+  <h3>Самые дорогие запросы</h3>
+  {{ rows(f.phrases[:10]) }}
+  {% if f.phrases|length > 10 %}<details><summary>Остальные запросы: {{ f.phrases|length - 10 }}</summary>{{ rows(f.phrases[10:]) }}</details>{% endif %}
+  {% if f.asked > f.phrases|length %}<p class="muted">Прогноз есть по {{ f.phrases|length }} запросам из {{ f.asked }}: Директ считает не больше ста за раз, берём самые частые.</p>{% endif %}
+  <p class="muted">Это прогноз верхнего места на весь месяц, до вашего бюджета. Чтобы убрать дорогие, <a href="/business/{{ b.id }}">измените запросы</a> и составьте новый план.</p>
+  {% else %}<p class="muted">Цены по каждому запросу появятся в новом плане: в этом они не сохранились.</p>{% endif %}
   {% endif %}
 </div>
 {% endif %}
@@ -31,6 +40,7 @@
     а сколько уточнений показать, решает площадка.</p>
   {% set total = namespace(n=0) %}{% for g in p.ads.groups %}{% set total.n = total.n + variants(g)|length %}{% endfor %}
   <p><b>Одна кампания.</b> Групп по темам запросов: {{ p.ads.groups|length }}, объявлений: {{ total.n }}.</p>
+  {% if p.ads.layout %}<p class="muted">Часть групп объединена: по прогнозу переходов мало, и на каждую отдельно их не хватило бы.</p>{% endif %}
   {% for g in p.ads.groups %}
   <h3>Группа {{ loop.index }}. {{ g.name }}</h3>
   {% for a in variants(g) %}
@@ -45,7 +55,8 @@
   {% else %}<p class="warn">Для этой группы не получилось написать объявления без выдуманных фактов. Напишите их ниже сами.</p>{% endfor %}
   {% if not g.url %}<p class="muted">Откроется {{ b.url }}. Если есть отдельная страница про это, укажите её ниже: человек сразу увидит то, что искал.</p>{% endif %}
   {% endfor %}
-  {% if not p.ads.sitelinks %}<p class="muted">Быстрых ссылок нет: на сайте не нашлось хотя бы четырёх подходящих страниц или разделов. Их можно добавить ниже.</p>{% endif %}
+  {% if not p.ads.sitelinks %}<p class="muted">Быстрых ссылок нет: на сайте не нашлось хотя бы четырёх подходящих страниц или разделов. Их можно добавить ниже.</p>
+  {% if p.ads.sitelinks_refused %}<details><summary>Какие ссылки отклонены</summary><ul>{% for x in p.ads.sitelinks_refused %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}{% endif %}
   {% if not d %}<details><summary>Изменить объявления</summary>
   <form method="post" action="/plan/{{ p.id }}/ads">
     {% for g in p.ads.groups %}{% set n = loop.index0 %}{% set items = variants(g) %}
@@ -92,7 +103,7 @@
   {% if not d %}
   <label><input type="radio" name="networks" value="yes" checked style="width:auto"> Поиск и сайты-партнёры Яндекса</label>
   <label><input type="radio" name="networks" value="no" style="width:auto"> Только Поиск: показы тем, кто ищет вас прямо сейчас</label>
-  {% if p.forecast and p.forecast.level == "demand" %}<p class="warn">Спроса в Поиске меньше, чем бюджета. Если оставить сайты-партнёры, остаток может уйти туда. Если выбрать только Поиск, часть денег, скорее всего, не потратится.</p>{% endif %}
+  {% if f and f.level == "demand" %}<p class="warn">Спроса в Поиске меньше, чем бюджета. Если оставить сайты-партнёры, остаток может уйти туда. Если выбрать только Поиск, часть денег, скорее всего, не потратится.</p>{% endif %}
   {% endif %}
   <button class="btn btn-ya-plain" type="submit">Сохранить черновик в Директе</button></form>
   {% endif %}

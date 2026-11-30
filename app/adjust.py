@@ -43,7 +43,7 @@ def protected(groups: list[dict], text: str = "") -> set[str]:
 def _groups(plan: Plan, kw: dict) -> list[dict]:
     return [{"name": g["name"], "phrases": [p["phrase"] for p in g["phrases"]],
              "ads": [{"title": a["title"], "text": a["text"]} for a in direct.variants(x)]}
-            for g, x in zip(kw["groups"], plan.ads["groups"])]
+            for g, x in zip(keywords.arrange(kw, plan.ads.get("layout"))["groups"], plan.ads["groups"])]
 
 
 def demo_state(plan: Plan, kw: dict, scenario: str) -> dict:
@@ -158,7 +158,7 @@ def describe(key: str, value, groups: list[dict]) -> str:
 
 def _ready(b: Business, p: Plan) -> bool:
     return bool(p.state == "ready" and p.ads and b.keywords and
-                [g["name"] for g in b.keywords["groups"]] == [g["name"] for g in p.ads["groups"]])
+                [g["name"] for g in keywords.arrange(b.keywords, p.ads.get("layout"))["groups"]] == [g["name"] for g in p.ads["groups"]])
 
 
 @router.get("/plan/{plan_id}/demo")
