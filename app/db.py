@@ -103,6 +103,18 @@ class Draft(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Event(Base):
+    """Журнал действий с кампанией: кто что решил и что ответил Директ."""
+
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id"), index=True)
+    action: Mapped[str] = mapped_column(String(32))  # moderate | launch | pause | limit, с _failed при ошибке
+    result: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class WordstatCache(Base):
     """Ответы Вордстата: квота 100 запросов в час, данные меняются медленно."""
 

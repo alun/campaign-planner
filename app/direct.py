@@ -1,4 +1,4 @@
-"""Черновик кампании в Директе (API v501). Здесь нет отправки на модерацию и запуска: черновик не показывается.
+"""Кампания в Директе (API v501). save только создаёт черновик; модерацию, запуск и паузу вызывает app/launch.py.
 
 Каждый шаг сначала ищет уже созданное, поэтому повтор после сбоя не создаёт дубль.
 """
@@ -310,3 +310,49 @@ async def _check_auto(token: str, crit: dict, groups: list[dict], s: dict) -> li
     wide = any((k["AutotargetingSettings"].get(part) or {}).get(name) != "NO"
                for k in auto for part, options in AUTOTARGETING.items() for name, value in options.items() if value == "NO")
     return ["автотаргетинг шире, чем задано"] if wide or len(auto) != len(groups) else []
+
+
+async def status(token: str, cid: int) -> dict:
+    found = await items(token, "campaigns", "Campaigns", {
+        "SelectionCriteria": {"Ids": [cid]}, "FieldNames": ["Id", "Status", "State", "StatusClarification"]})
+    if not found:
+        raise UserError("Кампания не найдена в кабинете.")
+    return found[0]
+
+
+AD_STATUS = {"DRAFT": "Черновик", "MODERATION": "На модерации", "PREACCEPTED": "Допущено, проверка продолжается",
+             "ACCEPTED": "Принято", "REJECTED": "Отклонено"}
+
+
+async def _statuses(token: str, cid: int) -> list[dict]:
+    return await items(token, "ads", "Ads", {"SelectionCriteria": {"CampaignIds": [cid]}, "FieldNames": ["Id", "Status", "StatusClarification"],
+                                             "ResponsiveAdFieldNames": ["Titles", "Texts", "Href"]})
+
+
+async def ad_statuses(token: str, cid: int) -> list[dict]:
+    return [{"title": _pair(a)[0] if a.get("ResponsiveAd") else f"№ {a['Id']}", "label": AD_STATUS.get(a["Status"], "Неизвестно"),
+             "why": a.get("StatusClarification") if a["Status"] == "REJECTED" else None} for a in await _statuses(token, cid)]
+
+
+async def draft_ads(token: str, cid: int) -> list[int]:
+    return [a["Id"] for a in await _statuses(token, cid) if a["Status"] == "DRAFT"]
+
+
+async def moderate(token: str, ad_ids: list[int]) -> None:
+    ids(await call(token, "ads", "moderate", {"SelectionCriteria": {"Ids": ad_ids}}), "ModerateResults")
+
+
+async def switch(token: str, cid: int, method: str) -> None:
+    """suspend или resume. Верим не ответу, а прочитанному состоянию."""
+    key = {"suspend": "SuspendResults", "resume": "ResumeResults"}[method]
+    ids(await call(token, "campaigns", method, {"SelectionCriteria": {"Ids": [cid]}}), key)
+    if ((await status(token, cid))["State"] == "SUSPENDED") != (method == "suspend"):
+        raise UserError("Директ принял команду, но состояние кампании не изменилось. Проверьте её в кабинете.")
+
+
+async def set_limit(token: str, cid: int, s: dict) -> None:
+    side = campaign(s)["UnifiedCampaign"]["BiddingStrategy"]
+    ids(await call(token, "campaigns", "update", {"Campaigns": [{"Id": cid, "UnifiedCampaign": {"BiddingStrategy": side}}]}),
+        "UpdateResults")
+    if "бюджет или срок" in await check(token, cid, s):
+        raise UserError("Директ принял новую сумму, но в кабинете она не изменилась.")

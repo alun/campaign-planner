@@ -30,6 +30,7 @@ class Settings:
     llm_reasoning: str | None
     wordstat_api_key: str | None
     wordstat_folder_id: str | None
+    launch_enabled: bool = False
 
 
 def load() -> Settings:
@@ -49,6 +50,7 @@ def load() -> Settings:
         llm_reasoning=os.environ.get("LLM_REASONING") or None,
         wordstat_api_key=os.environ.get("WORDSTAT_API_KEY") or None,
         wordstat_folder_id=os.environ.get("WORDSTAT_FOLDER_ID") or None,
+        launch_enabled=os.environ.get("LAUNCH_ENABLED") == "1",
     )
 
 

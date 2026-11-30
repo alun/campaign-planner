@@ -239,6 +239,150 @@ def test_maps_are_off_and_checked(monkeypatch):
     assert asyncio.run(direct.check("t", camp["Id"], old)) == []
 
 
+class Live(Fake):
+    """Кабинет с модерацией и паузой. stuck — пауза принята, но не сработала."""
+
+    stuck = False
+
+    def add(self, service, params):
+        out = super().add(service, params)
+        for x in self.db["campaigns"]:
+            x.setdefault("State", "OFF")
+        for x in self.db["ads"]:
+            x.setdefault("Status", "DRAFT")
+        return out
+
+    def moderate(self, service, params):
+        for a in self.db["ads"]:
+            if a["Id"] in params["SelectionCriteria"]["Ids"]:
+                a["Status"] = "MODERATION"
+        self.db["campaigns"][0]["Status"] = "MODERATION"
+        return {"ModerateResults": [{"Id": i} for i in params["SelectionCriteria"]["Ids"]]}
+
+    def suspend(self, service, params):
+        c = self.db["campaigns"][0]
+        if c["Status"] == "DRAFT":
+            return {"SuspendResults": [{"Errors": [{"Code": 8300, "Details": "черновик"}]}]}
+        if not self.stuck:
+            c["State"] = "SUSPENDED"
+        return {"SuspendResults": [{"Id": c["Id"]}]}
+
+    def resume(self, service, params):
+        self.db["campaigns"][0]["State"] = "ON"
+        return {"ResumeResults": [{"Id": self.db["campaigns"][0]["Id"]}]}
+
+    def update(self, service, params):
+        if service == "campaigns":
+            new = params["Campaigns"][0]["UnifiedCampaign"]
+            self.db["campaigns"][0]["UnifiedCampaign"].update(new)
+            return {"UpdateResults": [{"Id": params["Campaigns"][0]["Id"]}]}
+        return super().update(service, params)
+
+
+def _saved(monkeypatch, uid):
+    """Владелец с сохранённым черновиком; возвращает кабинет и адрес плана."""
+    from datetime import timedelta
+
+    from app import launch
+    fake = Live()
+    monkeypatch.setattr(direct, "call", fake)
+    s = direct.spec(PLAN, "https://example.com/", KW, uid, None, launch.today() + timedelta(days=3))
+    asyncio.run(direct.save("t", s, lambda c: None))
+    with get_session() as db:
+        u = User(yandex_id=uid, login=uid)
+        db.add(u)
+        db.flush()
+        b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", profile={}, keywords=KW)
+        db.add_all([b, AdAccount(user_id=u.id, external_id=uid, login=uid, access_token_enc=encrypt("t"))])
+        db.flush()
+        p = Plan(business_id=b.id, state="ready", budget=10000, days=14, ads=ADS)
+        db.add(p)
+        db.flush()
+        db.add(Draft(plan_id=p.id, account_id=uid, state="saved", spec=s, campaign_id=fake.db["campaigns"][0]["Id"]))
+        db.commit()
+        return fake, u.id, f"/plan/{p.id}/campaign"
+
+
+def _allow(monkeypatch):
+    import dataclasses
+
+    from app import launch
+    monkeypatch.setattr(launch, "settings", dataclasses.replace(launch.settings, launch_enabled=True))
+
+
+def test_launch_is_closed_by_default(monkeypatch):
+    fake, uid, url = _saved(monkeypatch, "launch-off")
+    with TestClient(app) as c:
+        _login(c, uid)
+        assert "выключены" in c.get(url).text
+        for action in ("moderate", "launch"):
+            assert c.post(f"{url}/{action}", data={"sure": "yes"}).status_code == 403
+    assert not {m for _, m in fake.calls} & {"moderate", "resume", "suspend"}
+
+
+def test_moderation_launch_pause(monkeypatch):
+    fake, uid, url = _saved(monkeypatch, "launch-on")
+    _allow(monkeypatch)
+    camp = fake.db["campaigns"][0]
+    with TestClient(app) as c:
+        _login(c, uid)
+        assert c.post(f"{url}/moderate").status_code == 400  # без отметки
+        c.post(f"{url}/moderate", data={"sure": "yes"})
+        assert (camp["Status"], camp["State"]) == ("MODERATION", "SUSPENDED")
+        assert c.post(f"{url}/launch", data={"sure": "yes"}).status_code == 400 and camp["State"] == "SUSPENDED"
+        camp["Status"] = "ACCEPTED"
+        strategy = camp["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]
+        right = strategy["CustomPeriodBudget"]
+        strategy["CustomPeriodBudget"] = {**right, "SpendLimit": right["SpendLimit"] * 2}
+        assert c.post(f"{url}/launch", data={"sure": "yes"}).status_code == 400 and camp["State"] == "SUSPENDED"
+        strategy["CustomPeriodBudget"] = right
+        c.post(f"{url}/launch", data={"sure": "yes"})
+        assert camp["State"] == "ON" and "не подтверждали" not in c.get(url).text
+        c.post(f"{url}/pause")
+        assert camp["State"] == "SUSPENDED"
+        camp["State"] = "ON"  # включили в кабинете
+        assert "не подтверждали" in c.get(url).text
+
+
+def test_failed_pause_after_moderation_is_visible(monkeypatch):
+    fake, uid, url = _saved(monkeypatch, "launch-stuck")
+    _allow(monkeypatch)
+    fake.stuck = True
+    with TestClient(app) as c:
+        _login(c, uid)
+        assert c.post(f"{url}/moderate", data={"sure": "yes"}).status_code == 400
+        assert "не подтверждали" in c.get(url).text
+        fake.stuck = False
+        c.post(f"{url}/moderate", data={"sure": "yes"})  # повтор не отправляет второй раз, но ставит паузу
+        assert fake.db["campaigns"][0]["State"] == "SUSPENDED"
+    assert [m for _, m in fake.calls].count("moderate") == 1
+
+
+def test_limit_only_goes_down(monkeypatch):
+    fake, uid, url = _saved(monkeypatch, "launch-limit")
+    with TestClient(app) as c:
+        _login(c, uid)
+        for bad in ("12000", "10000", "100", "много", ""):
+            assert c.post(f"{url}/limit", data={"budget": bad}).status_code == 400
+        c.post(f"{url}/limit", data={"budget": "8 000"})
+        budget = fake.db["campaigns"][0]["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]["CustomPeriodBudget"]
+        assert budget["SpendLimit"] == direct.limit(8000) * direct.MICRO and budget["AutoContinue"] == "NO"
+        page = c.get(url).text
+        assert "8000 ₽" in page and "Всё совпадает" in page
+        assert c.post(f"{url}/limit", data={"budget": "9000"}).status_code == 400  # обратно не поднять
+
+
+def test_stranger_cannot_touch_campaign(monkeypatch):
+    fake, _, url = _saved(monkeypatch, "launch-own")
+    _, other, _ = _saved(monkeypatch, "launch-other")
+    monkeypatch.setattr(direct, "call", fake)
+    fake.calls.clear()
+    with TestClient(app) as c:
+        _login(c, other)
+        c.post(f"{url}/pause", follow_redirects=False)
+        assert fake.calls == []
+
+
 def test_campaign_labels():
     assert yandex.campaign_label({"Status": "DRAFT", "State": "OFF"}) == "Черновик"
     assert yandex.campaign_label({"Status": "ACCEPTED", "State": "SUSPENDED"}) == "На паузе"
