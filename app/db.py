@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, create_engine
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import settings
@@ -84,6 +84,22 @@ class Plan(Base):
     days: Mapped[int]
     forecast: Mapped[dict | None] = mapped_column(JSON)
     ads: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Draft(Base):
+    """Черновик плана в Директе. Один на план; spec — утверждённая версия, она не меняется."""
+
+    __tablename__ = "drafts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("plans.id"), unique=True)
+    account_id: Mapped[str] = mapped_column(String(64))  # ClientId кабинета
+    state: Mapped[str] = mapped_column(String(32))  # running | failed | saved
+    error: Mapped[str | None] = mapped_column(Text)
+    spec: Mapped[dict] = mapped_column(JSON)
+    campaign_id: Mapped[int | None] = mapped_column(BigInteger)
+    mismatches: Mapped[list | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

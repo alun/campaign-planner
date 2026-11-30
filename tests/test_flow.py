@@ -132,7 +132,7 @@ def test_full_flow(monkeypatch):
         page = c.post("/business", data={"url": "example.com"})
         assert "Маникюр — 2000 ₽" in page.text and "предположение" in page.text
         with get_session() as s:
-            b = s.query(Business).one()
+            b = s.query(Business).filter_by(user_id=u.id).one()
         page = c.post(f"/business/{b.id}/profile", data={"city": "Москва", "services": "Маникюр — 2000 ₽"})
         assert "маникюр цена" in page.text and "редкая" not in page.text and "курсы" in page.text
         page = c.post(f"/business/{b.id}/keywords", data={"g0": "маникюр цена\nманикюр рядом", "minus": "курсы, маникюр"})

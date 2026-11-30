@@ -1,0 +1,162 @@
+import asyncio
+import itertools
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import direct, yandex
+from app.crypto import encrypt
+from app.db import AdAccount, Business, Draft, Plan, User, get_session
+from app.errors import UserError
+from app.main import app
+from tests.test_flow import _login
+
+KW = {"groups": [{"name": "Маникюр", "phrases": [{"phrase": "маникюр цена", "count": 9}]},
+                 {"name": "Педикюр", "phrases": [{"phrase": "педикюр", "count": 8}]}],
+      "region_ids": ["213"], "minus_words": ["курсы"]}
+ADS = {"groups": [{"name": n, "titles": [n], "texts": ["Запишитесь"]} for n in ("Маникюр", "Педикюр")],
+       "callouts": ["Онлайн-запись"]}
+PLAN = {"ads": ADS, "forecast": {"cpc": 100}, "budget": 10000, "days": 14}
+
+
+class Fake:
+    """Кабинет в памяти. fail — номер вызова, ответ на который «теряется» уже после выполнения."""
+
+    def __init__(self, fail=None):
+        self.db = {"campaigns": [], "adgroups": [], "keywords": [], "ads": [], "adextensions": []}
+        self.next, self.fail, self.calls = itertools.count(100), fail, []
+
+    KEYS = {"campaigns": "Campaigns", "adgroups": "AdGroups", "keywords": "Keywords", "ads": "Ads",
+            "adextensions": "AdExtensions"}
+
+    async def __call__(self, token, service, method, params):
+        self.calls.append((service, method))
+        result = getattr(self, method)(service, params)
+        if len(self.calls) == self.fail:
+            raise UserError("Директ не ответил")
+        return result
+
+    def add(self, service, params):
+        out = []
+        for x in params[self.KEYS[service]]:
+            x = {"Id": next(self.next), **x}
+            if service == "campaigns":
+                x["Status"] = "DRAFT"
+                x["UnifiedCampaign"]["Settings"] = x["UnifiedCampaign"]["Settings"] + [
+                    {"Option": "ENABLE_AREA_OF_INTEREST_TARGETING", "Value": "YES"}]
+            if service == "adgroups":
+                self.db["keywords"].append({"Id": next(self.next), "AdGroupId": x["Id"], "Keyword": direct.AUTO})
+            self.db[service].append(x)
+            out.append({"Id": x["Id"]})
+        return {"AddResults": out}
+
+    def update(self, service, params):
+        for new in params[self.KEYS[service]]:
+            old = next(x for x in self.db[service] if x["Id"] == new["Id"])
+            if service == "campaigns":
+                for n in new["UnifiedCampaign"]["Settings"]:
+                    next(o for o in old["UnifiedCampaign"]["Settings"] if o["Option"] == n["Option"])["Value"] = n["Value"]
+            else:
+                old.update(new)
+        return {"UpdateResults": [{"Id": n["Id"]} for n in params[self.KEYS[service]]]}
+
+    def get(self, service, params):
+        crit = params["SelectionCriteria"]
+        rows = self.db[service]
+        if "AdGroupIds" in crit:
+            rows = [x for x in rows if x["AdGroupId"] in crit["AdGroupIds"]]
+        if "Ids" in crit:
+            rows = [x for x in rows if x["Id"] in crit["Ids"]]
+        return {self.KEYS[service]: list(rows)}
+
+
+def make(marker="abc"):
+    return direct.spec(PLAN, "https://example.com/", KW, marker, 5, date(2026, 12, 1))
+
+
+def test_spec_stays_within_approved_sum():
+    s = make()
+    assert s["limit"] * direct.VAT <= PLAN["budget"] and (s["start"], s["end"]) == ("2026-12-02", "2026-12-15")
+    body = direct.campaign(s)["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]
+    assert body["CustomPeriodBudget"]["AutoContinue"] == "NO" and body["BidCeiling"] == 150_000_000
+
+
+def test_lost_answers_do_not_duplicate(monkeypatch):
+    clean = Fake()
+    monkeypatch.setattr(direct, "call", clean)
+    assert asyncio.run(direct.save("t", make(), lambda c: None)) == []
+    assert not {m for _, m in clean.calls} - {"add", "update", "get"}  # ни модерации, ни запуска
+    auto = [k for k in clean.db["keywords"] if k["Keyword"] == direct.AUTO]
+    assert all(k["AutotargetingSettings"]["Categories"]["Broader"] == "NO" for k in auto)
+    size = {k: len(v) for k, v in clean.db.items()}
+    assert size == {"campaigns": 1, "adgroups": 2, "keywords": 4, "ads": 2, "adextensions": 1}
+    for n in range(1, len(clean.calls) + 1):  # сбой на любом шаге и повтор дают то же самое
+        fake = Fake(n)
+        monkeypatch.setattr(direct, "call", fake)
+        try:
+            asyncio.run(direct.save("t", make(), lambda c: None))
+        except UserError:
+            pass
+        assert asyncio.run(direct.save("t", make(), lambda c: None)) == []
+        assert {k: len(v) for k, v in fake.db.items()} == size
+
+
+def test_changed_budget_is_reported(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    asyncio.run(direct.save("t", make(), lambda c: None))
+    strategy = fake.db["campaigns"][0]["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]
+    strategy["CustomPeriodBudget"] = {**strategy["CustomPeriodBudget"], "SpendLimit": 1}
+    assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], make())) == ["бюджет или срок"]
+
+
+def test_moderated_campaign_is_not_touched(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    asyncio.run(direct.save("t", make(), lambda c: None))
+    fake.db["campaigns"][0]["Status"], fake.calls = "MODERATION", []
+    with pytest.raises(UserError):
+        asyncio.run(direct.save("t", make(), lambda c: None))
+    assert fake.calls == [("campaigns", "get")]
+
+
+def test_item_errors_are_shown():
+    with pytest.raises(UserError, match="нельзя"):
+        direct.ids({"AddResults": [{"Errors": [{"Code": 1, "Message": "m", "Details": "нельзя"}]}]})
+
+
+def test_draft_screen(monkeypatch):
+    fake = Fake(fail=5)
+
+    async def counters(token):
+        return [{"id": 5, "site": "www.example.com"}]
+    monkeypatch.setattr(direct, "call", fake)
+    monkeypatch.setattr(yandex, "metrika_counters", counters)
+    with TestClient(app) as c:
+        with get_session() as s:
+            u, other = User(yandex_id="d1", login="d"), User(yandex_id="d2", login="e")
+            s.add_all([u, other])
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", keywords=KW, profile={})
+            s.add(b)
+            s.add(AdAccount(user_id=u.id, external_id="777", login="d", access_token_enc=encrypt("t")))
+            s.flush()
+            p = Plan(business_id=b.id, state="ready", budget=10000, days=14, ads=ADS, forecast={"cpc": 100, "level": "ok"})
+            s.add(p)
+            s.commit()
+        url = f"/plan/{p.id}"
+        _login(c, other.id)
+        c.post(url + "/draft")
+        assert not fake.calls
+        c.cookies.clear()
+        _login(c, u.id)
+        assert "Сохранить черновик" in c.get(url).text
+        assert "Директ не ответил" in c.post(url + "/draft").text
+        page = c.post(url + "/draft").text
+        assert "Сохранено в кабинете" in page and "совпали с планом" in page
+        c.post(url + "/draft")
+        assert len(fake.db["campaigns"]) == 1
+        assert c.post(url + "/ads", data={"t0": "Новый", "x0": "Текст"}).status_code == 400
+        with get_session() as s:
+            assert s.query(Draft).one().campaign_id == fake.db["campaigns"][0]["Id"]
