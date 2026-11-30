@@ -15,6 +15,7 @@
   <h2>По каким запросам покажем рекламу</h2>
   <p class="muted">Проверено запросов: {{ b.keywords.collected }}. Регион:
     {{ b.keywords.city if b.keywords.region_ids else "вся территория показов, город не указан" }}</p>
+  {% if b.keywords.stat_ids and b.keywords.stat_ids != b.keywords.region_ids %}<p class="muted">В Вордстате нет части этих городов, поэтому «Ищут в месяц» посчитано по ближайшей территории, которая там есть. Рекламу покажем только в указанных городах.</p>{% endif %}
   {% for g in b.keywords.groups %}
   <h3>{{ g.name }}</h3>
   <table><tr><th>Запрос</th><th>Ищут в месяц</th></tr>

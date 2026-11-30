@@ -25,8 +25,7 @@ PLAN = {"ads": ADS, "forecast": {"cpc": 100}, "budget": 10000, "days": 14}
 class Fake:
     """Кабинет в памяти. fail — номер вызова, ответ на который «теряется» уже после выполнения."""
 
-    def __init__(self, fail=None, area="NO"):
-        self.area = area
+    def __init__(self, fail=None):
         self.db = {"campaigns": [], "adgroups": [], "keywords": [], "ads": [], "adextensions": [], "sitelinks": []}
         self.next, self.fail, self.calls = itertools.count(100), fail, []
 
@@ -46,8 +45,6 @@ class Fake:
             x = {"Id": next(self.next), **x}
             if service == "campaigns":
                 x["Status"] = "DRAFT"
-                x["UnifiedCampaign"] = {**x["UnifiedCampaign"], "Settings": x["UnifiedCampaign"]["Settings"] + [
-                    {"Option": "ENABLE_AREA_OF_INTEREST_TARGETING", "Value": self.area}]}
             if service == "ads":
                 ad = x["ResponsiveAd"]
                 x["ResponsiveAd"] = {**ad, "Titles": [{"Title": t} for t in ad["Titles"]], "Texts": [{"Text": t} for t in ad["Texts"]]}
@@ -223,9 +220,23 @@ def test_search_only(monkeypatch):
     monkeypatch.setattr(direct, "call", fake)
     assert asyncio.run(direct.save("t", s, lambda c: None)) == []
     strategy = fake.db["campaigns"][0]["UnifiedCampaign"]["BiddingStrategy"]
-    assert strategy["Network"] == {"BiddingStrategyType": "SERVING_OFF"}
+    assert strategy["Network"] == {"BiddingStrategyType": "SERVING_OFF", "PlacementTypes": {"Network": "NO", "Maps": "NO"}}
     strategy["Network"] = {"BiddingStrategyType": "NETWORK_DEFAULT"}
     assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], s)) == ["показы на сайтах-партнёрах"]
+
+
+def test_maps_are_off_and_checked(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    assert asyncio.run(direct.save("t", make(), lambda c: None)) == []
+    camp = fake.db["campaigns"][0]
+    side = camp["UnifiedCampaign"]["BiddingStrategy"]
+    assert side["Network"]["PlacementTypes"] == {"Network": "YES", "Maps": "NO"}
+    side["Search"]["PlacementTypes"] = {**direct.PLACES, "Maps": "YES"}
+    assert asyncio.run(direct.check("t", camp["Id"], make())) == ["места показа в Поиске"]
+    old = {k: v for k, v in make().items() if k != "places"}  # старый черновик: места не задавали и не сверяем
+    assert "PlacementTypes" not in direct.campaign(old)["UnifiedCampaign"]["BiddingStrategy"]["Search"]
+    assert asyncio.run(direct.check("t", camp["Id"], old)) == []
 
 
 def test_campaign_labels():
@@ -236,12 +247,12 @@ def test_campaign_labels():
 
 def test_word_forms_of_minus_words_are_not_a_mismatch(monkeypatch):
     s = direct.spec(PLAN, "https://example.com/", {**KW, "minus_words": ["бесплатно", "бесплатный", "курсы"]}, "x", None)
-    fake = Fake(area="YES")
+    fake = Fake()
     monkeypatch.setattr(direct, "call", fake)
-    assert asyncio.run(direct.save("t", s, lambda c: None)) == [direct.AREA]
+    assert asyncio.run(direct.save("t", s, lambda c: None)) == []
     camp = fake.db["campaigns"][0]
     camp["NegativeKeywords"] = {"Items": ["бесплатно", "курсы"]}
-    assert asyncio.run(direct.check("t", camp["Id"], s)) == [direct.AREA]
+    assert asyncio.run(direct.check("t", camp["Id"], s)) == []
     camp["NegativeKeywords"] = {"Items": ["бесплатно"]}
     assert "минус-слова" in asyncio.run(direct.check("t", camp["Id"], s))
 

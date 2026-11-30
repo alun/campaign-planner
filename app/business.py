@@ -8,7 +8,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
 from app import keywords, profile, site, topics
-from app.db import Business, Plan, get_session
+from app.crypto import decrypt
+from app.db import AdAccount, Business, Plan, get_session
 from app.errors import UserError
 from app.web import current_user, error_page, render
 
@@ -61,9 +62,15 @@ async def _profile_task(business_id: int, url: str) -> None:
     await _run(business_id, "profile_ready", work)
 
 
+def _token(business_id: int) -> str | None:
+    with get_session() as s:
+        acc = s.scalar(select(AdAccount).join(Business, Business.user_id == AdAccount.user_id).where(Business.id == business_id))
+    return decrypt(acc.access_token_enc) if acc else None
+
+
 async def _keywords_task(business_id: int, prof: dict, previous: dict | None) -> None:
     async def work():
-        return {"state": "keywords_ready", "keywords": await keywords.collect(prof, previous), "error": None}
+        return {"state": "keywords_ready", "keywords": await keywords.collect(prof, previous, token=_token(business_id)), "error": None}
     await _run(business_id, "profile_confirmed", work)
 
 

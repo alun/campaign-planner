@@ -23,9 +23,8 @@ AUTOTARGETING = {"Categories": {"Exact": "YES", "Narrow": "YES", "Alternative": 
                  "BrandOptions": {"WithoutBrands": "YES", "WithAdvertiserBrand": "YES", "WithCompetitorsBrand": "NO"}}
 # По умолчанию Директ переписывает тексты и добавляет свои материалы
 OFF = ("ALTERNATIVE_TEXTS_ENABLED", "AUTO_ASSETS_ENABLED")
-# Настройки нет в документации, на запись API её не меняет (проверено 2026-11-30), поэтому только предупреждаем
-AREA = ("реклама может показываться людям из других регионов, которые интересуются вашим городом "
-        "(через API не выключается, проверьте настройку региона в кабинете)")
+# Организации Яндекс Бизнеса мы не привязываем, товарного фида нет: без них эти места бесполезны. По умолчанию всё включено
+PLACES = {"SearchResults": "YES", "DynamicPlaces": "YES", "ProductGallery": "NO", "Maps": "NO", "SearchOrganizationList": "NO"}
 AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
 
 
@@ -97,7 +96,8 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
             "ceiling": round(cpc * 1.5) if cpc else None, "start": start.isoformat(),
             "end": (start + timedelta(days=plan["days"] - 1)).isoformat(), "regions": [int(r) for r in kw["region_ids"]],
             "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"],
-            "sitelinks": plan["ads"].get("sitelinks", []), "networks": networks, "groups": groups}
+            "sitelinks": plan["ads"].get("sitelinks", []), "networks": networks, "places": PLACES,
+            "groups": groups}
 
 
 def network(s: dict) -> str:
@@ -112,6 +112,10 @@ def campaign(s: dict) -> dict:
     unified = {"BiddingStrategy": {"Search": {"BiddingStrategyType": "WB_MAXIMUM_CLICKS", "WbMaximumClicks": strategy},
                                    "Network": {"BiddingStrategyType": network(s)}},
                "Settings": [{"Option": OFF[0], "Value": "NO"}], "AttributionModel": "AUTO"}
+    if s.get("places"):
+        side = unified["BiddingStrategy"]
+        side["Search"]["PlacementTypes"] = s["places"]
+        side["Network"]["PlacementTypes"] = {"Network": "YES" if s.get("networks", True) else "NO", "Maps": s["places"]["Maps"]}
     if s["counter"]:
         unified["CounterIds"] = {"Items": [s["counter"]]}
     body = {"Name": s["name"], "StartDate": s["start"], "EndDate": s["end"], "TimeZone": "Europe/Moscow",
@@ -230,7 +234,8 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
     crit = {"SelectionCriteria": {"CampaignIds": [cid]}}
     found = await items(token, "campaigns", "Campaigns", {
         "SelectionCriteria": {"Ids": [cid]}, "FieldNames": ["Id", "Status", "NegativeKeywords"],
-        "UnifiedCampaignFieldNames": ["BiddingStrategy", "CounterIds", "Settings"]})
+        "UnifiedCampaignFieldNames": ["BiddingStrategy", "CounterIds", "Settings"],
+        "UnifiedCampaignSearchStrategyPlacementTypesFieldNames": list(PLACES)})
     if not found:
         return ["кампания не найдена в кабинете"]
     c, want, out = found[0], campaign(s), []
@@ -242,6 +247,9 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
         out.append("бюджет или срок")
     if ((u.get("BiddingStrategy") or {}).get("Network") or {}).get("BiddingStrategyType") != network(s):
         out.append("показы на сайтах-партнёрах")
+    places = search.get("PlacementTypes") or {}
+    if any(places.get(k) != v for k, v in (s.get("places") or {}).items()):
+        out.append("места показа в Поиске")
     if got.get("BidCeiling") != need.get("BidCeiling"):
         out.append("предел цены клика")
     if s["counter"] not in ((u.get("CounterIds") or {}).get("Items") or []) + [None]:
@@ -255,8 +263,6 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
         out.append("Директ может переписывать тексты")
     if settings.get(OFF[1]) == "YES":
         out.append("Директ может добавлять свои заголовки и картинки")
-    if settings.get("ENABLE_AREA_OF_INTEREST_TARGETING") == "YES":
-        out.append(AREA)
     groups = await items(token, "adgroups", "AdGroups", {**crit, "FieldNames": ["Id", "Name", "RegionIds"]})
     if {g["Name"] for g in groups} != {g["name"] for g in s["groups"]}:
         out.append("группы")

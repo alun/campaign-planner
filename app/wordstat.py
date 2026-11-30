@@ -70,15 +70,23 @@ def find_region(nodes: list[dict], city: str, part: bool = False) -> list[str]:
 ALIASES = {"питер": "санкт-петербург", "спб": "санкт-петербург", "мск": "москва", "вся россия": "россия"}
 
 
+async def tree() -> list[dict]:
+    return (await _call("getRegionsTree", {})).get("regions", [])
+
+
+def all_ids(nodes: list[dict]) -> set[str]:
+    return {str(n["id"]) for n in nodes} | {i for n in nodes for i in all_ids(n.get("children") or [])}
+
+
 async def region_ids(cities: str) -> tuple[list[str], list[str]]:
     """Регионы по названиям через запятую. Второй список — названия, которые не нашлись или неоднозначны."""
     names = [c.strip() for c in cities.split(",") if c.strip()]
     if not names:
         return [], []
-    tree = (await _call("getRegionsTree", {})).get("regions", [])
+    nodes = await tree()
     ids, unknown = [], []
     for name in names:
         wanted = ALIASES.get(name.lower(), name)
-        found = find_region(tree, wanted) or find_region(tree, wanted, part=True)
+        found = find_region(nodes, wanted) or find_region(nodes, wanted, part=True)
         ids.append(found[0]) if len(found) == 1 else unknown.append(name)
     return list(dict.fromkeys(ids)), unknown

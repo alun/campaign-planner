@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import web
-from app import ads, forecast, keywords, llm, profile, site, topics, wordstat
+from app import ads, forecast, keywords, llm, profile, regions, site, topics, wordstat
 from app.config import settings
 from app.db import Business, User, get_session
 from app.errors import UserError
@@ -82,6 +82,28 @@ def test_several_cities(monkeypatch):
         return {"regions": [{"id": "213", "label": "Москва"}, {"id": "2", "label": "Санкт-Петербург"}]}
     monkeypatch.setattr(wordstat, "_call", call)
     assert asyncio.run(wordstat.region_ids("Москва , Питер, Нарния")) == (["213", "2"], ["Нарния"])
+
+
+def test_small_towns_come_from_direct(monkeypatch):
+    rows = [(225, "Россия", "Country", None), (10174, "Область", "Federation subject", 225), (2, "Санкт-Петербург", "City", 10174),
+            (7, "Мурино", "City", 10174), (8, "Бугры", "Village", 10174), (9, "Другая", "Federation subject", 225),
+            (10, "Бугры", "Village", 9), (11, "Парголово", "Village", 2)]
+
+    async def call(method, body):
+        return {"regions": [{"id": "10174", "label": "Область", "children": [{"id": "2", "label": "Санкт-Петербург"}]}]}
+
+    async def dictionaries(token, service, method, params):
+        return {"GeoRegions": [dict(zip(("GeoRegionId", "GeoRegionName", "GeoRegionType", "ParentId"), r)) for r in rows]}
+    monkeypatch.setattr(wordstat, "_call", call)
+    monkeypatch.setattr(regions.direct, "call", dictionaries)
+    monkeypatch.setattr(regions, "_geo", {})
+    ask = lambda cities, token="t": asyncio.run(regions.resolve(cities, token))  # noqa: E731
+    # тёзка из другой области отброшен, посёлок внутри выбранного города не повторяем
+    assert ask("Санкт-Петербург, Мурино, Бугры, Парголово") == (["2", "7", "8"], ["2"])
+    assert ask("Мурино") == (["7"], ["10174"])  # частоты по ближайшей территории
+    for cities, token in (("Бугры", "t"), ("Нарния", "t"), ("Мурино", None)):
+        with pytest.raises(UserError):
+            ask(cities, token)
 
 
 def test_llm_refusal_and_incomplete():

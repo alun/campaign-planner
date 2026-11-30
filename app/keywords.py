@@ -2,7 +2,7 @@
 
 import re
 
-from app import llm, profile, topics, wordstat
+from app import llm, profile, regions as geo, topics, wordstat
 from app.errors import UserError
 
 MIN_COUNT = 6  # фразам с 0–5 показами Директ ставит «мало показов»
@@ -66,11 +66,10 @@ def _clean(seeds: list[str], seen: list[str], limit: int) -> list[str]:
     return out
 
 
-async def collect(prof: dict, previous: dict | None = None, model: str | None = None) -> dict:
+async def collect(prof: dict, previous: dict | None = None, model: str | None = None,
+                  token: str | None = None) -> dict:
     """previous — прошлый подбор: при том же профиле исходные запросы не меняются, результат повторяем."""
-    regions, unknown = await wordstat.region_ids(prof["city"])
-    if unknown:
-        raise UserError(f"Не удалось определить город: {', '.join(unknown)}. Проверьте название или укажите регион.")
+    show, regions = await geo.resolve(prof["city"], token)
     text = profile.as_text(prof)
     if previous and previous.get("profile_text") == text and previous.get("seeds"):
         seeds = previous["seeds"]
@@ -93,7 +92,7 @@ async def collect(prof: dict, previous: dict | None = None, model: str | None = 
     result = assemble(selection, candidates, offered)
     if not result["groups"]:
         raise UserError("Не нашлось подходящих запросов. Уточните услуги в описании и повторите подбор.")
-    return {**result, "region_ids": regions, "city": prof["city"], "collected": len(candidates), "seeds": seeds,
+    return {**result, "region_ids": show, "stat_ids": regions, "city": prof["city"], "collected": len(candidates), "seeds": seeds,
             "profile_text": text}
 
 
