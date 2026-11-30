@@ -81,6 +81,16 @@ async def direct_client(access_token: str) -> dict:
     return result["Clients"][0]
 
 
+def campaign_label(c: dict) -> str:
+    """Черновик и модерация важнее включённости: до одобрения показов нет."""
+    by_status = {"DRAFT": "Черновик", "MODERATION": "На модерации", "REJECTED": "Отклонена модерацией"}
+    by_state = {"ON": "Включена", "OFF": "Не показывается", "SUSPENDED": "На паузе", "ENDED": "Закончилась",
+                "ARCHIVED": "В архиве", "CONVERTED": "В архиве"}
+    if c.get("State") in ("ARCHIVED", "CONVERTED"):
+        return by_state[c["State"]]
+    return by_status.get(c.get("Status")) or by_state.get(c.get("State")) or "Неизвестно"
+
+
 async def direct_campaigns(access_token: str) -> list[dict]:
     result = await direct_call(
         access_token,
@@ -88,7 +98,7 @@ async def direct_campaigns(access_token: str) -> list[dict]:
         "get",
         {"SelectionCriteria": {}, "FieldNames": ["Id", "Name", "Type", "State", "Status"]},
     )
-    return result.get("Campaigns", [])
+    return [{**c, "label": campaign_label(c)} for c in result.get("Campaigns", [])]
 
 
 async def metrika_counters(access_token: str) -> list[dict]:

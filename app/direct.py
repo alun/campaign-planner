@@ -73,7 +73,8 @@ def limit(budget: int) -> int:
     return int(budget * RESERVE / VAT)
 
 
-def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today: date | None = None) -> dict:
+def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today: date | None = None,
+         networks: bool = True) -> dict:
     """Утверждённая версия кампании: сохраняется у нас и больше не меняется."""
     today = today or datetime.now(timezone(timedelta(hours=3))).date()
     start = today + timedelta(days=1)
@@ -84,7 +85,11 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
     return {"name": f"Shoutout · {host(url)} · {marker}"[:255], "url": url, "limit": limit(plan["budget"]),
             "ceiling": round(cpc * 1.5) if cpc else None, "start": start.isoformat(),
             "end": (start + timedelta(days=plan["days"] - 1)).isoformat(), "regions": [int(r) for r in kw["region_ids"]],
-            "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"], "groups": groups}
+            "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"], "networks": networks, "groups": groups}
+
+
+def network(s: dict) -> str:
+    return "NETWORK_DEFAULT" if s.get("networks", True) else "SERVING_OFF"
 
 
 def campaign(s: dict) -> dict:
@@ -93,7 +98,7 @@ def campaign(s: dict) -> dict:
     if s["ceiling"]:
         strategy["BidCeiling"] = s["ceiling"] * MICRO
     unified = {"BiddingStrategy": {"Search": {"BiddingStrategyType": "WB_MAXIMUM_CLICKS", "WbMaximumClicks": strategy},
-                                   "Network": {"BiddingStrategyType": "NETWORK_DEFAULT"}},
+                                   "Network": {"BiddingStrategyType": network(s)}},
                "Settings": [{"Option": OFF[0], "Value": "NO"}], "AttributionModel": "AUTO"}
     if s["counter"]:
         unified["CounterIds"] = {"Items": [s["counter"]]}
@@ -186,6 +191,8 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
     need = want["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]
     if search.get("BiddingStrategyType") != "WB_MAXIMUM_CLICKS" or got.get("CustomPeriodBudget") != need["CustomPeriodBudget"]:
         out.append("бюджет или срок")
+    if ((u.get("BiddingStrategy") or {}).get("Network") or {}).get("BiddingStrategyType") != network(s):
+        out.append("показы на сайтах-партнёрах")
     if got.get("BidCeiling") != need.get("BidCeiling"):
         out.append("предел цены клика")
     if s["counter"] not in ((u.get("CounterIds") or {}).get("Items") or []) + [None]:

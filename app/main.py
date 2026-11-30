@@ -10,7 +10,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import business, plan, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
-from app.db import AdAccount, Business, User, get_session, init_db, utcnow
+from app.db import AdAccount, Business, Draft, Plan, User, get_session, init_db, utcnow
 from app.web import allowed, current_user, error_page, render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -163,7 +163,10 @@ async def dashboard(request: Request):
     with get_session() as s:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
         businesses = s.scalars(select(Business).where(Business.user_id == user.id).order_by(Business.id.desc())).all()
-    ctx: dict = {"user": user, "account": acc, "businesses": businesses}
+        plans = s.execute(select(Plan, Draft).join(Business, Plan.business_id == Business.id)
+                          .outerjoin(Draft, Draft.plan_id == Plan.id)
+                          .where(Business.user_id == user.id).order_by(Plan.id.desc())).all()
+    ctx: dict = {"user": user, "account": acc, "businesses": businesses, "plans": plans}
     if acc:
         token = decrypt(acc.access_token_enc)
         try:

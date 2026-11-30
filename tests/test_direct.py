@@ -133,6 +133,9 @@ def test_draft_screen(monkeypatch):
         return [{"id": 5, "site": "www.example.com"}]
     monkeypatch.setattr(direct, "call", fake)
     monkeypatch.setattr(yandex, "metrika_counters", counters)
+    async def campaigns(token):
+        return []
+    monkeypatch.setattr(yandex, "direct_campaigns", campaigns)
     with TestClient(app) as c:
         with get_session() as s:
             u, other = User(yandex_id="d1", login="d"), User(yandex_id="d2", login="e")
@@ -152,9 +155,11 @@ def test_draft_screen(monkeypatch):
         c.cookies.clear()
         _login(c, u.id)
         assert "Сохранить черновик" in c.get(url).text
+        assert "не сохранён в Директе" in c.get("/dashboard").text
         assert "Директ не ответил" in c.post(url + "/draft").text
         page = c.post(url + "/draft").text
         assert "Сохранено в кабинете" in page and "совпали с планом" in page
+        assert "черновик в Директе №" in c.get("/dashboard").text
         c.post(url + "/draft")
         assert len(fake.db["campaigns"]) == 1
         assert c.post(url + "/ads", data={"t0": "Новый", "x0": "Текст"}).status_code == 400
@@ -168,3 +173,20 @@ def test_group_landing_page(monkeypatch):
     monkeypatch.setattr(direct, "call", fake)
     asyncio.run(direct.save("t", direct.spec(plan, "https://example.com/", KW, "m", 5, date(2026, 12, 1)), lambda c: None))
     assert [a["ResponsiveAd"]["Href"] for a in fake.db["ads"]] == ["https://example.com/m", "https://example.com/"]
+
+
+def test_search_only(monkeypatch):
+    s = direct.spec(PLAN, "https://example.com/", KW, "x", None, date(2026, 12, 1), networks=False)
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    assert asyncio.run(direct.save("t", s, lambda c: None)) == []
+    strategy = fake.db["campaigns"][0]["UnifiedCampaign"]["BiddingStrategy"]
+    assert strategy["Network"] == {"BiddingStrategyType": "SERVING_OFF"}
+    strategy["Network"] = {"BiddingStrategyType": "NETWORK_DEFAULT"}
+    assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], s)) == ["показы на сайтах-партнёрах"]
+
+
+def test_campaign_labels():
+    assert yandex.campaign_label({"Status": "DRAFT", "State": "OFF"}) == "Черновик"
+    assert yandex.campaign_label({"Status": "ACCEPTED", "State": "SUSPENDED"}) == "На паузе"
+    assert yandex.campaign_label({"Status": "DRAFT", "State": "ARCHIVED"}) == "В архиве"

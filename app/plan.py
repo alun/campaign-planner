@@ -159,6 +159,7 @@ async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
     if not found:
         return RedirectResponse("/", status_code=303)
     p, b = found
+    form = await read_form(request)
     back = RedirectResponse(f"/plan/{p.id}", status_code=303)
     acc, d = _account(b), _draft(p.id)
     if not acc:
@@ -180,7 +181,8 @@ async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
             return error_page(request, "Черновик не сохранён", str(e))
         plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days}
         d = Draft(plan_id=p.id, account_id=acc.external_id, state="running",
-                  spec=direct.spec(plan, b.url, b.keywords, secrets.token_hex(3), counter))
+                  spec=direct.spec(plan, b.url, b.keywords, secrets.token_hex(3), counter,
+                                   networks=(form.get("networks") or ["yes"])[0] != "no"))
         try:
             with get_session() as s:
                 s.add(d)

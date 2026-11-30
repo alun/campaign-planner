@@ -16,8 +16,8 @@
       <p>Кампаний в кабинете: <b>{{ campaigns|length }}</b>
         <span class="muted">(сервис не изменяет кампании, созданные вне его)</span></p>
       {% if campaigns %}
-      <table><tr><th>Кампания</th><th>Тип</th><th>Состояние</th></tr>
-        {% for c in campaigns[:10] %}<tr><td>{{ c.Name }}</td><td>{{ c.Type }}</td><td>{{ c.State }}</td></tr>{% endfor %}
+      <table><tr><th>Кампания</th><th>Состояние</th></tr>
+        {% for c in campaigns[:10] %}<tr><td>{{ c.Name }}</td><td>{{ c.label }}</td></tr>{% endfor %}
       </table>
       {% endif %}
     {% endif %}
@@ -53,6 +53,12 @@
     <input name="url" required placeholder="moy-salon.ru" aria-label="Адрес сайта">
     <button class="btn btn-ya-plain" type="submit">Прочитать сайт</button>
   </form>
-  {% for b in businesses %}<p><a href="/business/{{ b.id }}">{{ b.url }}</a></p>{% endfor %}
+  {% for b in businesses %}
+  <p><a href="/business/{{ b.id }}">{{ b.url }}</a></p>
+  {% for p, d in plans if p.business_id == b.id %}
+  <p style="margin-left:16px"><a href="/plan/{{ p.id }}">План: {{ p.budget }} ₽ на {{ p.days }} дн.</a>
+    <span class="muted">{% if p.state == "running" %}готовится{% elif not d %}не сохранён в Директе{% elif d.state == "saved" %}черновик в Директе № {{ d.campaign_id }}{% elif d.state == "running" %}сохраняется в Директе{% else %}не удалось сохранить в Директе{% endif %}</span></p>
+  {% endfor %}
+  {% endfor %}
 </div>
 {% endblock %}

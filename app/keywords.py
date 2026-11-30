@@ -89,6 +89,7 @@ async def collect(prof: dict, previous: dict | None = None, model: str | None = 
     listing = "\n".join(f"{i}. {p} — {c}" for i, (p, c) in enumerate(candidates))
     selection = (await llm.ask("keywords", f"{text}\n\nЗапросы:\n{listing}", SELECTION, model)).data
     offered = " ".join(i["value"] for k in ("name", "activity", "services") for i in prof[k])
+    offered += " " + " ".join(seeds)  # слова исходных запросов — предмет бизнеса, а не чужой бренд
     result = assemble(selection, candidates, offered)
     if not result["groups"]:
         raise UserError("Не нашлось подходящих запросов. Уточните услуги в описании и повторите подбор.")
