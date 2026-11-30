@@ -12,6 +12,7 @@ SECTIONS = {
     "contacts": "Адрес, телефон, часы работы",
     "audience": "Кто ваши клиенты",
     "advantages": "Преимущества",
+    "offers": "Акции и спецпредложения",
     "goals": "Чего ждём от рекламы",
 }
 _ITEM = llm.obj(value=llm.STR, basis={"type": "string", "enum": ["site", "assumption"]}, quote=llm.STR)
@@ -38,20 +39,21 @@ def verify(profile: dict, site_text: str) -> dict:
     return profile
 
 
-async def build(site_text: str, model: str | None = None) -> llm.Result:
+async def build(site_text: str, pages: list[dict] | None = None, model: str | None = None) -> llm.Result:
     result = await llm.ask("profile", site_text, SCHEMA, model)
     verify(result.data, site_text)
+    result.data["pages"] = pages or []
     return result
 
 
 def empty() -> dict:
-    return {"city": "", "foreign_names": [], **{k: [] for k in SECTIONS}}
+    return {"city": "", "foreign_names": [], "pages": [], **{k: [] for k in SECTIONS}}
 
 
 def from_form(form: dict[str, list[str]], old: dict) -> dict:
     """Владелец проверил профиль: пункты без правок с подтверждением сайта остаются, прочее подтверждает он сам."""
     new = {"city": (form.get("city") or [""])[0].strip()[:100],
-           "foreign_names": old.get("foreign_names", [])}
+           "foreign_names": old.get("foreign_names", []), "pages": old.get("pages", [])}
     for key in SECTIONS:
         known = {i["value"]: i for i in old.get(key, [])}
         new[key] = []
@@ -67,5 +69,5 @@ def from_form(form: dict[str, list[str]], old: dict) -> dict:
 def as_text(profile: dict) -> str:
     lines = [f"Город: {profile['city']}"]
     for key, title in SECTIONS.items():
-        lines += [f"{title}: {i['value']}" for i in profile[key]]
+        lines += [f"{title}: {i['value']}" for i in profile.get(key, [])]
     return "\n".join(lines)

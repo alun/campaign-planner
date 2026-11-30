@@ -124,7 +124,7 @@ async def save_ads(request: Request, plan_id: int):
     if _draft(p.id):
         return error_page(request, "План уже сохранён в Директе", "Чтобы изменить объявления, создайте новый план.")
     if p.ads and p.state == "ready":
-        new, errors = ads.from_form(await read_form(request), p.ads, b.profile, b.keywords)
+        new, errors = ads.from_form(await read_form(request), p.ads, b.url)
         if errors:
             return error_page(request, "Объявления не сохранены", "Вернитесь назад и поправьте: " + "; ".join(errors))
         with get_session() as s:

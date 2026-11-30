@@ -14,11 +14,11 @@ from app.errors import UserError
 
 async def main(url: str, city: str | None, models: list[str]) -> None:
     init_db()  # кэш Вордстата
-    text = await site.read_site(site.normalize_url(url))
+    text, pages = await site.read_site(site.normalize_url(url))
     print(f"##### {url}: {len(text)} символов")
     for model in models:
         try:
-            r = await profile.build(text, model)
+            r = await profile.build(text, pages, model)
             if city:
                 r.data["city"] = city
             items = [i for k in profile.SECTIONS for i in r.data[k]]

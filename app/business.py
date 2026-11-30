@@ -56,7 +56,7 @@ async def _run(business_id: int, fallback: str, work) -> None:
 
 async def _profile_task(business_id: int, url: str) -> None:
     async def work():
-        result = await profile.build(await site.read_site(url))
+        result = await profile.build(*await site.read_site(url))
         return {"state": "profile_ready", "profile": result.data, "error": None}
     await _run(business_id, "profile_ready", work)
 

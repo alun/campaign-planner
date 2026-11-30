@@ -100,7 +100,7 @@ def _login(client, user_id):
 
 def test_full_flow(monkeypatch):
     async def read(url):
-        return SITE
+        return SITE, [{"url": "https://example.com/manicure", "label": "Маникюр"}]
 
     async def ask(name, user, schema, model=None):
         data = {"profile": prof(city="Москва", services=[{"value": "Маникюр — 2000 ₽", "basis": "site",
@@ -109,7 +109,7 @@ def test_full_flow(monkeypatch):
                 "seeds": {"seeds": ["маникюр"]}, "more_seeds": {"seeds": ["ногти"]},
                 "keywords": {"groups": [{"name": "Маникюр", "ids": [0]}], "minus_words": ["курсы"], "foreign_brands": []},
                 "ads": {"groups": [{"index": 0, "titles": ["Маникюр за 2000 ₽", "Маникюр за 999 ₽", "Запись на маникюр", "Маникюр в Москве"],
-                                    "texts": ["Маникюр с записью на удобное время.", "Лучший маникюр города", "Запишитесь сегодня."]}],
+                                    "texts": ["Маникюр с записью на удобное время.", "Лучший маникюр города", "Запишитесь сегодня."], "page": 0}],
                         "callouts": ["Онлайн-запись"]}}[name]
         return llm.Result(data, 0, 0, 0)
 
@@ -119,7 +119,11 @@ def test_full_flow(monkeypatch):
         assert body["regions"] == ["213"]
         return {"results": [{"phrase": "маникюр цена", "count": "120"}, {"phrase": "редкая", "count": "2"}, {"phrase": "курсы", "count": "50"}]}
 
+    async def opens(url):
+        return True
+
     monkeypatch.setattr(site, "read_site", read)
+    monkeypatch.setattr(site, "opens", opens)
     monkeypatch.setattr(llm, "ask", ask)
     monkeypatch.setattr(wordstat, "_call", call)
     with TestClient(app) as c:
@@ -140,9 +144,10 @@ def test_full_flow(monkeypatch):
         assert c.post(f"/business/{b.id}/plan", data={"budget": "100", "days": "7"}).status_code == 400
         page = c.post(f"/business/{b.id}/plan", data={"budget": "10 000", "days": "7"})
         assert "Маникюр за 2000 ₽" in page.text and "999" not in page.text and "Лучший" not in page.text
-        assert "Подключите кабинет" in page.text
+        assert "Подключите кабинет" in page.text and "https://example.com/manicure" in page.text
         plan_url = page.url.path
         assert c.post(plan_url + "/ads", data={"t0": "а" * 60, "x0": "Текст"}).status_code == 400
+        assert c.post(plan_url + "/ads", data={"t0": "Т", "x0": "Текст", "u0": "https://evil.ru/a"}).status_code == 400
         assert "Новый заголовок" in c.post(plan_url + "/ads", data={"t0": "Новый заголовок", "x0": "Текст"}).text
         c.cookies.clear()
         _login(c, other.id)
@@ -215,3 +220,48 @@ def test_allowed_logins(monkeypatch):
     assert web.allowed("anyone")
     monkeypatch.setattr(web, "settings", SimpleNamespace(allowed_logins=frozenset({"alexey-l"})))
     assert web.allowed("Alexey.L") and not web.allowed("other")
+
+
+def test_landing_links_and_old_profiles(monkeypatch):
+    links = [["/rolls", "Роллы"], ["https://other.ru/a", "Чужой"], ["/", "Главная"], ["tel:+7", "Звонок"], ["/pizza", ""]]
+    assert site.inner_links("https://a.ru/", links) == [{"url": "https://a.ru/rolls", "label": "Роллы"}]
+    old = prof(services=[{"value": "Роллы", "basis": "site", "quote": "Роллы"}])
+    del old["offers"], old["pages"]  # профиль, сохранённый до появления полей
+    assert "Роллы" in ads.facts(old) and "Роллы" in profile.as_text(old)
+    assert profile.from_form({"offers": ["Скидка 20% по будням"]}, old)["offers"][0]["basis"] == "owner"
+
+    async def ask(name, user, schema, model=None):
+        return llm.Result({"groups": [{"index": 0, "titles": ["А", "Б", "В"], "texts": ["Г", "Д"], "page": 0}],
+                           "callouts": []}, 0, 0, 0)
+
+    async def dead(url):
+        return False
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(site, "opens", dead)
+    page = {"url": "https://a.ru/rolls", "label": "Роллы"}
+    kw = {"groups": [{"name": "Роллы", "phrases": [{"phrase": "роллы", "count": 9}]}]}
+    assert asyncio.run(ads.write(prof(pages=[page]), kw))["groups"][0]["url"] is None
+
+
+def test_redirect_to_home_is_not_a_landing(monkeypatch):
+    async def get(url):
+        return "https://a.ru/", ""
+    monkeypatch.setattr(site, "_get", get)
+    assert not asyncio.run(site.opens("https://a.ru/rolls"))
+
+
+def test_landing_check_retries_once(monkeypatch):
+    calls = []
+
+    async def get(url):
+        calls.append(url)
+        if len(calls) == 1:
+            raise UserError("сбой")
+        return url, ""
+    monkeypatch.setattr(site, "_get", get)
+    assert asyncio.run(site.opens("https://a.ru/rolls")) and len(calls) == 2
+
+    async def broken(url):
+        raise UserError("404")
+    monkeypatch.setattr(site, "_get", broken)
+    assert not asyncio.run(site.opens("https://a.ru/rolls"))

@@ -78,7 +78,7 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
     today = today or datetime.now(timezone(timedelta(hours=3))).date()
     start = today + timedelta(days=1)
     groups = [{"name": f"{n + 1}. {g['name']}"[:255], "phrases": [p["phrase"] for p in g["phrases"]],
-               "titles": a["titles"], "texts": a["texts"]}
+               "titles": a["titles"], "texts": a["texts"], "url": a.get("url") or url}
               for n, (g, a) in enumerate(zip(kw["groups"], plan["ads"]["groups"]))]
     cpc = (plan["forecast"] or {}).get("cpc")
     return {"name": f"Shoutout · {host(url)} · {marker}"[:255], "url": url, "limit": limit(plan["budget"]),
@@ -137,7 +137,7 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
         ids(await call(token, "keywords", "add", {"Keywords": [
             {"AdGroupId": gid, "Keyword": AUTO, "AutotargetingSettings": AUTOTARGETING}]}))
     if not await items(token, "ads", "Ads", {**sel, "FieldNames": ["Id"]}):
-        ad = {"Titles": g["titles"], "Texts": g["texts"], "Href": s["url"]}
+        ad = {"Titles": g["titles"], "Texts": g["texts"], "Href": g.get("url") or s["url"]}
         if callouts:
             ad["AdExtensionIds"] = callouts
         ids(await call(token, "ads", "add", {"Ads": [{"AdGroupId": gid, "ResponsiveAd": ad}]}))

@@ -50,6 +50,7 @@
     <label>{{ title }}
       <textarea name="{{ key }}" rows="{{ [profile[key]|length + 1, 2]|max }}">{% for i in profile[key] %}{{ i.value }}
 {% endfor %}</textarea></label>
+    {% if key == "offers" %}<p class="muted">Можно добавить акцию, которой нет на сайте: укажите условие и срок. Модерация может попросить показать её и на сайте.</p>{% endif %}
     {% for i in profile[key] if i.basis == "assumption" %}<p><span class="tag">предположение</span> {{ i.value }}</p>{% endfor %}
     {% endfor %}
     <button class="btn btn-ya-plain" type="submit">Всё верно, подобрать запросы</button>

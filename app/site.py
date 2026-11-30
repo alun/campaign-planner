@@ -13,6 +13,7 @@ from app.errors import UserError
 MAX_BYTES = 2_000_000
 MAX_PAGES = 6
 MAX_CHARS = 60_000
+MAX_LINKS = 60
 HINTS = ("price", "cen", "uslug", "service", "menu", "kontakt", "contact", "about", "o-nas", "dostavka", "akci",
          "цен", "услуг", "меню", "контакт", "о нас", "достав", "акци")
 
@@ -119,8 +120,35 @@ def parse_html(html: str) -> tuple[str, list[list[str]]]:
     return "\n".join(p.text), p.links
 
 
-async def read_site(url: str) -> str:
-    """Текст главной и нескольких полезных страниц (цены, услуги, контакты)."""
+def inner_links(start: str, links: list[list[str]]) -> list[dict]:
+    """Страницы того же сайта с подписями ссылок: из них выбирается посадочная для группы."""
+    out: dict[str, str] = {}
+    for href, label in links:
+        try:
+            full = normalize_url(urljoin(start, href))
+        except (UserError, ValueError):
+            continue
+        label = " ".join(label.split())[:80]
+        if urlsplit(full).hostname == urlsplit(start).hostname and full.rstrip("/") != start.rstrip("/") and label:
+            out.setdefault(full, label)
+    return [{"url": u, "label": t} for u, t in list(out.items())[:MAX_LINKS]]
+
+
+async def opens(url: str) -> bool:
+    """Страница открывается и не уводит на другой сайт или на главную."""
+    for attempt in range(2):  # разовый сбой не должен лишать группу страницы
+        try:
+            final, _ = await _get(url)
+            break
+        except (UserError, httpx.HTTPError):
+            if attempt:
+                return False
+    a, b = urlsplit(url), urlsplit(normalize_url(final))
+    return a.hostname.removeprefix("www.") == b.hostname.removeprefix("www.") and (b.path != "/" or a.path == "/")
+
+
+async def read_site(url: str) -> tuple[str, list[dict]]:
+    """Текст главной и нескольких полезных страниц (цены, услуги, контакты) и ссылки с главной."""
     try:
         start, html = await _get(url)
     except httpx.HTTPError:
@@ -146,4 +174,4 @@ async def read_site(url: str) -> str:
     result = "\n\n".join(f"### {u}\n{t}" for u, t in pages)[:MAX_CHARS]
     if sum(len(t) for _, t in pages) < 200:
         raise UserError("На сайте почти нет текста, который можно прочитать. Заполните описание вручную.")
-    return result
+    return result, inner_links(start, links)

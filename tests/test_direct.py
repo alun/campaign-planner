@@ -160,3 +160,11 @@ def test_draft_screen(monkeypatch):
         assert c.post(url + "/ads", data={"t0": "Новый", "x0": "Текст"}).status_code == 400
         with get_session() as s:
             assert s.query(Draft).one().campaign_id == fake.db["campaigns"][0]["Id"]
+
+
+def test_group_landing_page(monkeypatch):
+    plan = {**PLAN, "ads": {**ADS, "groups": [{**ADS["groups"][0], "url": "https://example.com/m"}, ADS["groups"][1]]}}
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    asyncio.run(direct.save("t", direct.spec(plan, "https://example.com/", KW, "m", 5, date(2026, 12, 1)), lambda c: None))
+    assert [a["ResponsiveAd"]["Href"] for a in fake.db["ads"]] == ["https://example.com/m", "https://example.com/"]
