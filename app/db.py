@@ -115,6 +115,21 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Demo(Base):
+    """Демо корректировок: выдуманная статистика, копия настроек и журнал «было — стало». В Директ не уходит."""
+
+    __tablename__ = "demos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("plans.id"), unique=True)
+    version: Mapped[int]  # растёт с каждым изменением: правку подтверждают для того, что видели
+    scenario: Mapped[str] = mapped_column(String(16))
+    state: Mapped[dict] = mapped_column(JSON)
+    stats: Mapped[dict] = mapped_column(JSON)
+    log: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class WordstatCache(Base):
     """Ответы Вордстата: квота 100 запросов в час, данные меняются медленно."""
 

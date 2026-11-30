@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% macro chart(title, key, unit) %}
+{% set top = [demo.stats.days|map(attribute=key)|max, 1]|max %}
+<h3 id="c-{{ key }}">{{ title }}</h3>
+<div class="chart" role="group" aria-labelledby="c-{{ key }}">
+  <span class="tick">{{ "%.0f"|format(top) }}{{ unit }}</span>
+  <div class="plot">{% for d in demo.stats.days %}<div class="slot" tabindex="0" role="img" aria-label="{{ d.date[8:] }}.{{ d.date[5:7] }}: {{ '%.0f'|format(d[key]) }}{{ unit }}">
+    <i style="height:{{ '%.1f'|format(100 * d[key] / top) }}%"></i><b><strong>{{ '%.0f'|format(d[key]) }}{{ unit }}</strong> {{ d.date[8:] }}.{{ d.date[5:7] }}</b></div>{% endfor %}</div>
+  <div class="ends"><span>{{ demo.stats.days[0].date[8:] }}.{{ demo.stats.days[0].date[5:7] }}</span><span>{{ demo.stats.days[-1].date[8:] }}.{{ demo.stats.days[-1].date[5:7] }}</span></div>
+</div>
+{% endmacro %}
+{% block content %}
+<style>
+  .chart { --series-1:#2a78d6; margin-bottom:18px; }
+  .tick, .ends { color:var(--muted); font-size:12px; } .ends { display:flex; justify-content:space-between; }
+  .plot { display:flex; height:120px; border-top:1px solid #eee; border-bottom:1px solid #d2d2d7; }
+  .slot { position:relative; flex:1; display:flex; align-items:flex-end; justify-content:center; padding:0 1px; outline-offset:-2px; }
+  .slot i { display:block; width:100%; max-width:24px; background:var(--series-1); border-radius:4px 4px 0 0; }
+  .slot b { display:none; position:absolute; bottom:100%; left:50%; transform:translateX(-50%); z-index:1; background:var(--card); border:1px solid #d2d2d7; border-radius:8px; padding:2px 8px; font-size:12px; font-weight:400; white-space:nowrap; }
+  .slot:hover i, .slot:focus i { opacity:.75; } .slot:hover b, .slot:focus b { display:block; }
+  .slot:first-child b { left:0; transform:none; } .slot:last-child b { left:auto; right:0; transform:none; }
+  .nums { display:flex; flex-wrap:wrap; gap:8px 28px; } .nums b { display:block; font-size:22px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+</style>
+<p><a href="/plan/{{ p.id }}">← План</a></p>
+<h1>Корректировки на демо-данных</h1>
+<div class="card"><p class="warn"><b>Демо.</b> Цифры придуманы сервисом, реклама не показывалась. Правки меняют только демо-копию плана, в Директ ничего не уходит.</p>
+{% if ready %}<form method="post" action="/plan/{{ p.id }}/demo">
+  {% for k, v in scenarios.items() %}<label><input type="radio" name="scenario" value="{{ k }}" style="width:auto"{% if k == (demo.scenario if demo else "busy") %} checked{% endif %}> {{ v }}</label><br>{% endfor %}
+  {% if demo %}<p class="muted">Новые данные сотрут журнал правок этого демо.</p>{% endif %}
+  <button class="btn btn-secondary" type="submit">{{ "Сформировать заново" if demo else "Сформировать тестовые данные" }}</button>
+</form>{% else %}<p class="muted">Запросы изменились после создания плана. Чтобы построить новое демо, создайте новый план.</p>{% endif %}</div>
+{% if demo %}
+<div class="card"><h2>Статистика <span class="tag">демо</span></h2>
+  <div class="nums">
+    <span><b>{{ t.shows }}</b>показов</span><span><b>{{ t.clicks }}</b>кликов</span><span><b>{{ "%.0f"|format(t.cost) }} ₽</b>потрачено</span>
+    <span><b>{{ "%.0f"|format(t.cpc) }} ₽</b>за клик</span><span><b>{{ t.conversions }}</b>обращений</span>
+    {% if t.conversions %}<span><b>{{ "%.0f"|format(t.cost / t.conversions) }} ₽</b>за обращение</span>{% endif %}
+  </div>
+  {{ chart("Клики по дням, демо", "clicks", "") }}{{ chart("Расход по дням, демо", "cost", " ₽") }}
+  <details><summary>Таблица по дням</summary><table><tr><th>День</th><th class="n">Клики</th><th class="n">Расход, ₽</th><th class="n">Обращения</th></tr>
+  {% for d in demo.stats.days %}<tr><td>{{ d.date[8:] }}.{{ d.date[5:7] }}</td><td class="n">{{ d.clicks }}</td><td class="n">{{ "%.0f"|format(d.cost) }}</td><td class="n">{{ d.conversions }}</td></tr>{% endfor %}</table></details>
+  <details><summary>Объявления и запросы</summary><table><tr><th>Объявление</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Обращения</th></tr>
+  {% for a in demo.stats.ads %}<tr><td>{{ demo.stats.groups[a.group].ads[a.ad].title }}{% if [a.group, a.ad] in demo.state.off %} <span class="tag">отключено в демо</span>{% endif %}</td><td class="n">{{ a.shows }}</td><td class="n">{{ a.clicks }}</td><td class="n">{{ a.conversions }}</td></tr>{% endfor %}</table>
+  <table><tr><th>Запрос</th><th class="n">Клики</th><th class="n">Расход, ₽</th><th class="n">Обращения</th></tr>
+  {% for q in demo.stats.queries[:20] %}<tr><td>{{ q.query }}</td><td class="n">{{ q.clicks }}</td><td class="n">{{ "%.0f"|format(q.cost) }}</td><td class="n">{{ q.conversions }}</td></tr>{% endfor %}</table></details>
+</div>
+<div class="card"><h2>Что предлагаем</h2>
+  {% if t.clicks < min_clicks %}<p class="warn">Мало данных: кликов {{ t.clicks }}, для выводов нужно от {{ min_clicks }}. Ничего не меняем.</p>
+  {% elif not recs %}<p>Больше предложений нет.</p>{% endif %}
+  {% for r in recs %}<h3>{{ r.title }}</h3><p>{{ r.why }}</p>
+  {% if r.key %}<table><tr><th>Было</th><th>Станет</th></tr><tr><td>{{ describe(r.key, r.before, demo.stats.groups) }}</td><td>{{ describe(r.key, r.after, demo.stats.groups) }}</td></tr></table>
+  <form method="post" action="/plan/{{ p.id }}/demo/apply"><input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="version" value="{{ demo.version }}">
+    <button class="btn btn-ya-plain" type="submit">Применить к демо</button></form>
+  {% else %}<p><span class="tag">гипотеза</span> Сервис это не применяет.</p>{% endif %}{% endfor %}
+</div>
+{% if demo.log %}<div class="card"><h2>Журнал правок <span class="tag">демо</span></h2>
+  <table><tr><th>Когда</th><th>Что</th><th>Было</th><th>Стало</th></tr>
+  {% for x in demo.log|reverse %}<tr><td>{{ x.at }}</td><td>{{ names[x.key] }}{% if x.undone %}<br><span class="tag">отменено {{ x.undone }}</span>{% endif %}</td><td>{{ describe(x.key, x.before, demo.stats.groups) }}</td><td>{{ describe(x.key, x.after, demo.stats.groups) }}</td></tr>{% endfor %}</table>
+  {% if last %}<form method="post" action="/plan/{{ p.id }}/demo/undo"><input type="hidden" name="version" value="{{ demo.version }}">
+    <button class="btn btn-secondary" type="submit">Отменить последнюю правку</button></form>{% endif %}
+  <p class="muted">Статистика после правок не меняется: демо показывает решения, а не их эффект.</p></div>{% endif %}
+{% endif %}
+{% endblock %}
