@@ -2,7 +2,7 @@
 
 import re
 
-from app import llm, profile, wordstat
+from app import llm, profile, topics, wordstat
 from app.errors import UserError
 
 MIN_COUNT = 6  # фразам с 0–5 показами Директ ставит «мало показов»
@@ -83,7 +83,7 @@ async def collect(prof: dict, previous: dict | None = None, model: str | None = 
         extra = _clean(more.data["seeds"], seeds, 6)
         lists += [await wordstat.top(s, regions) for s in extra]
         seeds = seeds + extra
-    candidates = pick(lists)
+    candidates = [(p, n) for p, n in pick(lists) if not topics.forbidden(p)]
     if not candidates:
         raise UserError("Вордстат не нашёл запросов по этим услугам. Уточните услуги в описании и повторите подбор.")
     listing = "\n".join(f"{i}. {p} — {c}" for i, (p, c) in enumerate(candidates))
@@ -110,6 +110,8 @@ def from_form(form: dict[str, list[str]], old: dict) -> dict:
                 phrases.append({"phrase": phrase, "count": counts.get(phrase)})
         if phrases:
             groups.append({"name": g["name"], "phrases": phrases})
+    if bad := [p for p in seen if topics.forbidden(p)]:
+        raise UserError("Директ не разрешает такие запросы: " + ", ".join(sorted(bad)) + ".")
     if not groups:
         raise UserError("Оставьте хотя бы одну фразу.")
     used = {w for p in seen for w in p.split()}

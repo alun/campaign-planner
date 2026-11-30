@@ -2,6 +2,7 @@
 {% block content %}
 <h1>{{ b.url }}</h1>
 {% if b.error %}<div class="card"><p class="warn">{{ b.error }}</p></div>{% endif %}
+{% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
 {% if running %}
 <div class="card">
   <h2>{{ "Читаем сайт и составляем описание…" if b.state == "profile_running" else "Подбираем запросы в Вордстате…" }}</h2>

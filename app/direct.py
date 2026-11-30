@@ -96,7 +96,8 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
     return {"name": f"Shoutout · {host(url)} · {marker}"[:255], "url": url, "limit": limit(plan["budget"]),
             "ceiling": round(cpc * 1.5) if cpc else None, "start": start.isoformat(),
             "end": (start + timedelta(days=plan["days"] - 1)).isoformat(), "regions": [int(r) for r in kw["region_ids"]],
-            "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"], "networks": networks, "groups": groups}
+            "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"],
+            "sitelinks": plan["ads"].get("sitelinks", []), "networks": networks, "groups": groups}
 
 
 def network(s: dict) -> str:
@@ -120,7 +121,7 @@ def campaign(s: dict) -> dict:
     return body
 
 
-async def _callouts(token: str, texts: list[str]) -> list[int]:
+async def _callouts(token: str, texts: list[str], create: bool = True) -> list[int]:
     if not texts:
         return []
     async def known() -> dict[str, int]:
@@ -129,14 +130,36 @@ async def _callouts(token: str, texts: list[str]) -> list[int]:
         return {x["Callout"]["CalloutText"]: x["Id"] for x in found if x.get("State") != "DELETED"}
     have = await known()
     missing = [t for t in texts if t not in have]
-    if missing:
+    if missing and create:
         new = ids(await call(token, "adextensions", "add",
                              {"AdExtensions": [{"Callout": {"CalloutText": t}} for t in missing]}))
         have.update(zip(missing, new))
-    return [have[t] for t in texts]
+    return [have[t] for t in texts if t in have]
 
 
-async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: list[int]) -> None:
+async def _sitelinks(token: str, links: list[dict]) -> list[int]:
+    """Наборы быстрых ссылок в кабинете с таким же содержанием. Набор в Директе не редактируется."""
+    def key(rows: list[dict]) -> list[tuple]:
+        return [(x["Title"], x.get("Description") or "", (x.get("Href") or "").rstrip("/")) for x in rows]
+    want = key(sitelink_rows(links))
+    found = await items(token, "sitelinks", "SitelinksSets", {
+        "FieldNames": ["Id"], "SitelinkFieldNames": ["Title", "Href", "Description"]})
+    return [x["Id"] for x in found if key(x["Sitelinks"]) == want]
+
+
+def sitelink_rows(links: list[dict]) -> list[dict]:
+    return [{"Title": x["title"], "Href": x["url"], **({"Description": x["text"]} if x["text"] else {})} for x in links]
+
+
+async def _sitelink_set(token: str, links: list[dict]) -> int | None:
+    if not links:
+        return None
+    have = await _sitelinks(token, links)
+    return have[0] if have else ids(await call(token, "sitelinks", "add", {
+        "SitelinksSets": [{"Sitelinks": sitelink_rows(links)}]}))[0]
+
+
+async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: list[int], links: int | None) -> None:
     sel = {"SelectionCriteria": {"AdGroupIds": [gid]}}
 
     async def phrases() -> list[dict]:
@@ -152,21 +175,30 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
     else:
         ids(await call(token, "keywords", "add", {"Keywords": [
             {"AdGroupId": gid, "Keyword": AUTO, "AutotargetingSettings": AUTOTARGETING}]}))
-    have_ads = {tuple(rest) for _, *rest in await _ads(token, {"AdGroupIds": [gid]})}
+    have_ads = {_pair(a) for a in await _ads(token, {"AdGroupIds": [gid]})}
     href, extra = g.get("url") or s["url"], {"AdExtensionIds": callouts} if callouts else {}
+    if links:
+        extra["SitelinkSetId"] = links
     # один заголовок и один текст: Директу нечего комбинировать, показывается то, что утвердил владелец
     missing = [{"AdGroupId": gid, "ResponsiveAd": {"Titles": [a["title"]], "Texts": [a["text"]], "Href": href, **extra}}
-               for a in variants(g) if (a["title"], a["text"], href) not in have_ads]
+               for a in variants(g) if (a["title"], a["text"], href.rstrip("/")) not in have_ads]
     if missing:
         ids(await call(token, "ads", "add", {"Ads": missing}))
 
 
-async def _ads(token: str, crit: dict) -> list[tuple]:
-    """Группа, заголовки, тексты и ссылка каждого объявления; несколько строк склеиваются и с планом не совпадут."""
+async def _ads(token: str, crit: dict) -> list[dict]:
     found = await items(token, "ads", "Ads", {"SelectionCriteria": crit, "FieldNames": ["Id", "AdGroupId"],
-                                              "ResponsiveAdFieldNames": ["Titles", "Texts", "Href"]})
-    return [(a["AdGroupId"], " / ".join(x["Title"] for x in a["ResponsiveAd"]["Titles"]),
-             " / ".join(x["Text"] for x in a["ResponsiveAd"]["Texts"]), a["ResponsiveAd"].get("Href")) for a in found]
+                                              "ResponsiveAdFieldNames": ["Titles", "Texts", "Href", "AdExtensions", "SitelinkSetId"]})
+    if any(not a.get("ResponsiveAd") for a in found):
+        raise UserError("Директ не показал содержание объявлений.")
+    return found
+
+
+def _pair(a: dict) -> tuple[str, str, str]:
+    """Заголовок, текст и ссылка; несколько строк склеиваются и с планом не совпадут."""
+    ad = a["ResponsiveAd"]
+    return (" / ".join(x["Title"] for x in ad.get("Titles") or []), " / ".join(x["Text"] for x in ad.get("Texts") or []),
+            (ad.get("Href") or "").rstrip("/"))
 
 
 async def find(token: str, name: str) -> dict | None:
@@ -184,11 +216,12 @@ async def save(token: str, s: dict, on_campaign) -> list[str]:
     have = {g["Name"]: g["Id"] for g in await items(token, "adgroups", "AdGroups", {
         "SelectionCriteria": {"CampaignIds": [cid]}, "FieldNames": ["Id", "Name"]})}
     callouts = await _callouts(token, s["callouts"])
+    links = await _sitelink_set(token, s.get("sitelinks") or [])
     for g in s["groups"]:
         gid = have.get(g["name"]) or ids(await call(token, "adgroups", "add", {"AdGroups": [{
             "Name": g["name"], "CampaignId": cid, "RegionIds": s["regions"], "TrackingParams": UTM,
             "UnifiedAdGroup": {"OfferRetargeting": "NO"}}]}))[0]
-        await _group(token, cid, gid, g, s, callouts)
+        await _group(token, cid, gid, g, s, callouts, links)
     return await check(token, cid, s)
 
 
@@ -229,16 +262,45 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
         out.append("группы")
     if any(set(g["RegionIds"]) != set(s["regions"]) for g in groups):
         out.append("регионы показа")
-    phrases = await items(token, "keywords", "Keywords", {
-        **crit, "FieldNames": ["Id", "Keyword", "AutotargetingCategories"]})
+    phrases = await items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]})
     if {k["Keyword"] for k in phrases} - {AUTO} != {p for g in s["groups"] for p in g["phrases"]}:
         out.append("фразы")
-    names = {g["Id"]: g["Name"] for g in groups}
-    got_ads = sorted((names.get(gid), *rest) for gid, *rest in await _ads(token, {"CampaignIds": [cid]}))
-    if got_ads != sorted((g["name"], a["title"], a["text"], g.get("url") or s["url"]) for g in s["groups"] for a in variants(g)):
-        out.append("объявления")
-    auto = [k for k in phrases if k["Keyword"] == AUTO]
-    if len(auto) != len(groups) or any({x["Category"] for x in (k.get("AutotargetingCategories") or {}).get("Items", [])
-                                        if x["Value"] == "YES"} - {"EXACT"} for k in auto):
-        out.append("автотаргетинг шире, чем задано")
+    # черновик уже создан: если содержание не прочиталось, говорим об этом, а не считаем сохранение сорванным
+    for verify, unread in ((_check_ads, "тексты объявлений прочитать не удалось"),
+                           (_check_auto, "настройки автотаргетинга прочитать не удалось")):
+        try:
+            out += await verify(token, crit, groups, s)
+        except UserError as e:
+            log.warning("campaign %s: %s: %s", cid, unread, e)
+            out.append(unread)
     return out
+
+
+async def _check_ads(token: str, crit: dict, groups: list[dict], s: dict) -> list[str]:
+    names, out = {g["Id"]: g["Name"] for g in groups}, []
+    found = await _ads(token, crit["SelectionCriteria"])
+    want = sorted((g["name"], a["title"], a["text"], (g.get("url") or s["url"]).rstrip("/")) for g in s["groups"] for a in variants(g))
+    if sorted((names.get(a["AdGroupId"], ""), *_pair(a)) for a in found) != want:
+        out.append("объявления")
+    callouts = set(await _callouts(token, s["callouts"], create=False))
+    if len(callouts) != len(set(s["callouts"])) or any(
+            {x["AdExtensionId"] for x in a["ResponsiveAd"].get("AdExtensions") or []} != callouts for a in found):
+        out.append("уточнения")
+    links = s.get("sitelinks") or []
+    sets = await _sitelinks(token, links) if links else [None]
+    if any(a["ResponsiveAd"].get("SitelinkSetId") not in sets for a in found):
+        out.append("быстрые ссылки")
+    return out
+
+
+async def _check_auto(token: str, crit: dict, groups: list[dict], s: dict) -> list[str]:
+    found = await items(token, "keywords", "Keywords", {
+        **crit, "FieldNames": ["Id", "Keyword", "AdGroupId"],
+        "AutotargetingSettingsCategoriesFieldNames": list(AUTOTARGETING["Categories"]),
+        "AutotargetingSettingsBrandOptionsFieldNames": list(AUTOTARGETING["BrandOptions"])})
+    auto = [k for k in found if k["Keyword"] == AUTO]
+    if any(not k.get("AutotargetingSettings") for k in auto):
+        raise UserError("В ответе нет настроек автотаргетинга.")
+    wide = any((k["AutotargetingSettings"].get(part) or {}).get(name) != "NO"
+               for k in auto for part, options in AUTOTARGETING.items() for name, value in options.items() if value == "NO")
+    return ["автотаргетинг шире, чем задано"] if wide or len(auto) != len(groups) else []

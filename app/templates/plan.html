@@ -3,6 +3,7 @@
 <p><a href="/business/{{ b.id }}">← {{ b.url }}</a></p>
 <h1>{{ p.budget }} ₽ на {{ p.days }} дн.</h1>
 {% if p.error %}<div class="card"><p class="warn">{{ p.error }}</p></div>{% endif %}
+{% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
 {% if running %}
 <div class="card"><h2>Считаем прогноз и пишем объявления…</h2>
   <p class="muted">Обычно это занимает одну-две минуты. Страница обновится сама.</p></div>
@@ -37,10 +38,12 @@
     <div class="muted" style="font-size:13px">Реклама · {{ g.url or b.url }}</div>
     <div>{{ a.text }}</div>
     {% if p.ads.callouts %}<div class="muted" style="font-size:13px">{{ p.ads.callouts|join(" · ") }}</div>{% endif %}
+    {% if p.ads.sitelinks %}<div style="font-size:14px;color:#0044bb">{{ p.ads.sitelinks|map(attribute="title")|join(" · ") }}</div>{% endif %}
   </div>
   {% else %}<p class="warn">Для этой группы не получилось написать объявления без выдуманных фактов. Напишите их ниже сами.</p>{% endfor %}
   {% if not g.url %}<p class="muted">Откроется {{ b.url }}. Если есть отдельная страница про это, укажите её ниже: человек сразу увидит то, что искал.</p>{% endif %}
   {% endfor %}
+  {% if not p.ads.sitelinks %}<p class="muted">Быстрых ссылок нет: на сайте не нашлось хотя бы четырёх подходящих страниц. Их можно добавить ниже.</p>{% endif %}
   {% if not d %}<details><summary>Изменить объявления</summary>
   <form method="post" action="/plan/{{ p.id }}/ads">
     {% for g in p.ads.groups %}{% set n = loop.index0 %}{% set items = variants(g) %}
@@ -53,6 +56,9 @@
     {% endfor %}
     <p class="muted">Чтобы убрать объявление, очистите оба поля. В группе нужно хотя бы одно.</p>
     <label>Уточнения, до 25 символов<textarea name="callouts" rows="4">{{ p.ads.callouts|join("\n") }}</textarea></label>
+    <label>Быстрые ссылки на страницы сайта: от 4 до 8 или ни одной. Каждая с новой строки: заголовок до 30 символов | описание до 60 | адрес
+      <textarea name="sitelinks" rows="8">{% for x in p.ads.sitelinks or [] %}{{ x.title }} | {{ x.text }} | {{ x.url }}
+{% endfor %}</textarea></label>
     <p class="muted">Сохраняя, вы подтверждаете, что цены и условия в тексте верны.</p>
     <button class="btn btn-ya-plain" type="submit">Сохранить объявления</button>
   </form></details>{% endif %}

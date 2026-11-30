@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, yandex
+from app import ads, direct, forecast, topics, yandex
 from app.business import own, read_form
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Plan, get_session
@@ -43,6 +43,13 @@ def _account(b: Business) -> AdAccount | None:
 def _draft(plan_id: int) -> Draft | None:
     with get_session() as s:
         return s.scalar(select(Draft).where(Draft.plan_id == plan_id))
+
+
+def _banned(b: Business) -> str | None:
+    """Описание и запросы могли появиться до проверки тематик или измениться после плана."""
+    phrases = [p["phrase"] for g in b.keywords["groups"] for p in g["phrases"] if topics.forbidden(p["phrase"])]
+    return topics.stop(b.profile or {}) or (
+        "Уберите запросы, которые Директ не разрешает: " + ", ".join(phrases) if phrases else None)
 
 
 def _set_draft(draft_id: int, **values) -> None:
@@ -86,6 +93,8 @@ async def create(request: Request, business_id: int, tasks: BackgroundTasks):
         return RedirectResponse("/", status_code=303)
     if b.state != "keywords_ready":
         return RedirectResponse(f"/business/{b.id}", status_code=303)
+    if why := _banned(b):
+        return error_page(request, "Директ не примет такую рекламу", why)
     form = await read_form(request)
     try:
         budget, days = int(form["budget"][0].replace(" ", "")), int(form["days"][0])
@@ -112,7 +121,7 @@ def show(request: Request, plan_id: int):
         return RedirectResponse("/", status_code=303)
     p, b = found
     return render(request, "plan.html", user=current_user(request), p=p, b=b, d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
-                  limit=direct.limit(p.budget), running=p.state == "running")
+                  warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
 @router.post("/plan/{plan_id}/ads")
@@ -124,7 +133,7 @@ async def save_ads(request: Request, plan_id: int):
     if _draft(p.id):
         return error_page(request, "План уже сохранён в Директе", "Чтобы изменить объявления, создайте новый план.")
     if p.ads and p.state == "ready":
-        new, errors = ads.from_form(await read_form(request), p.ads, b.url)
+        new, errors = ads.from_form(await read_form(request), p.ads, b.url, ads.own_caps(b.profile or {}))
         if errors:
             return error_page(request, "Объявления не сохранены", "Вернитесь назад и поправьте: " + "; ".join(errors))
         with get_session() as s:
@@ -171,6 +180,8 @@ async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
     if not d:
         if b.state != "keywords_ready" or [g["name"] for g in b.keywords["groups"]] != [g["name"] for g in p.ads["groups"]]:
             return error_page(request, "Запросы изменились", "После создания плана вы поменяли запросы. Создайте новый план.")
+        if why := _banned(b):
+            return error_page(request, "Директ не примет такую рекламу", why)
         empty = [g["name"] for g in p.ads["groups"] if not direct.variants(g)]
         if empty:
             return error_page(request, "Не хватает объявлений", "Напишите хотя бы одно объявление для групп: " + ", ".join(empty))

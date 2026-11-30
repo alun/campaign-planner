@@ -17,7 +17,8 @@ KW = {"groups": [{"name": "Маникюр", "phrases": [{"phrase": "маникю
       "region_ids": ["213"], "minus_words": ["курсы"]}
 ADS = {"groups": [{"name": n, "ads": [{"angle": "query", "title": n, "text": "Запишитесь"},
                                           {"angle": "offer", "title": n + " за час", "text": "Ждём вас"}]} for n in ("Маникюр", "Педикюр")],
-       "callouts": ["Онлайн-запись"]}
+       "callouts": ["Онлайн-запись"],
+       "sitelinks": [{"title": t, "text": "", "url": f"https://example.com/{n}"} for n, t in enumerate(["Цены", "Запись", "Мастера", "Адрес"])]}
 PLAN = {"ads": ADS, "forecast": {"cpc": 100}, "budget": 10000, "days": 14}
 
 
@@ -26,11 +27,11 @@ class Fake:
 
     def __init__(self, fail=None, area="NO"):
         self.area = area
-        self.db = {"campaigns": [], "adgroups": [], "keywords": [], "ads": [], "adextensions": []}
+        self.db = {"campaigns": [], "adgroups": [], "keywords": [], "ads": [], "adextensions": [], "sitelinks": []}
         self.next, self.fail, self.calls = itertools.count(100), fail, []
 
     KEYS = {"campaigns": "Campaigns", "adgroups": "AdGroups", "keywords": "Keywords", "ads": "Ads",
-            "adextensions": "AdExtensions"}
+            "adextensions": "AdExtensions", "sitelinks": "SitelinksSets"}
 
     async def __call__(self, token, service, method, params):
         self.calls.append((service, method))
@@ -63,12 +64,15 @@ class Fake:
         return {"UpdateResults": [{"Id": n["Id"]} for n in params[self.KEYS[service]]]}
 
     def get(self, service, params):
-        crit = params["SelectionCriteria"]
+        crit = params.get("SelectionCriteria", {})
         rows = self.db[service]
         if "AdGroupIds" in crit:
             rows = [x for x in rows if x["AdGroupId"] in crit["AdGroupIds"]]
         if "Ids" in crit:
             rows = [x for x in rows if x["Id"] in crit["Ids"]]
+        if service == "ads":  # в ответе уточнения приходят объектами AdExtensions
+            rows = [{**x, "ResponsiveAd": {**x["ResponsiveAd"], "AdExtensions": [
+                {"AdExtensionId": i, "Type": "CALLOUT"} for i in x["ResponsiveAd"].get("AdExtensionIds", [])]}} for x in rows]
         return {self.KEYS[service]: list(rows)}
 
 
@@ -91,7 +95,7 @@ def test_lost_answers_do_not_duplicate(monkeypatch):
     auto = [k for k in clean.db["keywords"] if k["Keyword"] == direct.AUTO]
     assert all(k["AutotargetingSettings"]["Categories"]["Broader"] == "NO" for k in auto)
     size = {k: len(v) for k, v in clean.db.items()}
-    assert size == {"campaigns": 1, "adgroups": 2, "keywords": 4, "ads": 4, "adextensions": 1}
+    assert size == {"campaigns": 1, "adgroups": 2, "keywords": 4, "ads": 4, "adextensions": 1, "sitelinks": 1}
     for n in range(1, len(clean.calls) + 1):  # сбой на любом шаге и повтор дают то же самое
         fake = Fake(n)
         monkeypatch.setattr(direct, "call", fake)
@@ -110,6 +114,43 @@ def test_changed_budget_is_reported(monkeypatch):
     strategy = fake.db["campaigns"][0]["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]
     strategy["CustomPeriodBudget"] = {**strategy["CustomPeriodBudget"], "SpendLimit": 1}
     assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], make())) == ["бюджет или срок"]
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda db: db["ads"][0]["ResponsiveAd"].update(Titles=[{"Title": "Чужой"}]), "объявления"),
+    (lambda db: db["ads"][0]["ResponsiveAd"].update(Texts=[{"Text": "Чужой"}]), "объявления"),
+    (lambda db: db["ads"][0]["ResponsiveAd"].update(Href="https://other.ru/"), "объявления"),
+    (lambda db: db["ads"][0]["ResponsiveAd"].update(AdExtensionIds=[]), "уточнения"),
+    (lambda db: db["ads"][0]["ResponsiveAd"].update(SitelinkSetId=None), "быстрые ссылки"),
+    (lambda db: db["sitelinks"][0]["Sitelinks"][0].update(Title="Чужая"), "быстрые ссылки"),
+    (lambda db: next(k for k in db["keywords"] if k["Keyword"] == direct.AUTO).update(AutotargetingSettings={
+        **direct.AUTOTARGETING, "BrandOptions": {**direct.AUTOTARGETING["BrandOptions"], "WithCompetitorsBrand": "YES"}}),
+     "автотаргетинг шире, чем задано"),
+    (lambda db: next(k for k in db["keywords"] if k["Keyword"] == direct.AUTO).pop("AutotargetingSettings"),
+     "настройки автотаргетинга прочитать не удалось"),
+])
+def test_changed_content_is_reported(monkeypatch, change, message):
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    asyncio.run(direct.save("t", make(), lambda c: None))
+    change(fake.db)
+    assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], make())) == [message]
+
+
+def test_unread_content_is_reported(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    asyncio.run(direct.save("t", make(), lambda c: None))
+
+    async def call(token, service, method, params):
+        if "ResponsiveAdFieldNames" in params:
+            raise UserError("Директ отклонил запрос")
+        return await fake(token, service, method, params)
+    monkeypatch.setattr(direct, "call", call)
+    assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], make())) == ["тексты объявлений прочитать не удалось"]
+    with pytest.raises(UserError):  # не видим готовые объявления — новые не создаём, чтобы не задвоить
+        asyncio.run(direct.save("t", make(), lambda c: None))
+    assert len(fake.db["ads"]) == 4
 
 
 def test_moderated_campaign_is_not_touched(monkeypatch):
@@ -212,10 +253,18 @@ def test_each_ad_is_a_fixed_pair(monkeypatch):
     assert all(len(a["ResponsiveAd"]["Titles"]) == len(a["ResponsiveAd"]["Texts"]) == 1 for a in fake.db["ads"])
     fake.db["ads"][0]["ResponsiveAd"]["Titles"] = [{"Title": "Подменили"}]
     auto = next(k for k in fake.db["keywords"] if k["Keyword"] == direct.AUTO)
-    auto["AutotargetingCategories"] = {"Items": [{"Category": "BROADER", "Value": "YES"}]}
+    auto["AutotargetingSettings"] = {**direct.AUTOTARGETING, "Categories": {**direct.AUTOTARGETING["Categories"], "Broader": "YES"}}
     assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], make())) == ["объявления", "автотаргетинг шире, чем задано"]
 
 
 def test_old_plans_become_pairs():
     assert direct.variants({"titles": ["А", "Б", "В"], "texts": ["Г", "Д"]}) == [
         {"angle": None, "title": "А", "text": "Г"}, {"angle": None, "title": "Б", "text": "Д"}]
+
+
+def test_old_spec_without_sitelinks(monkeypatch):
+    s = make()
+    del s["sitelinks"]  # черновик, утверждённый до появления быстрых ссылок
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    assert asyncio.run(direct.save("t", s, lambda c: None)) == [] and not fake.db["sitelinks"]

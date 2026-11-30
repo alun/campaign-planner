@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
-from app import keywords, profile, site
+from app import keywords, profile, site, topics
 from app.db import Business, Plan, get_session
 from app.errors import UserError
 from app.web import current_user, error_page, render
@@ -92,7 +92,7 @@ def show(request: Request, business_id: int):
     with get_session() as s:
         plans = s.scalars(select(Plan).where(Plan.business_id == b.id).order_by(Plan.id.desc())).all()
     return render(request, "business.html", plans=plans, user=current_user(request), b=b, sections=profile.SECTIONS,
-                  profile=b.profile or profile.empty(), running=b.state.endswith("_running"))
+                  profile=b.profile or profile.empty(), warnings=topics.warnings(b.profile or {}), running=b.state.endswith("_running"))
 
 
 @router.post("/business/{business_id}/profile")
@@ -105,6 +105,8 @@ async def confirm(request: Request, business_id: int, tasks: BackgroundTasks):
         if not prof["services"]:
             _save(b.id, profile=prof, state="profile_ready", keywords=None,
                   error="Добавьте хотя бы одну услугу: по ним подбираются запросы.")
+        elif why := topics.stop(prof):
+            _save(b.id, profile=prof, state="profile_ready", keywords=None, error=why)
         else:
             _save(b.id, profile=prof, state="keywords_running", keywords=None, error=None)
             tasks.add_task(_keywords_task, b.id, prof, b.keywords)

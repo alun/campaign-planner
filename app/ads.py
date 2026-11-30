@@ -2,18 +2,29 @@
 
 import re
 
-from app import direct, keywords, llm, profile, site
+from app import direct, keywords, llm, profile, site, topics
 from app.errors import UserError
 
 TITLE, TEXT, CALLOUT = 56, 81, 25
 MAX_WORD = 22
+LINK_TITLE, LINK_TEXT = 30, 60
+LINKS, LINK_ROW, LINK_SUM = (4, 8), 4, 66  # от 4 до 8; 66 символов на каждые четыре заголовка
 FACTS = ("name", "activity", "services", "geography", "contacts", "advantages", "offers")
 MAX_ADS = 3  # больше трёх неархивных в группе Директ не принимает
 ANGLES = {"query": "Ответ на запрос", "offer": "Цена или условие", "difference": "Отличие"}
 AD = llm.obj(angle={"type": "string", "enum": list(ANGLES)}, title=llm.STR, text=llm.STR)
-SCHEMA = llm.obj(groups=llm.arr(llm.obj(index=llm.INT, ads=llm.arr(AD), page=llm.INT)), callouts=llm.arr(llm.STR))
+SCHEMA = llm.obj(groups=llm.arr(llm.obj(index=llm.INT, ads=llm.arr(AD), page=llm.INT)), callouts=llm.arr(llm.STR),
+                 sitelinks=llm.arr(llm.obj(page=llm.INT, title=llm.STR, text=llm.STR)))
 REVIEW = llm.obj(ads=llm.arr(llm.obj(index=llm.INT, ok={"type": "boolean"}, reason=llm.STR)))
-BOAST = re.compile(r"\b(лучш\w+|сам(ый|ая|ое|ые)|гарант\w+)\b|№\s*1\b|номер один", re.I)
+BOAST = re.compile(r"\b((наи)?лучш\w+|крупнейш\w+|сам(ый|ая|ое|ые)|гарант\w+)\b|(№|\bномер)\s*1\b|номер один", re.I)
+CAPS = re.compile(r"\b[А-ЯЁ]{4,}\b")
+# капс разрешён только сокращениям и брендам
+ABBR = {"ГОСТ", "ОСАГО", "КАСКО", "НДФЛ", "ЕГРН", "ЕГРЮЛ", "ЕГРИП", "СНИЛС", "ОГРН", "СПБГУ"}
+
+
+def own_caps(prof: dict) -> set[str]:
+    """Собственное название, которое бизнес пишет заглавными."""
+    return {w for i in prof.get("name", []) for w in CAPS.findall(i["value"])}
 
 
 def facts(prof: dict) -> str:
@@ -21,7 +32,7 @@ def facts(prof: dict) -> str:
     return "\n".join(f"{profile.SECTIONS[k]}: {i['value']}" for k in FACTS for i in prof.get(k, []) if i["basis"] != "assumption")
 
 
-def problem(line: str, limit: int, known: str, foreign: list[str]) -> str | None:
+def problem(line: str, limit: int, known: str, foreign: list[str], own: set[str] = frozenset()) -> str | None:
     """Почему строку нельзя показать в рекламе. None — всё в порядке."""
     if not line:
         return "пустая строка"
@@ -34,9 +45,11 @@ def problem(line: str, limit: int, known: str, foreign: list[str]) -> str | None
     extra = profile.digits(line) - profile.digits(known)
     if extra:
         return f"числа нет в описании бизнеса: {', '.join(sorted(extra))}"
+    if topic := topics.forbidden(line):
+        return f"нельзя упоминать в рекламе: {topic}"
     if BOAST.search(line):
         return "превосходная степень или гарантия требуют подтверждения"
-    if line.count("!") > 1 or re.search(r"\b[А-ЯЁ]{6,}\b", line) or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", line):
+    if line.count("!") > 1 or set(CAPS.findall(line)) - ABBR - own or re.search(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", line):
         return "лишние восклицательные знаки, капс или эмодзи"
     words = {keywords.stem(w) for w in keywords.WORD.findall(line.lower())}
     for name in foreign:
@@ -46,10 +59,10 @@ def problem(line: str, limit: int, known: str, foreign: list[str]) -> str | None
     return None
 
 
-def pair_problem(ad: dict, others: list[dict], known: str, foreign: list[str]) -> str | None:
+def pair_problem(ad: dict, others: list[dict], known: str, foreign: list[str], own: set[str] = frozenset()) -> str | None:
     """Ошибки готового объявления: каждой строки, их сочетания и повторов в группе."""
     for line, limit in ((ad["title"], TITLE), (ad["text"], TEXT)):
-        if why := problem(line, limit, known, foreign):
+        if why := problem(line, limit, known, foreign, own):
             return f"«{line}»: {why}"
     title, text = keywords.stems(ad["title"]), keywords.stems(ad["text"])
     if title and text and text <= title:
@@ -81,12 +94,46 @@ async def _review(known: str, kw: dict, ready: dict[int, list[dict]], urls: dict
             if not r["ok"] and 0 <= r["index"] < len(numbered)}
 
 
+def link_problem(x: dict, before: list[dict], known: str, foreign: list[str], own: set[str] = frozenset()) -> str | None:
+    """Почему быстрая ссылка не подходит. before — уже принятые ссылки."""
+    for line, limit in ((x["title"], LINK_TITLE), (x["text"], LINK_TEXT)):
+        if line and re.search(r"[!?\[\]]", line):
+            return "в быстрых ссылках нельзя ! ? [ ]"
+        if (line or limit == LINK_TITLE) and (why := problem(line, limit, known, foreign, own)):
+            return why
+    if x["title"].lower() in {b["title"].lower() for b in before}:
+        return "такой заголовок уже есть"
+    if x["text"] and x["text"].lower() in {b["text"].lower() for b in before}:
+        return "такое описание уже есть"
+    if x["url"].rstrip("/") in {b["url"].rstrip("/") for b in before}:
+        return "эта страница уже есть в другой ссылке"
+    row = before[len(before) // LINK_ROW * LINK_ROW:]
+    if sum(len(b["title"]) for b in row) + len(x["title"]) > LINK_SUM:
+        return f"заголовки ссылок 1–4 и 5–8 вместе не длиннее {LINK_SUM} символов"
+    return None
+
+
+async def _links(raw: list[dict], pages: list[dict], known: str, foreign: list[str], own: set[str]) -> list[dict]:
+    """Страницу модель выбирает по номеру. Меньше четырёх ссылок не показываем совсем."""
+    good: list[dict] = []
+    for r in raw[:16]:
+        if len(good) == LINKS[1] or not 0 <= r["page"] < len(pages):
+            continue
+        x = {"title": " ".join(r["title"].split()), "text": " ".join(r["text"].split()), "url": pages[r["page"]]["url"]}
+        if x["text"] and link_problem({**x, "title": "."}, [], known, foreign, own):
+            x["text"] = ""  # описание необязательно
+        if not link_problem(x, good, known, foreign, own) and await site.opens(x["url"]):
+            good.append(x)
+    return good if len(good) >= LINKS[0] else []
+
+
 async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
     known, foreign = facts(prof), prof.get("foreign_names", []) + kw.get("brands", [])
+    own = own_caps(prof)
     audience = "\n".join(i["value"] for i in prof["audience"])
     done: dict[int, list[dict]] = {n: [] for n in range(len(kw["groups"]))}
     callouts: list[str] = []
-    pages, urls = prof.get("pages", []), {}
+    pages, urls, links = [p for p in prof.get("pages", []) if topics.page_ok(p)], {}, []
     listed = "\n".join(f"{n}. {p['label']} — {p['url']}" for n, p in enumerate(pages)) or "нет"
     todo, notes = list(done), ""
     refused: set[tuple[str, str]] = set()  # отклонённое проверкой нельзя прислать второй раз без изменений
@@ -109,7 +156,7 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
                     break
                 if (ad["title"], ad["text"]) in refused:
                     continue
-                if why := pair_problem(ad, taken, known, foreign):
+                if why := pair_problem(ad, taken, known, foreign, own):
                     rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — {why}")
                 else:
                     ready.setdefault(n, []).append(ad)
@@ -121,7 +168,8 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
             else:
                 done[n].append(ad)
         if not callouts:
-            callouts = [c for c in dict.fromkeys(map(_clean, answer["callouts"])) if not problem(c, CALLOUT, known, foreign)][:4]
+            callouts = [c for c in dict.fromkeys(map(_clean, answer["callouts"])) if not problem(c, CALLOUT, known, foreign, own)][:4]
+        links = links or answer.get("sitelinks", [])
         todo = [n for n in todo if len(done[n]) < MAX_ADS]
         if not todo:
             break
@@ -129,14 +177,25 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
         notes = (f"\n\nУже приняты, не повторяй, допиши недостающие до трёх:\n{kept or 'нет'}"
                  "\n\nОтклонены, напиши другие:\n" + "\n".join(rejected[:40]))
     groups = [{"name": g["name"], "url": urls.get(n), "ads": done[n]} for n, g in enumerate(kw["groups"])]
-    return {"groups": groups, "callouts": callouts}
+    return {"groups": groups, "callouts": callouts, "sitelinks": await _links(links, pages, known, foreign, own)}
 
 
-def from_form(form: dict[str, list[str]], old: dict, base: str) -> tuple[dict, list[str]]:
+def from_form(form: dict[str, list[str]], old: dict, base: str,
+              own: set[str] = frozenset()) -> tuple[dict, list[str]]:
     """Правки владельца. Числа и названия он подтверждает сам, поэтому проверяются только правила площадки."""
     def lines(name: str) -> list[str]:
         raw = (form.get(name) or [""])[0].splitlines()
         return list(dict.fromkeys(" ".join(x.split()) for x in raw if x.strip()))
+
+    def page(raw: str, where: str) -> str:
+        try:
+            url = site.normalize_url(raw)
+            if direct.host(url) != direct.host(base):
+                errors.append(f"{where}: страница должна быть на вашем сайте {direct.host(base)}")
+            return url
+        except UserError as e:
+            errors.append(f"{where}: {e}")
+            return raw
 
     errors, groups = [], []
     for n, g in enumerate(old["groups"]):
@@ -146,20 +205,27 @@ def from_form(form: dict[str, list[str]], old: dict, base: str) -> tuple[dict, l
             if not title and not text:  # пустая пара — объявление удалено
                 continue
             ad = {"angle": old_ads[k].get("angle") if k < len(old_ads) else None, "title": title, "text": text}
-            if why := pair_problem(ad, new, f"{title} {text}", []):
+            if why := pair_problem(ad, new, f"{title} {text}", [], own):
                 errors.append(f"{g['name']}: {why}")
             new.append(ad)
         if not new:
             errors.append(f"{g['name']}: нужно хотя бы одно объявление")
         url = (form.get(f"u{n}") or [""])[0].strip() or None
         if url:
-            try:
-                url = site.normalize_url(url)
-                if direct.host(url) != direct.host(base):
-                    errors.append(f"{g['name']}: страница должна быть на вашем сайте {direct.host(base)}")
-            except UserError as e:
-                errors.append(f"{g['name']}: {e}")
+            url = page(url, g["name"])
         groups.append({"name": g["name"], "url": url, "ads": new})
     callouts = lines("callouts")
-    errors += [f"«{x}»: {why}" for x in callouts if (why := problem(x, CALLOUT, x, []))]
-    return {"groups": groups, "callouts": callouts}, errors
+    errors += [f"«{x}»: {why}" for x in callouts if (why := problem(x, CALLOUT, x, [], own))]
+    links: list[dict] = []
+    for line in lines("sitelinks"):
+        parts = [x.strip() for x in line.split("|")]
+        if len(parts) != 3:
+            errors.append(f"«{line}»: нужно «заголовок | описание | адрес страницы»")
+            continue
+        x = {"title": parts[0], "text": parts[1], "url": page(parts[2], f"«{parts[0]}»")}
+        if why := link_problem(x, links, " ".join(parts[:2]), [], own):
+            errors.append(f"«{line}»: {why}")
+        links.append(x)
+    if links and not LINKS[0] <= len(links) <= LINKS[1]:
+        errors.append(f"быстрых ссылок нужно от {LINKS[0]} до {LINKS[1]} или ни одной")
+    return {"groups": groups, "callouts": callouts, "sitelinks": links}, errors

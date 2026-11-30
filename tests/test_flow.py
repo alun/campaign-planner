@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import web
-from app import ads, forecast, keywords, llm, profile, site, wordstat
+from app import ads, forecast, keywords, llm, profile, site, topics, wordstat
 from app.config import settings
 from app.db import Business, User, get_session
 from app.errors import UserError
@@ -193,6 +193,16 @@ def test_bad_ad_lines(line):
     assert ads.problem(line, 56, "Семинар 4 часа", ["Черкизово"])
 
 
+@pytest.mark.parametrize("line, own, ok", [
+    ("АКЦИЯ на роллы", "", False), ("СУШИ с доставкой", "", False), ("Монтаж по ГОСТ", "", True),
+    ("Обеды в КЛЁН", "Ресторан КЛЁН", True), ("Обеды в КЛЁН", "Ресторан Клён", False),
+    ("Крупнейший выбор роллов", "", False), ("Наилучшие роллы", "", False), ("Школа номер 1", "", False),
+    ("Роллы и суши на самовывоз", "", True), ("Кафе в самом центре", "", True)])
+def test_caps_and_superlatives(line, own, ok):
+    names = ads.own_caps({"name": [{"value": own}]})
+    assert (ads.problem(line, 56, "1", [], names) is None) is ok
+
+
 def test_good_ad_line():
     assert ads.problem("Семинар по ИИ за 4 часа", 56, "Семинар 4 часа", ["Черкизово"]) is None
 
@@ -296,3 +306,97 @@ def test_rejected_ad_is_rewritten_once(monkeypatch):
     assert [x for x, _ in asked] == ["ads", "review", "ads", "review"]
     assert "непонятно" in asked[2][1] and "Уже приняты" in asked[2][1]
     assert len(got) == 3 and "Сеты роллов" not in [a["title"] for a in got]
+
+
+def _facts(**kw):
+    return prof(**{k: [{"value": x, "basis": "owner", "quote": ""} for x in v] for k, v in kw.items()})
+
+
+@pytest.mark.parametrize("text, topic", [
+    ("Вино и пиво", "алкоголь"), ("Винная карта", "алкоголь"), ("Бокал вина", "алкоголь"), ("Кальян-бар", "табак и кальяны"),
+    ("Онлайн-казино", "азартные игры"), ("Винегрет и виноград", None), ("Винтажная мебель", None), ("Ромашковый чай", None),
+    ("Молочный коктейль", None), ("Безалкогольный мохито", None), ("Табурет", None), ("Мидии в винном соусе", None)])
+def test_forbidden_words(text, topic):
+    assert topics.forbidden(text) == topic
+    assert bool(ads.problem(text, 56, "", [])) is bool(topic)
+
+
+def test_topics_stop_and_warn():
+    cafe = _facts(activity=["Ресторан и винный бар"], services=["Ужины", "Вино"])
+    assert topics.stop(cafe) is None and "алкоголь" in topics.warnings(cafe)[0]
+    assert "алкоголь" in topics.stop(_facts(activity=["Магазин напитков"], services=["Вино", "Пиво"]))
+    assert "табак" in topics.stop(_facts(activity=["Табачная лавка"], services=["Подарки"]))
+    assert topics.stop(_facts(activity=["Доставка роллов"], services=["Роллы"])) is None
+    assert topics.stop(prof()) is None and topics.warnings({}) == []
+    assert "лицензию" in topics.warnings(_facts(services=["Стоматология"]))[0]
+    assert topics.warnings(_facts(services=["Роллы", "Бадминтон"])) == []
+
+
+def test_forbidden_phrases_are_not_saved():
+    old = {"groups": [{"name": "g", "phrases": [{"phrase": "ужин", "count": 9}]}], "minus_words": []}
+    with pytest.raises(UserError, match="пиво"):
+        keywords.from_form({"g0": ["ужин\nпиво с доставкой"]}, old)
+
+
+def test_stopped_topic_gets_no_keywords(monkeypatch):
+    async def ask(*a, **kw):
+        raise AssertionError("модель не нужна")
+    monkeypatch.setattr(llm, "ask", ask)
+    with TestClient(app) as c:
+        with get_session() as s:
+            u = User(yandex_id="t1", login="t")
+            s.add(u)
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="profile_ready", profile=prof())
+            ready = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", profile=prof(), keywords={
+                "groups": [{"name": "g", "phrases": [{"phrase": "пиво", "count": 9}]}], "minus_words": [], "region_ids": [],
+                "collected": 1, "city": ""})
+            s.add_all([b, ready])
+            s.commit()
+        _login(c, u.id)
+        assert "не разрешает рекламу" in c.post(f"/business/{b.id}/profile", data={"services": "Кальяны"}).text
+        page = c.post(f"/business/{ready.id}/plan", data={"budget": "10000", "days": "7"})
+        assert page.status_code == 400 and "пиво" in page.text
+
+
+def test_sitelinks_from_model(monkeypatch):
+    pages = [{"url": f"https://a.ru/p{n}", "label": f"Раздел {n}"} for n in range(5)] + [
+        {"url": "https://a.ru/vino", "label": "Напитки"}]
+
+    def answer(sitelinks):
+        async def ask(name, user, schema, model=None):
+            assert "a.ru/vino" not in user
+            return llm.Result({"groups": [{"index": 0, "ads": [], "page": -1}],
+                               "callouts": ["Е"], "sitelinks": sitelinks}, 0, 0, 0)
+        return ask
+
+    async def opens(url):
+        return not url.endswith("p4")
+    monkeypatch.setattr(site, "opens", opens)
+    kw = {"groups": [{"name": "Роллы", "phrases": [{"phrase": "роллы", "count": 9}]}]}
+    link = lambda page, title, text="": {"page": page, "title": title, "text": text}
+    good = [link(0, "Меню", "Скидка 99%"), link(1, "Цены", "Все цены"), link(2, "Доставка"), link(3, "Контакты")]
+    bad = [link(4, "Не откроется"), link(5, "Вино"), link(9, "Нет страницы"), link(0, "Меню ещё"), link(1, "ц" * 31)]
+    monkeypatch.setattr(llm, "ask", answer(bad + good))
+    made = asyncio.run(ads.write(prof(pages=pages), kw))["sitelinks"]
+    assert len({x["url"] for x in made}) == 4 and "Скидка 99%" not in str(made)
+    monkeypatch.setattr(llm, "ask", answer(good[:3]))
+    assert asyncio.run(ads.write(prof(pages=pages), kw))["sitelinks"] == []
+
+
+def test_sitelink_title_sum_counts_each_four():
+    rows = [{"title": f"{n}" * 16, "text": "", "url": f"https://a.ru/{n}"} for n in range(4)]
+    x = lambda title: {"title": title, "text": "", "url": "https://a.ru/x"}
+    assert ads.link_problem(x("а" * 19), rows[:3], "", [])
+    assert ads.link_problem(x("а" * 18), rows[:3], "", []) is None
+    assert ads.link_problem(x("а" * 20), rows, "", []) is None  # пятая ссылка — новый ряд
+
+
+def test_sitelinks_from_owner():
+    old = {"groups": []}
+    row = "Меню{0} | Описание {0} | https://a.ru/{0}"
+    new, errors = ads.from_form({"sitelinks": ["\n".join(row.format(n) for n in range(4))]}, old, "https://a.ru/")
+    assert errors == [] and len(new["sitelinks"]) == 4
+    assert ads.from_form({}, old, "https://a.ru/") == ({"groups": [], "callouts": [], "sitelinks": []}, [])
+    for text in (row.format(1), "Меню", "\n".join(row.format(n) for n in range(3)) + "\nЕщё | x | https://evil.ru/"):
+        assert ads.from_form({"sitelinks": [text]}, old, "https://a.ru/")[1]
