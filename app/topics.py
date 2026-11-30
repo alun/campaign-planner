@@ -20,7 +20,7 @@ WORDS = {
 }
 FORBIDDEN = {k: re.compile(ITEM + v + r")\b", re.I) for k, v in WORDS.items()}
 # страница сайта про запрещённый товар: подпись может быть нейтральной, адрес — нет
-SLUG = re.compile(r"(?:^|[/_-])(?:vino|wine|pivo|beer|alko\w*|alcohol\w*|bar-?menu|kalyan\w*|hookah\w*|tabak\w*|tobacco|vape\w*)(?:[/_.-]|$)", re.I)
+SLUG = re.compile(r"(?:^|[#/_-])(?:vino|wine|pivo|beer|alko\w*|alcohol\w*|bar-?menu|kalyan\w*|hookah\w*|tabak\w*|tobacco|vape\w*)(?:[#/_.-]|$)", re.I)
 # разрешено с документами: кампанию готовим, но предупреждаем
 LICENSED = {k: re.compile(ITEM + v + r")", re.I) for k, v in {
     "медицинские услуги": r"медицин|стоматолог|клиник|косметолог|хирург|массаж лечебн|лечебн\w+ массаж",

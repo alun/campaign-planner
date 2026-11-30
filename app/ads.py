@@ -1,6 +1,7 @@
 """Объявления: тексты пишет модель, а факты, длину и запреты проверяет код."""
 
 import re
+from urllib.parse import urldefrag
 
 from app import direct, keywords, llm, profile, site, topics
 from app.errors import UserError
@@ -57,6 +58,12 @@ def problem(line: str, limit: int, known: str, foreign: list[str], own: set[str]
         if parts and all(p in words for p in parts):
             return f"чужое название: {name}"
     return None
+
+
+def elsewhere(ad: dict, groups: list[list[dict]]) -> bool:
+    """Такой же заголовок или текст уже есть в другой группе."""
+    title = keywords.stems(ad["title"])
+    return any((title and title == keywords.stems(o["title"])) or ad["text"].lower() == o["text"].lower() for g in groups for o in g)
 
 
 def pair_problem(ad: dict, others: list[dict], known: str, foreign: list[str], own: set[str] = frozenset()) -> str | None:
@@ -137,7 +144,7 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
     listed = "\n".join(f"{n}. {p['label']} — {p['url']}" for n, p in enumerate(pages)) or "нет"
     todo, notes = list(done), ""
     refused: set[tuple[str, str]] = set()  # отклонённое проверкой нельзя прислать второй раз без изменений
-    for _ in range(2):  # вторая попытка — с объяснением, что отклонено
+    for attempt in range(2):  # вторая попытка — с объяснением, что отклонено
         listing = "\n".join(f"Группа {n}. {kw['groups'][n]['name']}: "
                             + ", ".join(p["phrase"] for p in kw["groups"][n]["phrases"][:12]) for n in todo)
         answer = (await llm.ask("ads", f"Факты:\n{known}\n\nПокупатели:\n{audience}\n\nСтраницы сайта:\n{listed}\n\n{listing}{notes}", SCHEMA, model)).data
@@ -148,6 +155,8 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
                 continue
             if n not in urls:  # модель выбирает из ссылок сайта; страница, которая не открылась, в рекламу не идёт
                 url = pages[g["page"]]["url"] if 0 <= g.get("page", -1) < len(pages) else None
+                if url and "#" in url:  # раздел главной годится только для быстрой ссылки
+                    url = None
                 urls[n] = url if url and await site.opens(url) else None
             for ad in g["ads"]:
                 ad = {"angle": ad["angle"], "title": _clean(ad["title"]), "text": _clean(ad["text"])}
@@ -158,6 +167,9 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
                     continue
                 if why := pair_problem(ad, taken, known, foreign, own):
                     rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — {why}")
+                # пустой группу не оставляем: в последней попытке первое объявление может повторить чужое
+                elif (taken or not attempt) and elsewhere(ad, [done[m] + ready.get(m, []) for m in done if m != n]):
+                    rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — заголовок или текст уже есть в другой группе")
                 else:
                     ready.setdefault(n, []).append(ad)
         bad = await _review(known, kw, ready, urls, model)
@@ -173,8 +185,8 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
         todo = [n for n in todo if len(done[n]) < MAX_ADS]
         if not todo:
             break
-        kept = "\n".join(f"Группа {n}: {a['title']} | {a['text']}" for n in todo for a in done[n])
-        notes = (f"\n\nУже приняты, не повторяй, допиши недостающие до трёх:\n{kept or 'нет'}"
+        kept = "\n".join(f"Группа {n}: {a['title']} | {a['text']}" for n in done for a in done[n])
+        notes = (f"\n\nУже приняты, не повторяй ни в одной группе. Допиши недостающие до трёх:\n{kept or 'нет'}"
                  "\n\nОтклонены, напиши другие:\n" + "\n".join(rejected[:40]))
     groups = [{"name": g["name"], "url": urls.get(n), "ads": done[n]} for n, g in enumerate(kw["groups"])]
     return {"groups": groups, "callouts": callouts, "sitelinks": await _links(links, pages, known, foreign, own)}
@@ -187,9 +199,12 @@ def from_form(form: dict[str, list[str]], old: dict, base: str,
         raw = (form.get(name) or [""])[0].splitlines()
         return list(dict.fromkeys(" ".join(x.split()) for x in raw if x.strip()))
 
-    def page(raw: str, where: str) -> str:
+    def page(raw: str, where: str, section: bool = False) -> str:
         try:
             url = site.normalize_url(raw)
+            frag = urldefrag(raw.strip())[1]
+            if section and frag and " " not in frag:
+                url += f"#{frag}"
             if direct.host(url) != direct.host(base):
                 errors.append(f"{where}: страница должна быть на вашем сайте {direct.host(base)}")
             return url
@@ -222,7 +237,7 @@ def from_form(form: dict[str, list[str]], old: dict, base: str,
         if len(parts) != 3:
             errors.append(f"«{line}»: нужно «заголовок | описание | адрес страницы»")
             continue
-        x = {"title": parts[0], "text": parts[1], "url": page(parts[2], f"«{parts[0]}»")}
+        x = {"title": parts[0], "text": parts[1], "url": page(parts[2], f"«{parts[0]}»", section=True)}
         if why := link_problem(x, links, " ".join(parts[:2]), [], own):
             errors.append(f"«{line}»: {why}")
         links.append(x)

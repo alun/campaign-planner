@@ -422,3 +422,58 @@ def test_sitelinks_from_owner():
     assert ads.from_form({}, old, "https://a.ru/") == ({"groups": [], "callouts": [], "sitelinks": []}, [])
     for text in (row.format(1), "Меню", "\n".join(row.format(n) for n in range(3)) + "\nЕщё | x | https://evil.ru/"):
         assert ads.from_form({"sitelinks": [text]}, old, "https://a.ru/")[1]
+
+
+def test_sections_of_one_page_site(monkeypatch):
+    html = ("<a href='#'>Лого</a><a href='#price'>Цены</a><a href='/#case'>Кейс</a><a href='#price'>Смотреть цены</a>"
+            "<a href='#/route'>Маршрут</a><a href='#none'>Нет раздела</a><a href='/menu#price'>Другая</a>"
+            "<a href='#%D1%86'>Ц</a><section id='price'></section><a name='case'></a><p id='ц'></p>")
+    assert site.sections("https://a.ru/", site.parse_html(html)[1], site.section_ids(html)) == [
+        {"url": "https://a.ru/#price", "label": "Цены"}, {"url": "https://a.ru/#case", "label": "Кейс"},
+        {"url": "https://a.ru/#%D1%86", "label": "Ц"}]
+
+    async def get(url):
+        return "https://a.ru/", html
+    monkeypatch.setattr(site, "_get", get)
+    assert asyncio.run(site.opens("https://a.ru/#price")) and asyncio.run(site.opens("https://a.ru/#%D1%86"))
+    assert not asyncio.run(site.opens("https://a.ru/#gone"))
+    assert not topics.page_ok({"url": "https://a.ru/#vino", "label": "Напитки"})
+
+
+def test_one_page_site_gets_sitelinks(monkeypatch):
+    pages = [{"url": f"https://a.ru/#s{n}", "label": f"Раздел {n}"} for n in range(4)]
+
+    async def ask(name, user, schema, model=None):
+        return llm.Result({"groups": [{"index": 0, "page": 1, "ads": []}], "callouts": [], "sitelinks": [
+            {"page": n, "title": f"Раздел {n}", "text": ""} for n in range(4)]}, 0, 0, 0)
+
+    async def opens(url):
+        return True
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(site, "opens", opens)
+    # числа в подписях должны быть в фактах
+    p = {**_facts(services=["Раздел 0 1 2 3"]), "pages": pages}
+    made = asyncio.run(ads.write(p, {"groups": [{"name": "g", "phrases": []}]}))
+    assert [x["url"] for x in made["sitelinks"]] == [x["url"] for x in pages]
+    assert made["groups"][0]["url"] is None  # посадочной раздел не становится
+    form = {"sitelinks": ["\n".join(f"{x['title']} | | {x['url']}" for x in made["sitelinks"])]}
+    new, errors = ads.from_form(form, {"groups": []}, "https://a.ru/")
+    assert errors == [] and new["sitelinks"] == made["sitelinks"]
+
+
+def test_groups_do_not_repeat_each_other(monkeypatch):
+    rows = [("Роллы с доставкой", "Привезём домой"), ("Сеты на ужин", "Выберите в меню")]
+    asked = []
+
+    async def ask(name, user, schema, model=None):
+        asked.append((name, user))
+        if name == "review":
+            return llm.Result({"ads": []}, 0, 0, 0)
+        make = lambda items: [{"angle": "query", "title": t, "text": x} for t, x in items]
+        return llm.Result({"groups": [{"index": 0, "page": -1, "ads": make(rows)}, {"index": 1, "page": -1, "ads": make(rows)}],
+                           "callouts": []}, 0, 0, 0)
+    monkeypatch.setattr(llm, "ask", ask)
+    kw = {"groups": [{"name": n, "phrases": [{"phrase": n, "count": 9}]} for n in ("роллы", "сеты")]}
+    first, second = asyncio.run(ads.write(prof(), kw))["groups"]
+    assert len(first["ads"]) == 2 and len(second["ads"]) == 1  # одно объявление остаётся, чтобы группа не была пустой
+    assert "уже есть в другой группе" in [u for n, u in asked if n == "ads"][1]

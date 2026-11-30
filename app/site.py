@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import socket
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -14,6 +14,7 @@ MAX_BYTES = 2_000_000
 MAX_PAGES = 6
 MAX_CHARS = 60_000
 MAX_LINKS = 60
+MAX_ANCHORS = 20
 HINTS = ("price", "cen", "uslug", "service", "menu", "kontakt", "contact", "about", "o-nas", "dostavka", "akci",
          "цен", "услуг", "меню", "контакт", "о нас", "достав", "акци")
 
@@ -87,9 +88,12 @@ class _Parser(HTMLParser):
         self.text: list[str] = []
         self.links: list[list[str]] = []
         self.in_link = False
+        self.ids: set[str] = set()
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        self.ids |= {a["id"]} if a.get("id") else set()
+        self.ids |= {a["name"]} if tag == "a" and a.get("name") else set()
         if tag in self.SKIP:
             self.skip += 1
         elif tag == "a" and a.get("href"):
@@ -134,15 +138,38 @@ def inner_links(start: str, links: list[list[str]]) -> list[dict]:
     return [{"url": u, "label": t} for u, t in list(out.items())[:MAX_LINKS]]
 
 
+def section_ids(html: str) -> set[str]:
+    p = _Parser()
+    p.feed(html)
+    return p.ids
+
+
+def sections(start: str, links: list[list[str]], ids: set[str]) -> list[dict]:
+    """Разделы самой главной страницы (#price): на одностраничном сайте быстрые ссылки ведут на них."""
+    out: dict[str, str] = {}
+    for href, label in links:
+        try:
+            full, frag = urldefrag(urljoin(start, href.strip()))
+        except ValueError:
+            continue
+        label = " ".join(label.split())[:80]
+        if full.rstrip("/") == start.rstrip("/") and unquote(frag) in ids and label and not set(frag) & set(" |#"):
+            out.setdefault(f"{start}#{frag}", label)
+    return [{"url": u, "label": t} for u, t in list(out.items())[:MAX_ANCHORS]]
+
+
 async def opens(url: str) -> bool:
-    """Страница открывается и не уводит на другой сайт или на главную."""
+    """Страница открывается, не уводит на другой сайт или на главную, а раздел из адреса на ней есть."""
+    frag = unquote(urldefrag(url)[1])
     for attempt in range(2):  # разовый сбой не должен лишать группу страницы
         try:
-            final, _ = await _get(url)
+            final, html = await _get(url)
             break
         except (UserError, httpx.HTTPError):
             if attempt:
                 return False
+    if frag and frag not in section_ids(html):
+        return False
     a, b = urlsplit(url), urlsplit(normalize_url(final))
     return a.hostname.removeprefix("www.") == b.hostname.removeprefix("www.") and (b.path != "/" or a.path == "/")
 
@@ -154,6 +181,7 @@ async def read_site(url: str) -> tuple[str, list[dict]]:
     except httpx.HTTPError:
         raise UserError("Сайт не открылся. Проверьте адрес или заполните описание вручную.")
     text, links = parse_html(html)
+    anchors = sections(start, links, section_ids(html))
     pages = [(start, text)]
     seen, todo = {start.rstrip("/")}, []
     for href, label in links:
@@ -174,4 +202,4 @@ async def read_site(url: str) -> tuple[str, list[dict]]:
     result = "\n\n".join(f"### {u}\n{t}" for u, t in pages)[:MAX_CHARS]
     if sum(len(t) for _, t in pages) < 200:
         raise UserError("На сайте почти нет текста, который можно прочитать. Заполните описание вручную.")
-    return result, inner_links(start, links)
+    return result, inner_links(start, links) + anchors

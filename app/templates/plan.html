@@ -29,8 +29,10 @@
   <h2>Объявления</h2>
   <p class="muted">В каждом объявлении один заголовок и один текст, Директ их не перемешивает. Директ чередует сами объявления группы,
     а сколько уточнений показать, решает площадка.</p>
+  {% set total = namespace(n=0) %}{% for g in p.ads.groups %}{% set total.n = total.n + variants(g)|length %}{% endfor %}
+  <p><b>Одна кампания.</b> Групп по темам запросов: {{ p.ads.groups|length }}, объявлений: {{ total.n }}.</p>
   {% for g in p.ads.groups %}
-  <h3>{{ g.name }}</h3>
+  <h3>Группа {{ loop.index }}. {{ g.name }}</h3>
   {% for a in variants(g) %}
   <p class="muted" style="margin:0">{{ loop.index }}. {{ angles.get(a.angle, "Объявление") }}</p>
   <div style="border:1px solid #e5e5ea;border-radius:10px;padding:12px;margin-bottom:8px">
@@ -43,7 +45,7 @@
   {% else %}<p class="warn">Для этой группы не получилось написать объявления без выдуманных фактов. Напишите их ниже сами.</p>{% endfor %}
   {% if not g.url %}<p class="muted">Откроется {{ b.url }}. Если есть отдельная страница про это, укажите её ниже: человек сразу увидит то, что искал.</p>{% endif %}
   {% endfor %}
-  {% if not p.ads.sitelinks %}<p class="muted">Быстрых ссылок нет: на сайте не нашлось хотя бы четырёх подходящих страниц. Их можно добавить ниже.</p>{% endif %}
+  {% if not p.ads.sitelinks %}<p class="muted">Быстрых ссылок нет: на сайте не нашлось хотя бы четырёх подходящих страниц или разделов. Их можно добавить ниже.</p>{% endif %}
   {% if not d %}<details><summary>Изменить объявления</summary>
   <form method="post" action="/plan/{{ p.id }}/ads">
     {% for g in p.ads.groups %}{% set n = loop.index0 %}{% set items = variants(g) %}
@@ -56,7 +58,7 @@
     {% endfor %}
     <p class="muted">Чтобы убрать объявление, очистите оба поля. В группе нужно хотя бы одно.</p>
     <label>Уточнения, до 25 символов<textarea name="callouts" rows="4">{{ p.ads.callouts|join("\n") }}</textarea></label>
-    <label>Быстрые ссылки на страницы сайта: от 4 до 8 или ни одной. Каждая с новой строки: заголовок до 30 символов | описание до 60 | адрес
+    <label>Быстрые ссылки на страницы сайта или разделы главной (https://сайт.ru/#цены): от 4 до 8 или ни одной. Каждая с новой строки: заголовок до 30 символов | описание до 60 | адрес
       <textarea name="sitelinks" rows="8">{% for x in p.ads.sitelinks or [] %}{{ x.title }} | {{ x.text }} | {{ x.url }}
 {% endfor %}</textarea></label>
     <p class="muted">Сохраняя, вы подтверждаете, что цены и условия в тексте верны.</p>
