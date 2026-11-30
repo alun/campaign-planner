@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app import keywords
 from app.errors import UserError
 
 log = logging.getLogger("shoutout.direct")
@@ -20,8 +21,11 @@ UTM = "utm_source=yandex&utm_medium=cpc&utm_campaign={campaign_id}&utm_content={
 # Автотаргетинг добавляется в группу сам и по умолчанию со всеми категориями
 AUTOTARGETING = {"Categories": {"Exact": "YES", "Narrow": "YES", "Alternative": "NO", "Accessory": "NO", "Broader": "NO"},
                  "BrandOptions": {"WithoutBrands": "YES", "WithAdvertiserBrand": "YES", "WithCompetitorsBrand": "NO"}}
-# По умолчанию Директ переписывает тексты и показывает рекламу интересующимся городом из других регионов
-OFF = ("ALTERNATIVE_TEXTS_ENABLED", "ENABLE_AREA_OF_INTEREST_TARGETING")
+# По умолчанию Директ переписывает тексты и добавляет свои материалы
+OFF = ("ALTERNATIVE_TEXTS_ENABLED", "AUTO_ASSETS_ENABLED")
+# Настройки нет в документации, на запись API её не меняет (проверено 2026-11-30), поэтому только предупреждаем
+AREA = ("реклама может показываться людям из других регионов, которые интересуются вашим городом "
+        "(через API не выключается, проверьте настройку региона в кабинете)")
 AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
 
 
@@ -68,6 +72,13 @@ def host(url: str) -> str:
     return (urlsplit(url if "//" in url else f"//{url}").hostname or "").removeprefix("www.")
 
 
+def variants(g: dict) -> list[dict]:
+    """Готовые объявления группы. В старых планах заголовки и тексты лежали отдельно."""
+    if "ads" in g:
+        return g["ads"]
+    return [{"angle": None, "title": a, "text": b} for a, b in zip(g["titles"], g["texts"])][:3]
+
+
 def limit(budget: int) -> int:
     """Сколько рублей записать в Директ, чтобы вместе с НДС не выйти за утверждённую сумму."""
     return int(budget * RESERVE / VAT)
@@ -79,7 +90,7 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
     today = today or datetime.now(timezone(timedelta(hours=3))).date()
     start = today + timedelta(days=1)
     groups = [{"name": f"{n + 1}. {g['name']}"[:255], "phrases": [p["phrase"] for p in g["phrases"]],
-               "titles": a["titles"], "texts": a["texts"], "url": a.get("url") or url}
+               "ads": variants(a), "url": a.get("url") or url}
               for n, (g, a) in enumerate(zip(kw["groups"], plan["ads"]["groups"]))]
     cpc = (plan["forecast"] or {}).get("cpc")
     return {"name": f"Shoutout · {host(url)} · {marker}"[:255], "url": url, "limit": limit(plan["budget"]),
@@ -141,11 +152,21 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
     else:
         ids(await call(token, "keywords", "add", {"Keywords": [
             {"AdGroupId": gid, "Keyword": AUTO, "AutotargetingSettings": AUTOTARGETING}]}))
-    if not await items(token, "ads", "Ads", {**sel, "FieldNames": ["Id"]}):
-        ad = {"Titles": g["titles"], "Texts": g["texts"], "Href": g.get("url") or s["url"]}
-        if callouts:
-            ad["AdExtensionIds"] = callouts
-        ids(await call(token, "ads", "add", {"Ads": [{"AdGroupId": gid, "ResponsiveAd": ad}]}))
+    have_ads = {tuple(rest) for _, *rest in await _ads(token, {"AdGroupIds": [gid]})}
+    href, extra = g.get("url") or s["url"], {"AdExtensionIds": callouts} if callouts else {}
+    # один заголовок и один текст: Директу нечего комбинировать, показывается то, что утвердил владелец
+    missing = [{"AdGroupId": gid, "ResponsiveAd": {"Titles": [a["title"]], "Texts": [a["text"]], "Href": href, **extra}}
+               for a in variants(g) if (a["title"], a["text"], href) not in have_ads]
+    if missing:
+        ids(await call(token, "ads", "add", {"Ads": missing}))
+
+
+async def _ads(token: str, crit: dict) -> list[tuple]:
+    """Группа, заголовки, тексты и ссылка каждого объявления; несколько строк склеиваются и с планом не совпадут."""
+    found = await items(token, "ads", "Ads", {"SelectionCriteria": crit, "FieldNames": ["Id", "AdGroupId"],
+                                              "ResponsiveAdFieldNames": ["Titles", "Texts", "Href"]})
+    return [(a["AdGroupId"], " / ".join(x["Title"] for x in a["ResponsiveAd"]["Titles"]),
+             " / ".join(x["Text"] for x in a["ResponsiveAd"]["Texts"]), a["ResponsiveAd"].get("Href")) for a in found]
 
 
 async def find(token: str, name: str) -> dict | None:
@@ -168,11 +189,6 @@ async def save(token: str, s: dict, on_campaign) -> list[str]:
             "Name": g["name"], "CampaignId": cid, "RegionIds": s["regions"], "TrackingParams": UTM,
             "UnifiedAdGroup": {"OfferRetargeting": "NO"}}]}))[0]
         await _group(token, cid, gid, g, s, callouts)
-    try:  # в списке документации настройки нет, поэтому отдельным запросом: отказ не должен сорвать черновик
-        ids(await call(token, "campaigns", "update", {"Campaigns": [{"Id": cid, "UnifiedCampaign": {
-            "Settings": [{"Option": OFF[1], "Value": "NO"}]}}]}), "UpdateResults")
-    except UserError as e:
-        log.warning("campaign %s: %s", cid, e)
     return await check(token, cid, s)
 
 
@@ -197,21 +213,32 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
         out.append("предел цены клика")
     if s["counter"] not in ((u.get("CounterIds") or {}).get("Items") or []) + [None]:
         out.append("счётчик Метрики")
-    if set((c.get("NegativeKeywords") or {}).get("Items") or []) != set(s["minus"]):
+    # Директ сам оставляет одну форму слова («бесплатный» и «бесплатно»), это не расхождение
+    minus = set((c.get("NegativeKeywords") or {}).get("Items") or [])
+    if minus - set(s["minus"]) or {keywords.stem(w) for w in minus} != {keywords.stem(w) for w in s["minus"]}:
         out.append("минус-слова")
     settings = {x["Option"]: x["Value"] for x in u.get("Settings") or []}
     if settings.get(OFF[0]) != "NO":
         out.append("Директ может переписывать тексты")
-    if settings.get(OFF[1]) != "NO":
-        out.append("реклама может показываться людям из других регионов, которые интересуются вашим городом")
+    if settings.get(OFF[1]) == "YES":
+        out.append("Директ может добавлять свои заголовки и картинки")
+    if settings.get("ENABLE_AREA_OF_INTEREST_TARGETING") == "YES":
+        out.append(AREA)
     groups = await items(token, "adgroups", "AdGroups", {**crit, "FieldNames": ["Id", "Name", "RegionIds"]})
     if {g["Name"] for g in groups} != {g["name"] for g in s["groups"]}:
         out.append("группы")
     if any(set(g["RegionIds"]) != set(s["regions"]) for g in groups):
         out.append("регионы показа")
-    phrases = await items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]})
+    phrases = await items(token, "keywords", "Keywords", {
+        **crit, "FieldNames": ["Id", "Keyword", "AutotargetingCategories"]})
     if {k["Keyword"] for k in phrases} - {AUTO} != {p for g in s["groups"] for p in g["phrases"]}:
         out.append("фразы")
-    if len(await items(token, "ads", "Ads", {**crit, "FieldNames": ["Id"]})) != len(s["groups"]):
-        out.append("число объявлений")
+    names = {g["Id"]: g["Name"] for g in groups}
+    got_ads = sorted((names.get(gid), *rest) for gid, *rest in await _ads(token, {"CampaignIds": [cid]}))
+    if got_ads != sorted((g["name"], a["title"], a["text"], g.get("url") or s["url"]) for g in s["groups"] for a in variants(g)):
+        out.append("объявления")
+    auto = [k for k in phrases if k["Keyword"] == AUTO]
+    if len(auto) != len(groups) or any({x["Category"] for x in (k.get("AutotargetingCategories") or {}).get("Items", [])
+                                        if x["Value"] == "YES"} - {"EXACT"} for k in auto):
+        out.append("автотаргетинг шире, чем задано")
     return out

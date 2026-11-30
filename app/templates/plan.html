@@ -26,33 +26,32 @@
 {% if p.ads %}
 <div class="card">
   <h2>Объявления</h2>
-  <p class="muted">Директ сам выбирает сочетания заголовков и текстов. Ниже примеры, как это выглядит.</p>
+  <p class="muted">В каждом объявлении один заголовок и один текст, Директ их не перемешивает. Директ чередует сами объявления группы,
+    а сколько уточнений показать, решает площадка.</p>
   {% for g in p.ads.groups %}
   <h3>{{ g.name }}</h3>
-  {% if g.titles and g.texts %}
-  <p class="muted" style="margin:0">Поиск</p>
+  {% for a in variants(g) %}
+  <p class="muted" style="margin:0">{{ loop.index }}. {{ angles.get(a.angle, "Объявление") }}</p>
   <div style="border:1px solid #e5e5ea;border-radius:10px;padding:12px;margin-bottom:8px">
-    <div style="color:#0044bb;font-size:18px">{{ g.titles[0] }}{% if g.titles|length > 1 %} – {{ g.titles[1] }}{% endif %}</div>
+    <div style="color:#0044bb;font-size:18px">{{ a.title }}</div>
     <div class="muted" style="font-size:13px">Реклама · {{ g.url or b.url }}</div>
-    <div>{{ g.texts[0] }}</div>
+    <div>{{ a.text }}</div>
     {% if p.ads.callouts %}<div class="muted" style="font-size:13px">{{ p.ads.callouts|join(" · ") }}</div>{% endif %}
   </div>
-  <p class="muted" style="margin:0">Сайты-партнёры Яндекса</p>
-  <div style="border:1px solid #e5e5ea;border-radius:10px;padding:12px;max-width:300px">
-    <div style="background:#eee;height:110px;border-radius:8px;margin-bottom:8px" class="muted">&nbsp;Здесь будет картинка</div>
-    <b>{{ g.titles[-1] }}</b><div style="font-size:14px">{{ g.texts[-1] }}</div>
-  </div>
+  {% else %}<p class="warn">Для этой группы не получилось написать объявления без выдуманных фактов. Напишите их ниже сами.</p>{% endfor %}
   {% if not g.url %}<p class="muted">Откроется {{ b.url }}. Если есть отдельная страница про это, укажите её ниже: человек сразу увидит то, что искал.</p>{% endif %}
-  {% else %}<p class="warn">Для этой группы не получилось написать объявления без выдуманных фактов. Напишите их ниже сами.</p>{% endif %}
   {% endfor %}
-  {% if not d %}<details><summary>Все варианты и правка</summary>
+  {% if not d %}<details><summary>Изменить объявления</summary>
   <form method="post" action="/plan/{{ p.id }}/ads">
-    {% for g in p.ads.groups %}
+    {% for g in p.ads.groups %}{% set n = loop.index0 %}{% set items = variants(g) %}
     <h3>{{ g.name }}</h3>
-    <label>Заголовки, до 56 символов, каждый с новой строки<textarea name="t{{ loop.index0 }}" rows="8">{{ g.titles|join("\n") }}</textarea></label>
-    <label>Куда ведёт объявление, если не на {{ b.url }}<input name="u{{ loop.index0 }}" value="{{ g.url or "" }}"></label>
-    <label>Тексты, до 81 символа<textarea name="x{{ loop.index0 }}" rows="4">{{ g.texts|join("\n") }}</textarea></label>
+    <label>Куда ведёт группа, если не на {{ b.url }}<input name="u{{ n }}" value="{{ g.url or "" }}"></label>
+    {% for k in range(3) %}
+    <label>Объявление {{ k + 1 }}: заголовок, до 56 символов<input name="t{{ n }}_{{ k }}" value="{{ items[k].title if k < items|length else "" }}"></label>
+    <label>Текст, до 81 символа<input name="x{{ n }}_{{ k }}" value="{{ items[k].text if k < items|length else "" }}"></label>
     {% endfor %}
+    {% endfor %}
+    <p class="muted">Чтобы убрать объявление, очистите оба поля. В группе нужно хотя бы одно.</p>
     <label>Уточнения, до 25 символов<textarea name="callouts" rows="4">{{ p.ads.callouts|join("\n") }}</textarea></label>
     <p class="muted">Сохраняя, вы подтверждаете, что цены и условия в тексте верны.</p>
     <button class="btn btn-ya-plain" type="submit">Сохранить объявления</button>

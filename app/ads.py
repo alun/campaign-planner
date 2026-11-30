@@ -8,8 +8,11 @@ from app.errors import UserError
 TITLE, TEXT, CALLOUT = 56, 81, 25
 MAX_WORD = 22
 FACTS = ("name", "activity", "services", "geography", "contacts", "advantages", "offers")
-SCHEMA = llm.obj(groups=llm.arr(llm.obj(index=llm.INT, titles=llm.arr(llm.STR), texts=llm.arr(llm.STR), page=llm.INT)),
-                 callouts=llm.arr(llm.STR))
+MAX_ADS = 3  # больше трёх неархивных в группе Директ не принимает
+ANGLES = {"query": "Ответ на запрос", "offer": "Цена или условие", "difference": "Отличие"}
+AD = llm.obj(angle={"type": "string", "enum": list(ANGLES)}, title=llm.STR, text=llm.STR)
+SCHEMA = llm.obj(groups=llm.arr(llm.obj(index=llm.INT, ads=llm.arr(AD), page=llm.INT)), callouts=llm.arr(llm.STR))
+REVIEW = llm.obj(ads=llm.arr(llm.obj(index=llm.INT, ok={"type": "boolean"}, reason=llm.STR)))
 BOAST = re.compile(r"\b(лучш\w+|сам(ый|ая|ое|ые)|гарант\w+)\b|№\s*1\b|номер один", re.I)
 
 
@@ -43,50 +46,89 @@ def problem(line: str, limit: int, known: str, foreign: list[str]) -> str | None
     return None
 
 
-def _split(lines: list[str], limit: int, count: int, known: str, foreign: list[str]) -> tuple[list[str], list[str]]:
-    good, bad = [], []
-    for line in dict.fromkeys(" ".join(x.split()) for x in lines):
-        why = problem(line, limit, known, foreign)
-        if why:
-            bad.append(f"«{line}» — {why}")
-        elif len(good) < count:
-            good.append(line)
-    return good, bad
+def pair_problem(ad: dict, others: list[dict], known: str, foreign: list[str]) -> str | None:
+    """Ошибки готового объявления: каждой строки, их сочетания и повторов в группе."""
+    for line, limit in ((ad["title"], TITLE), (ad["text"], TEXT)):
+        if why := problem(line, limit, known, foreign):
+            return f"«{line}»: {why}"
+    title, text = keywords.stems(ad["title"]), keywords.stems(ad["text"])
+    if title and text and text <= title:
+        return "текст только повторяет заголовок"
+    if any(title == keywords.stems(o["title"]) or ad["text"].lower() == o["text"].lower() for o in others):
+        return "повторяет другое объявление группы"
+    return None
+
+
+def _clean(line: str) -> str:
+    return " ".join(line.split())
+
+
+async def _review(known: str, kw: dict, ready: dict[int, list[dict]], urls: dict[int, str | None], model: str | None) -> dict[int, str]:
+    """Вторая пара глаз: модель не видит, кто и зачем писал объявления. Возвращает причины отказа по номерам."""
+    numbered = [(n, ad) for n, items in ready.items() for ad in items]
+    if not numbered:
+        return {}
+    listing, at = "", -1
+    for i, (n, ad) in enumerate(numbered):
+        if n != at:
+            at = n
+            listing += (f"\nГруппа «{kw['groups'][n]['name']}», запросы: "
+                        + ", ".join(p["phrase"] for p in kw["groups"][n]["phrases"][:12])
+                        + f"\nСтраница: {urls.get(n) or 'главная'}\n")
+        listing += f"{i}. {ad['title']} | {ad['text']}\n"
+    answer = (await llm.ask("review", f"Факты:\n{known}\n{listing}", REVIEW, model)).data
+    return {r["index"]: r["reason"] or "не прошло проверку" for r in answer["ads"]
+            if not r["ok"] and 0 <= r["index"] < len(numbered)}
 
 
 async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
     known, foreign = facts(prof), prof.get("foreign_names", []) + kw.get("brands", [])
     audience = "\n".join(i["value"] for i in prof["audience"])
-    result: dict[int, dict] = {}
+    done: dict[int, list[dict]] = {n: [] for n in range(len(kw["groups"]))}
     callouts: list[str] = []
-    pages, chosen = prof.get("pages", []), {}
+    pages, urls = prof.get("pages", []), {}
     listed = "\n".join(f"{n}. {p['label']} — {p['url']}" for n, p in enumerate(pages)) or "нет"
-    todo, notes = list(range(len(kw["groups"]))), ""
+    todo, notes = list(done), ""
+    refused: set[tuple[str, str]] = set()  # отклонённое проверкой нельзя прислать второй раз без изменений
     for _ in range(2):  # вторая попытка — с объяснением, что отклонено
         listing = "\n".join(f"Группа {n}. {kw['groups'][n]['name']}: "
                             + ", ".join(p["phrase"] for p in kw["groups"][n]["phrases"][:12]) for n in todo)
         answer = (await llm.ask("ads", f"Факты:\n{known}\n\nПокупатели:\n{audience}\n\nСтраницы сайта:\n{listed}\n\n{listing}{notes}", SCHEMA, model)).data
-        rejected = []
+        rejected, ready = [], {}
         for g in answer["groups"]:
-            if g["index"] in todo:
-                titles, bad1 = _split(g["titles"], TITLE, 7, known, foreign)
-                texts, bad2 = _split(g["texts"], TEXT, 3, known, foreign)
-                old = result.get(g["index"], {"titles": [], "texts": []})
-                result[g["index"]] = {"titles": list(dict.fromkeys(old["titles"] + titles))[:7],
-                                      "texts": list(dict.fromkeys(old["texts"] + texts))[:3]}
-                rejected += bad1 + bad2
-                if 0 <= g.get("page", -1) < len(pages):
-                    chosen.setdefault(g["index"], pages[g["page"]]["url"])
+            n = g["index"]
+            if n not in todo:
+                continue
+            if n not in urls:  # модель выбирает из ссылок сайта; страница, которая не открылась, в рекламу не идёт
+                url = pages[g["page"]]["url"] if 0 <= g.get("page", -1) < len(pages) else None
+                urls[n] = url if url and await site.opens(url) else None
+            for ad in g["ads"]:
+                ad = {"angle": ad["angle"], "title": _clean(ad["title"]), "text": _clean(ad["text"])}
+                taken = done[n] + ready.get(n, [])
+                if len(taken) >= MAX_ADS:
+                    break
+                if (ad["title"], ad["text"]) in refused:
+                    continue
+                if why := pair_problem(ad, taken, known, foreign):
+                    rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — {why}")
+                else:
+                    ready.setdefault(n, []).append(ad)
+        bad = await _review(known, kw, ready, urls, model)
+        for i, (n, ad) in enumerate((n, ad) for n, items in ready.items() for ad in items):
+            if i in bad:
+                refused.add((ad["title"], ad["text"]))
+                rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — {bad[i]}")
+            else:
+                done[n].append(ad)
         if not callouts:
-            callouts = _split(answer["callouts"], CALLOUT, 4, known, foreign)[0]
-        todo = [n for n in todo if len(result.get(n, {}).get("titles", [])) < 3 or len(result.get(n, {}).get("texts", [])) < 2]
+            callouts = [c for c in dict.fromkeys(map(_clean, answer["callouts"])) if not problem(c, CALLOUT, known, foreign)][:4]
+        todo = [n for n in todo if len(done[n]) < MAX_ADS]
         if not todo:
             break
-        notes = "\n\nЭти строки отклонены, напиши другие:\n" + "\n".join(rejected[:40])
-    # модель выбирает из ссылок сайта; страница, которая не открылась, в рекламу не идёт
-    alive = {u for u in set(chosen.values()) if await site.opens(u)}
-    groups = [{"name": g["name"], "url": chosen[n] if chosen.get(n) in alive else None,
-               **result.get(n, {"titles": [], "texts": []})} for n, g in enumerate(kw["groups"])]
+        kept = "\n".join(f"Группа {n}: {a['title']} | {a['text']}" for n in todo for a in done[n])
+        notes = (f"\n\nУже приняты, не повторяй, допиши недостающие до трёх:\n{kept or 'нет'}"
+                 "\n\nОтклонены, напиши другие:\n" + "\n".join(rejected[:40]))
+    groups = [{"name": g["name"], "url": urls.get(n), "ads": done[n]} for n, g in enumerate(kw["groups"])]
     return {"groups": groups, "callouts": callouts}
 
 
@@ -98,11 +140,17 @@ def from_form(form: dict[str, list[str]], old: dict, base: str) -> tuple[dict, l
 
     errors, groups = [], []
     for n, g in enumerate(old["groups"]):
-        titles, texts = lines(f"t{n}"), lines(f"x{n}")
-        for items, limit in ((titles, TITLE), (texts, TEXT)):
-            errors += [f"«{x}»: {why}" for x in items if (why := problem(x, limit, x, []))]
-        if not 1 <= len(titles) <= 7 or not 1 <= len(texts) <= 3:
-            errors.append(f"{g['name']}: нужно от 1 до 7 заголовков и от 1 до 3 текстов")
+        old_ads, new = direct.variants(g), []
+        for k in range(MAX_ADS):
+            title, text = (_clean((form.get(f"{x}{n}_{k}") or [""])[0]) for x in ("t", "x"))
+            if not title and not text:  # пустая пара — объявление удалено
+                continue
+            ad = {"angle": old_ads[k].get("angle") if k < len(old_ads) else None, "title": title, "text": text}
+            if why := pair_problem(ad, new, f"{title} {text}", []):
+                errors.append(f"{g['name']}: {why}")
+            new.append(ad)
+        if not new:
+            errors.append(f"{g['name']}: нужно хотя бы одно объявление")
         url = (form.get(f"u{n}") or [""])[0].strip() or None
         if url:
             try:
@@ -111,7 +159,7 @@ def from_form(form: dict[str, list[str]], old: dict, base: str) -> tuple[dict, l
                     errors.append(f"{g['name']}: страница должна быть на вашем сайте {direct.host(base)}")
             except UserError as e:
                 errors.append(f"{g['name']}: {e}")
-        groups.append({"name": g["name"], "url": url, "titles": titles, "texts": texts})
+        groups.append({"name": g["name"], "url": url, "ads": new})
     callouts = lines("callouts")
     errors += [f"«{x}»: {why}" for x in callouts if (why := problem(x, CALLOUT, x, []))]
     return {"groups": groups, "callouts": callouts}, errors

@@ -15,7 +15,8 @@ from tests.test_flow import _login
 KW = {"groups": [{"name": "Маникюр", "phrases": [{"phrase": "маникюр цена", "count": 9}]},
                  {"name": "Педикюр", "phrases": [{"phrase": "педикюр", "count": 8}]}],
       "region_ids": ["213"], "minus_words": ["курсы"]}
-ADS = {"groups": [{"name": n, "titles": [n], "texts": ["Запишитесь"]} for n in ("Маникюр", "Педикюр")],
+ADS = {"groups": [{"name": n, "ads": [{"angle": "query", "title": n, "text": "Запишитесь"},
+                                          {"angle": "offer", "title": n + " за час", "text": "Ждём вас"}]} for n in ("Маникюр", "Педикюр")],
        "callouts": ["Онлайн-запись"]}
 PLAN = {"ads": ADS, "forecast": {"cpc": 100}, "budget": 10000, "days": 14}
 
@@ -23,7 +24,8 @@ PLAN = {"ads": ADS, "forecast": {"cpc": 100}, "budget": 10000, "days": 14}
 class Fake:
     """Кабинет в памяти. fail — номер вызова, ответ на который «теряется» уже после выполнения."""
 
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, area="NO"):
+        self.area = area
         self.db = {"campaigns": [], "adgroups": [], "keywords": [], "ads": [], "adextensions": []}
         self.next, self.fail, self.calls = itertools.count(100), fail, []
 
@@ -43,8 +45,11 @@ class Fake:
             x = {"Id": next(self.next), **x}
             if service == "campaigns":
                 x["Status"] = "DRAFT"
-                x["UnifiedCampaign"]["Settings"] = x["UnifiedCampaign"]["Settings"] + [
-                    {"Option": "ENABLE_AREA_OF_INTEREST_TARGETING", "Value": "YES"}]
+                x["UnifiedCampaign"] = {**x["UnifiedCampaign"], "Settings": x["UnifiedCampaign"]["Settings"] + [
+                    {"Option": "ENABLE_AREA_OF_INTEREST_TARGETING", "Value": self.area}]}
+            if service == "ads":
+                ad = x["ResponsiveAd"]
+                x["ResponsiveAd"] = {**ad, "Titles": [{"Title": t} for t in ad["Titles"]], "Texts": [{"Text": t} for t in ad["Texts"]]}
             if service == "adgroups":
                 self.db["keywords"].append({"Id": next(self.next), "AdGroupId": x["Id"], "Keyword": direct.AUTO})
             self.db[service].append(x)
@@ -54,11 +59,7 @@ class Fake:
     def update(self, service, params):
         for new in params[self.KEYS[service]]:
             old = next(x for x in self.db[service] if x["Id"] == new["Id"])
-            if service == "campaigns":
-                for n in new["UnifiedCampaign"]["Settings"]:
-                    next(o for o in old["UnifiedCampaign"]["Settings"] if o["Option"] == n["Option"])["Value"] = n["Value"]
-            else:
-                old.update(new)
+            old.update(new)
         return {"UpdateResults": [{"Id": n["Id"]} for n in params[self.KEYS[service]]]}
 
     def get(self, service, params):
@@ -90,7 +91,7 @@ def test_lost_answers_do_not_duplicate(monkeypatch):
     auto = [k for k in clean.db["keywords"] if k["Keyword"] == direct.AUTO]
     assert all(k["AutotargetingSettings"]["Categories"]["Broader"] == "NO" for k in auto)
     size = {k: len(v) for k, v in clean.db.items()}
-    assert size == {"campaigns": 1, "adgroups": 2, "keywords": 4, "ads": 2, "adextensions": 1}
+    assert size == {"campaigns": 1, "adgroups": 2, "keywords": 4, "ads": 4, "adextensions": 1}
     for n in range(1, len(clean.calls) + 1):  # сбой на любом шаге и повтор дают то же самое
         fake = Fake(n)
         monkeypatch.setattr(direct, "call", fake)
@@ -162,7 +163,7 @@ def test_draft_screen(monkeypatch):
         assert "черновик в Директе №" in c.get("/dashboard").text
         c.post(url + "/draft")
         assert len(fake.db["campaigns"]) == 1
-        assert c.post(url + "/ads", data={"t0": "Новый", "x0": "Текст"}).status_code == 400
+        assert c.post(url + "/ads", data={"t0_0": "Новый", "x0_0": "Текст"}).status_code == 400
         with get_session() as s:
             assert s.query(Draft).one().campaign_id == fake.db["campaigns"][0]["Id"]
 
@@ -172,7 +173,7 @@ def test_group_landing_page(monkeypatch):
     fake = Fake()
     monkeypatch.setattr(direct, "call", fake)
     asyncio.run(direct.save("t", direct.spec(plan, "https://example.com/", KW, "m", 5, date(2026, 12, 1)), lambda c: None))
-    assert [a["ResponsiveAd"]["Href"] for a in fake.db["ads"]] == ["https://example.com/m", "https://example.com/"]
+    assert [a["ResponsiveAd"]["Href"] for a in fake.db["ads"]] == ["https://example.com/m"] * 2 + ["https://example.com/"] * 2
 
 
 def test_search_only(monkeypatch):
@@ -190,3 +191,31 @@ def test_campaign_labels():
     assert yandex.campaign_label({"Status": "DRAFT", "State": "OFF"}) == "Черновик"
     assert yandex.campaign_label({"Status": "ACCEPTED", "State": "SUSPENDED"}) == "На паузе"
     assert yandex.campaign_label({"Status": "DRAFT", "State": "ARCHIVED"}) == "В архиве"
+
+
+def test_word_forms_of_minus_words_are_not_a_mismatch(monkeypatch):
+    s = direct.spec(PLAN, "https://example.com/", {**KW, "minus_words": ["бесплатно", "бесплатный", "курсы"]}, "x", None)
+    fake = Fake(area="YES")
+    monkeypatch.setattr(direct, "call", fake)
+    assert asyncio.run(direct.save("t", s, lambda c: None)) == [direct.AREA]
+    camp = fake.db["campaigns"][0]
+    camp["NegativeKeywords"] = {"Items": ["бесплатно", "курсы"]}
+    assert asyncio.run(direct.check("t", camp["Id"], s)) == [direct.AREA]
+    camp["NegativeKeywords"] = {"Items": ["бесплатно"]}
+    assert "минус-слова" in asyncio.run(direct.check("t", camp["Id"], s))
+
+
+def test_each_ad_is_a_fixed_pair(monkeypatch):
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    asyncio.run(direct.save("t", make(), lambda c: None))
+    assert all(len(a["ResponsiveAd"]["Titles"]) == len(a["ResponsiveAd"]["Texts"]) == 1 for a in fake.db["ads"])
+    fake.db["ads"][0]["ResponsiveAd"]["Titles"] = [{"Title": "Подменили"}]
+    auto = next(k for k in fake.db["keywords"] if k["Keyword"] == direct.AUTO)
+    auto["AutotargetingCategories"] = {"Items": [{"Category": "BROADER", "Value": "YES"}]}
+    assert asyncio.run(direct.check("t", fake.db["campaigns"][0]["Id"], make())) == ["объявления", "автотаргетинг шире, чем задано"]
+
+
+def test_old_plans_become_pairs():
+    assert direct.variants({"titles": ["А", "Б", "В"], "texts": ["Г", "Д"]}) == [
+        {"angle": None, "title": "А", "text": "Г"}, {"angle": None, "title": "Б", "text": "Д"}]

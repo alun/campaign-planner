@@ -108,9 +108,13 @@ def test_full_flow(monkeypatch):
                                 audience=[{"value": "Женщины", "basis": "assumption", "quote": ""}]),
                 "seeds": {"seeds": ["маникюр"]}, "more_seeds": {"seeds": ["ногти"]},
                 "keywords": {"groups": [{"name": "Маникюр", "ids": [0]}], "minus_words": ["курсы"], "foreign_brands": []},
-                "ads": {"groups": [{"index": 0, "titles": ["Маникюр за 2000 ₽", "Маникюр за 999 ₽", "Запись на маникюр", "Маникюр в Москве"],
-                                    "texts": ["Маникюр с записью на удобное время.", "Лучший маникюр города", "Запишитесь сегодня."], "page": 0}],
-                        "callouts": ["Онлайн-запись"]}}[name]
+                "ads": {"groups": [{"index": 0, "ads": [
+                    {"angle": "offer", "title": "Маникюр за 2000 ₽", "text": "Запись на удобное время."},
+                    {"angle": "offer", "title": "Маникюр за 999 ₽", "text": "Запишитесь сегодня."},
+                    {"angle": "query", "title": "Маникюр в Москве", "text": "Лучший маникюр города"},
+                    {"angle": "difference", "title": "Запись на маникюр", "text": "Текст о другом бизнесе."}], "page": 0}],
+                        "callouts": ["Онлайн-запись"]},
+                "review": {"ads": [{"index": 0, "ok": True, "reason": ""}, {"index": 1, "ok": False, "reason": "не по теме"}]}}[name]
         return llm.Result(data, 0, 0, 0)
 
     async def call(method, body):
@@ -144,11 +148,12 @@ def test_full_flow(monkeypatch):
         assert c.post(f"/business/{b.id}/plan", data={"budget": "100", "days": "7"}).status_code == 400
         page = c.post(f"/business/{b.id}/plan", data={"budget": "10 000", "days": "7"})
         assert "Маникюр за 2000 ₽" in page.text and "999" not in page.text and "Лучший" not in page.text
+        assert "о другом бизнесе" not in page.text
         assert "Подключите кабинет" in page.text and "https://example.com/manicure" in page.text
         plan_url = page.url.path
-        assert c.post(plan_url + "/ads", data={"t0": "а" * 60, "x0": "Текст"}).status_code == 400
-        assert c.post(plan_url + "/ads", data={"t0": "Т", "x0": "Текст", "u0": "https://evil.ru/a"}).status_code == 400
-        assert "Новый заголовок" in c.post(plan_url + "/ads", data={"t0": "Новый заголовок", "x0": "Текст"}).text
+        assert c.post(plan_url + "/ads", data={"t0_0": "а" * 60, "x0_0": "Текст"}).status_code == 400
+        assert c.post(plan_url + "/ads", data={"t0_0": "Т", "x0_0": "Текст", "u0": "https://evil.ru/a"}).status_code == 400
+        assert "Новый заголовок" in c.post(plan_url + "/ads", data={"t0_0": "Новый заголовок", "x0_0": "Текст"}).text
         c.cookies.clear()
         _login(c, other.id)
         assert "маникюр цена" not in c.get(f"/business/{b.id}").text
@@ -231,8 +236,8 @@ def test_landing_links_and_old_profiles(monkeypatch):
     assert profile.from_form({"offers": ["Скидка 20% по будням"]}, old)["offers"][0]["basis"] == "owner"
 
     async def ask(name, user, schema, model=None):
-        return llm.Result({"groups": [{"index": 0, "titles": ["А", "Б", "В"], "texts": ["Г", "Д"], "page": 0}],
-                           "callouts": []}, 0, 0, 0)
+        return llm.Result({"groups": [{"index": 0, "ads": [{"angle": "query", "title": "Роллы", "text": "Доставка"}],
+                                       "page": 0}], "callouts": [], "ads": []}, 0, 0, 0)
 
     async def dead(url):
         return False
@@ -265,3 +270,29 @@ def test_landing_check_retries_once(monkeypatch):
         raise UserError("404")
     monkeypatch.setattr(site, "_get", broken)
     assert not asyncio.run(site.opens("https://a.ru/rolls"))
+
+
+@pytest.mark.parametrize("ad, why", [
+    ({"title": "Семинар по ИИ для команды", "text": "Семинар по ИИ для команды"}, "повторяет заголовок"),
+    ({"title": "Обучение ИИ", "text": "Цена 1500 ₽"}, "числа нет"),
+    ({"title": "Семинар по ИИ", "text": "Другой текст"}, "другое объявление")])
+def test_bad_pairs(ad, why):
+    assert why in ads.pair_problem(ad, [{"title": "Семинар по ИИ", "text": "Очно"}], "Семинар 4 часа", [])
+
+
+def test_rejected_ad_is_rewritten_once(monkeypatch):
+    asked = []
+
+    async def ask(name, user, schema, model=None):
+        asked.append((name, user))
+        n = sum(x == "ads" for x, _ in asked)
+        if name == "ads":
+            items = [("Роллы с доставкой", "Привезём домой"), ("Сеты роллов", "Выберите в меню"), ("Роллы на ужин", "Закажите на сайте")]
+            return llm.Result({"groups": [{"index": 0, "page": -1, "ads": [
+                {"angle": "query", "title": t if n == 1 else t + " сегодня", "text": x} for t, x in items]}], "callouts": []}, 0, 0, 0)
+        return llm.Result({"ads": [{"index": 1, "ok": n > 1, "reason": "непонятно"}]}, 0, 0, 0)
+    monkeypatch.setattr(llm, "ask", ask)
+    got = asyncio.run(ads.write(prof(), {"groups": [{"name": "Роллы", "phrases": [{"phrase": "роллы", "count": 9}]}]}))["groups"][0]["ads"]
+    assert [x for x, _ in asked] == ["ads", "review", "ads", "review"]
+    assert "непонятно" in asked[2][1] and "Уже приняты" in asked[2][1]
+    assert len(got) == 3 and "Сеты роллов" not in [a["title"] for a in got]

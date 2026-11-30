@@ -111,7 +111,7 @@ def show(request: Request, plan_id: int):
     if not found:
         return RedirectResponse("/", status_code=303)
     p, b = found
-    return render(request, "plan.html", user=current_user(request), p=p, b=b, d=_draft(p.id),
+    return render(request, "plan.html", user=current_user(request), p=p, b=b, d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
                   limit=direct.limit(p.budget), running=p.state == "running")
 
 
@@ -171,9 +171,9 @@ async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
     if not d:
         if b.state != "keywords_ready" or [g["name"] for g in b.keywords["groups"]] != [g["name"] for g in p.ads["groups"]]:
             return error_page(request, "Запросы изменились", "После создания плана вы поменяли запросы. Создайте новый план.")
-        empty = [g["name"] for g in p.ads["groups"] if not g["titles"] or not g["texts"]]
+        empty = [g["name"] for g in p.ads["groups"] if not direct.variants(g)]
         if empty:
-            return error_page(request, "Не хватает объявлений", "Напишите заголовки и тексты для групп: " + ", ".join(empty))
+            return error_page(request, "Не хватает объявлений", "Напишите хотя бы одно объявление для групп: " + ", ".join(empty))
         token = decrypt(acc.access_token_enc)
         try:
             counter = await _counter(token, b.url)
