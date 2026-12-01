@@ -1,4 +1,4 @@
-"""Экран «План»: бюджет → прогноз Директа и объявления → предпросмотр и правки."""
+"""Раздел «Кампании»: список и новая кампания; план — бюджет → прогноз Директа и объявления → предпросмотр и правки."""
 
 import logging
 import secrets
@@ -8,8 +8,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, keywords, topics, yandex
-from app.business import own, read_form
+from app import ads, direct, forecast, keywords, profile, topics, yandex
+from app.business import outdated, own, read_form
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Plan, get_session
 from app.errors import UserError
@@ -22,7 +22,7 @@ router = APIRouter()
 def recover() -> None:
     with get_session() as s:
         s.execute(update(Plan).where(Plan.state == "running").values(
-            state="ready", error="Обработка прервалась. Создайте план ещё раз."))
+            state="ready", error="Обработка прервалась. Попробуйте ещё раз."))
         s.execute(update(Draft).where(Draft.state == "running").values(
             state="failed", error=f"Сохранение прервалось. {direct.AGAIN}"))
         s.commit()
@@ -53,6 +53,8 @@ def _banned(b: Business) -> str | None:
 
 
 def _no_region(b: Business) -> str | None:
+    if outdated(b) == "city":
+        return f"В описании город теперь «{b.profile['city']}», а запросы подобраны для «{b.keywords['city']}». Подберите запросы заново."
     return None if b.keywords["region_ids"] else (
         "В описании бизнеса не указан город. Укажите города или всю Россию и подберите запросы заново.")
 
@@ -77,21 +79,48 @@ async def _forecast(b: Business, budget: int, days: int) -> dict:
 
 
 async def _task(plan_id: int, b: Business, budget: int, days: int) -> None:
-    values: dict = {"state": "ready"}
+    values: dict = {"state": "ready", "error": None}
     try:
         values["forecast"] = await _forecast(b, budget, days)
         f, parts = values["forecast"], None
         if f.get("clicks"):
             parts = keywords.layout(b.keywords, f["monthly"], f["clicks"])
-        values["ads"] = {**await ads.write(b.profile, keywords.arrange(b.keywords, parts)), "layout": parts}
+        values["ads"] = {**await ads.write(b.profile, keywords.arrange(b.keywords, parts)), "layout": parts,
+                         "profile_text": profile.as_text({"city": "", **(b.profile or {})})}
     except UserError as e:
         values["error"] = str(e)
     except Exception:
         log.exception("plan %s failed", plan_id)
-        values["error"] = "Что-то пошло не так. Создайте план ещё раз."
+        values["error"] = "Что-то пошло не так. Попробуйте ещё раз."
     with get_session() as s:
         s.execute(update(Plan).where(Plan.id == plan_id).values(**values))
         s.commit()
+
+
+async def _statuses(acc: AdAccount | None, drafts: list[Draft]) -> tuple[dict[int, dict], str | None]:
+    """Состояние кампаний в Директе. Директ не ответил — список всё равно показываем."""
+    cids = [d.campaign_id for d in drafts if acc and d.account_id == acc.external_id]
+    if not cids:
+        return {}, None
+    try:
+        return await direct.statuses(decrypt(acc.access_token_enc), cids), None
+    except UserError as e:
+        return {}, str(e).removesuffix(f" {direct.AGAIN}")
+
+
+@router.get("/business/{business_id}/campaigns")
+async def campaigns(request: Request, business_id: int):
+    b = own(request, business_id)
+    if not b:
+        return RedirectResponse("/", status_code=303)
+    with get_session() as s:
+        rows = s.execute(select(Plan, Draft).outerjoin(Draft, Draft.plan_id == Plan.id)
+                         .where(Plan.business_id == b.id).order_by(Plan.id.desc())).all()
+    acc = _account(b)
+    live, problem = await _statuses(acc, [d for _, d in rows if d and d.state == "saved" and d.campaign_id])
+    return render(request, "campaigns.html", user=current_user(request), b=b, rows=rows, account=acc, problem=problem,
+                  labels={cid: yandex.campaign_label(c) for cid, c in live.items()}, outdated=outdated(b),
+                  running=any(p.state == "running" or d and d.state == "running" for p, d in rows))
 
 
 @router.post("/business/{business_id}/plan")
@@ -100,7 +129,7 @@ async def create(request: Request, business_id: int, tasks: BackgroundTasks):
     if not b:
         return RedirectResponse("/", status_code=303)
     if b.state != "keywords_ready":
-        return RedirectResponse(f"/business/{b.id}", status_code=303)
+        return RedirectResponse(f"/business/{b.id}/campaigns", status_code=303)
     if why := _banned(b):
         return error_page(request, "Директ не примет такую рекламу", why)
     if why := _no_region(b):
@@ -124,6 +153,30 @@ async def create(request: Request, business_id: int, tasks: BackgroundTasks):
     return RedirectResponse(f"/plan/{p.id}", status_code=303)
 
 
+@router.post("/plan/{plan_id}/retry")
+def retry(request: Request, plan_id: int, tasks: BackgroundTasks):
+    """Повторить неудавшийся план с тем же бюджетом и сроком. Готовые объявления не переписываем."""
+    found = _find(request, plan_id)
+    if not found:
+        return RedirectResponse("/", status_code=303)
+    p, b = found
+    back = RedirectResponse(f"/plan/{p.id}", status_code=303)
+    if p.ads or p.state != "ready":
+        return back
+    if b.state != "keywords_ready":
+        return error_page(request, "Запросы не готовы", "Проверьте описание бизнеса и подберите поисковые запросы, затем повторите.")
+    if why := _banned(b):
+        return error_page(request, "Директ не примет такую рекламу", why)
+    if why := _no_region(b):
+        return error_page(request, "Не указано, где показывать", why)
+    with get_session() as s:
+        n = s.execute(update(Plan).where(Plan.id == p.id, Plan.state == "ready").values(state="running", error=None)).rowcount
+        s.commit()
+    if n:  # второе нажатие задачу не повторит
+        tasks.add_task(_task, p.id, b, p.budget, p.days)
+    return back
+
+
 @router.get("/plan/{plan_id}")
 def show(request: Request, plan_id: int):
     found = _find(request, plan_id)
@@ -131,6 +184,7 @@ def show(request: Request, plan_id: int):
         return RedirectResponse("/", status_code=303)
     p, b = found
     return render(request, "plan.html", user=current_user(request), p=p, b=b, f=forecast.view(p.forecast, direct.limit(p.budget), p.days),
+                  stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
@@ -184,7 +238,7 @@ async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
     back = RedirectResponse(f"/plan/{p.id}", status_code=303)
     acc, d = _account(b), _draft(p.id)
     if not acc:
-        return error_page(request, "Кабинет не подключён", "Подключите кабинет Директа на главной странице.")
+        return error_page(request, "Кабинет не подключён", "Подключите его в настройках.")
     if p.state != "ready" or not p.ads or (d and d.state != "failed"):
         return back
     if d and d.account_id != acc.external_id:

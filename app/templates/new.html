@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Новый сайт</h1>
+<p class="lead">Сервис прочитает сайт и составит описание бизнеса. Вы проверите его и поправите.</p>
+<div class="card">
+  <form method="post" action="/business">
+    <label class="field">Адрес сайта<input name="url" required placeholder="moy-salon.ru" autofocus></label>
+    <button class="btn btn-ya-plain" type="submit">Прочитать сайт</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Как это устроено</h2>
+  <ol class="steps">
+    <li><b>Бизнес</b>: описание по сайту, города и акции.</li>
+    <li><b>Поисковые запросы</b>: по каким словам из Вордстата показывать рекламу.</li>
+    <li><b>Кампании</b>: бюджет, объявления, модерация, запуск и пауза.</li>
+  </ol>
+  {% if not nav.acc %}<p class="muted">Для прогноза и запуска понадобится кабинет Яндекса: <a href="/account">подключить</a>. Описание и запросы можно сделать без него.</p>{% endif %}
+</div>
+{% endblock %}

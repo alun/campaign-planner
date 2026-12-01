@@ -1,0 +1,8 @@
+<p><a href="/business/{{ b.id }}/campaigns">← Все кампании</a></p>
+<h1>{{ p.budget|money }} ₽ на {{ p.days }} дн.</h1>
+<nav class="tabs" aria-label="Кампания">
+  <a href="/plan/{{ p.id }}"{% if tab == "plan" %} aria-current="page"{% endif %}>План и объявления</a>
+  {% if d and d.state == "saved" %}<a href="/plan/{{ p.id }}/campaign"{% if tab == "campaign" %} aria-current="page"{% endif %}>Запуск и статус</a>
+  {% else %}<span title="Сначала сохраните черновик в Директе">Запуск и статус</span>{% endif %}
+  {% if p.ads %}<a href="/plan/{{ p.id }}/demo"{% if tab == "demo" %} aria-current="page"{% endif %}>Корректировки (демо)</a>{% else %}<span>Корректировки (демо)</span>{% endif %}
+</nav>

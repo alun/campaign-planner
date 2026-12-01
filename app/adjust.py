@@ -1,4 +1,4 @@
-"""Экран «Корректировки»: правила на статистике и их применение с журналом «было — стало».
+"""Вкладка «Корректировки»: правила на статистике и их применение с журналом «было — стало».
 
 Пока реклама не запускалась, статистика демонстрационная: её строит сервис, а правки меняют только демо-копию плана.
 К Директу этот модуль не обращается. Правила (recommend) не знают, демо это или настоящие данные.
@@ -16,7 +16,7 @@ from sqlalchemy import select
 from app import direct, keywords
 from app.business import read_form
 from app.db import Business, Demo, Plan, get_session
-from app.plan import _find
+from app.plan import _draft, _find
 from app.web import current_user, error_page, render
 
 router = APIRouter()
@@ -173,7 +173,7 @@ def show(request: Request, plan_id: int):
     if d:
         recs = recommend(d.state, d.stats, d.log)
         ctx = {"t": totals(d.stats), "recs": recs, "last": (active(d.log) or [None])[-1]}
-    return render(request, "demo.html", user=current_user(request), p=p, b=b, demo=d, ready=_ready(b, p), scenarios=SCENARIOS,
+    return render(request, "demo.html", user=current_user(request), p=p, b=b, d=_draft(p.id), demo=d, ready=_ready(b, p), scenarios=SCENARIOS,
                   describe=describe, names={"minus": "Минус-слова", "off": "Отключённые объявления", "ceiling": "Предел цены клика"},
                   min_clicks=MIN_CLICKS, min_conversions=MIN_CONVERSIONS, **ctx)
 

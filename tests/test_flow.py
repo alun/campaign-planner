@@ -178,7 +178,13 @@ def test_full_flow(monkeypatch):
         assert "Новый заголовок" in c.post(plan_url + "/ads", data={"t0_0": "Новый заголовок", "x0_0": "Текст"}).text
         c.cookies.clear()
         _login(c, other.id)
-        assert "маникюр цена" not in c.get(f"/business/{b.id}").text
+        for path in ("", "/keywords", "/campaigns"):
+            page = c.get(f"/business/{b.id}{path}")
+            assert "маникюр цена" not in page.text and "example.com" not in page.text and page.url.path == "/business/new"
+        for path in ("scan", "collect"):
+            c.post(f"/business/{b.id}/{path}")
+        with get_session() as s:
+            assert s.get(Business, b.id).state == "keywords_ready"
         assert "Новый заголовок" not in c.get(plan_url).text
 
 
@@ -543,8 +549,10 @@ def test_region_is_required(monkeypatch):
         assert "Укажите города показа" in send(city=" , ")
         assert "что-то одно" in send(city="Москва", everywhere="yes")
         page = send(everywhere="yes")
-        assert "Регион:\n    Вся Россия" in page and "checked" in page and 'name="city" value=""' in page
-        assert "план составить нельзя" in c.get(f"/business/{old.id}").text
+        assert "Регион:\n    Вся Россия" in page
+        page = c.get(f"/business/{b.id}").text
+        assert "checked" in page and 'name="city" value=""' in page
+        assert "план составить нельзя" in c.get(f"/business/{old.id}/keywords").text
         r = c.post(f"/business/{old.id}/plan", data={"budget": "10000", "days": "7"})
         assert r.status_code == 400 and "не указан город" in r.text
 
@@ -586,3 +594,126 @@ def test_demand_warning_suggests_days(monkeypatch):
     assert short.count("ненадёжно</span>") == 1
     assert "измените запросы" in ok and "не потратит" not in ok
     assert "Даже за 90 дн." in rich
+
+
+def test_profile_edit_keeps_keywords(monkeypatch):
+    async def collect(prof, previous=None, model=None, token=None):
+        if fail:
+            raise UserError("Вордстат не ответил.")
+        return {**_groups_kw(("g", "новые")), "minus_words": [], "region_ids": ["2"], "collected": 1, "city": prof["city"],
+                "profile_text": profile.as_text(prof)}
+    monkeypatch.setattr(keywords, "collect", collect)
+    fail = True
+    start = prof(city="Москва", services=[{"value": "Роллы", "basis": "owner", "quote": ""}])
+    with TestClient(app) as c:
+        with get_session() as s:
+            u = User(yandex_id="k1", login="k")
+            s.add(u)
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", profile=start, keywords={
+                **_groups_kw(("g", "мои правки")), "minus_words": [], "region_ids": ["213"], "collected": 1, "city": "Москва",
+                "profile_text": profile.as_text(start)})
+            s.add(b)
+            s.commit()
+        _login(c, u.id)
+
+        def state():
+            with get_session() as s:
+                x = s.get(Business, b.id)
+                return x.state, x.keywords["groups"][0]["phrases"][0]["phrase"]
+        base = f"/business/{b.id}"
+        send = lambda **kw: c.post(base + "/profile", data={"services": "Роллы", "city": "Москва", **kw})  # noqa: E731
+        plan = lambda: c.post(base + "/plan", data={"budget": "10000", "days": "14"}, follow_redirects=False)  # noqa: E731
+        r = send(next="save")
+        assert r.url.path == base and "Описание сохранено" in r.text and state() == ("keywords_ready", "мои правки")
+        assert "Описание изменилось" not in c.get(base + "/keywords").text
+        send(next="save", offers="Скидка 10%")
+        assert "Описание изменилось" in c.get(base + "/keywords").text and "Составить план" in c.get(base + "/campaigns").text
+        # другой город: реклама ушла бы в прежний
+        send(next="save", city="Казань")
+        assert "подобраны для «Москва»" in c.get(base + "/keywords").text and "Составить план" not in c.get(base + "/campaigns").text
+        assert plan().status_code == 400
+        # неверное описание закрывает кампании, но запросы не стирает
+        assert "хотя бы одну услугу" in send(next="save", services="").text
+        assert state() == ("profile_ready", "мои правки") and plan().status_code == 303
+        # сбой подбора не стирает прежние запросы
+        r = send(next="collect", city="Казань")
+        assert r.url.path == base + "/keywords" and "Вордстат не ответил" in r.text
+        assert state() == ("keywords_ready", "мои правки") and plan().status_code == 400
+        fail = False
+        assert "новые" in c.post(base + "/collect").text and "Составить план" in c.get(base + "/campaigns").text
+
+
+def test_interrupted_collect_and_failed_scan(monkeypatch):
+    async def read(url):
+        return SITE, []
+
+    async def build(*a):
+        return llm.Result(prof(city="Москва", services=[{"value": "Роллы", "basis": "owner", "quote": ""}]), 0, 0, 0)
+    monkeypatch.setattr(site, "read_site", read)
+    monkeypatch.setattr(profile, "build", build)
+    with get_session() as s:
+        u = User(yandex_id="i1", login="i")
+        s.add(u)
+        s.flush()
+        rows = [Business(user_id=u.id, url="https://example.com/", state="keywords_running", profile=prof(), keywords=k)
+                for k in (None, _groups_kw(("g", "роллы")))]
+        empty = Business(user_id=u.id, url="https://example.com/", state="profile_ready", error="Сайт не открылся")
+        s.add_all([*rows, empty])
+        s.commit()
+    with TestClient(app) as c:  # запуск вызывает recover
+        with get_session() as s:
+            assert [s.get(Business, b.id).state for b in rows] == ["profile_confirmed", "keywords_ready"]
+        _login(c, u.id)
+        assert "Прочитать сайт ещё раз" in c.get(f"/business/{empty.id}").text
+        assert "Роллы" in c.post(f"/business/{empty.id}/scan").text
+        c.post(f"/business/{rows[1].id}/scan")  # готовое описание не перезаписываем
+        with get_session() as s:
+            assert s.get(Business, rows[1].id).profile == prof()
+        # меню помнит сайт, с которым работали
+        c.get(f"/business/{rows[0].id}")
+        assert c.get("/dashboard").url.path == f"/business/{rows[0].id}/keywords"
+
+
+def test_failed_plan_can_be_retried(monkeypatch):
+    runs = []
+
+    async def write(prof_, kw):
+        runs.append(1)
+        if fail:
+            raise UserError("Языковая модель не отвечает.")
+        return {"groups": [{"name": g["name"], "url": None, "ads": [{"angle": "query", "title": "Роллы", "text": "Закажите"}]}
+                           for g in kw["groups"]], "callouts": [], "sitelinks": []}
+    monkeypatch.setattr(ads, "write", write)
+    fail = True
+    with TestClient(app) as c:
+        with get_session() as s:
+            u, other = User(yandex_id="y1", login="y"), User(yandex_id="y2", login="z")
+            s.add_all([u, other])
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", profile=prof(city="Москва"), keywords={
+                **_groups_kw(("g", "роллы")), "minus_words": [], "region_ids": ["213"], "collected": 1, "city": "Москва"})
+            s.add(b)
+            s.commit()
+        _login(c, u.id)
+        page = c.post(f"/business/{b.id}/plan", data={"budget": "10000", "days": "14"})
+        url = page.url.path
+        assert "не отвечает" in page.text and "Попробовать ещё раз" in page.text
+        assert "не отвечает" in c.post(url + "/retry").text and len(runs) == 2
+        c.cookies.clear()
+        _login(c, other.id)
+        c.post(url + "/retry")
+        c.cookies.clear()
+        _login(c, u.id)
+        with get_session() as s:
+            s.get(Business, b.id).state = "profile_ready"
+            s.commit()
+        assert c.post(url + "/retry").status_code == 400 and len(runs) == 2
+        with get_session() as s:
+            s.get(Business, b.id).state = "keywords_ready"
+            s.commit()
+        fail = False
+        page = c.post(url + "/retry").text
+        assert "Закажите" in page and "не отвечает" not in page and "Попробовать ещё раз" not in page
+        c.post(url + "/retry")  # готовое не переписываем
+        assert len(runs) == 3

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block content %}
+<h1>Кампании</h1>
+<p class="lead">{{ b.url|site }}. Бюджет, объявления, запуск и состояние в Директе.</p>
+{% if not account %}<div class="card"><p class="warn">Кабинет Директа не подключён: без него не будет прогноза, сохранения и запуска.</p>
+  <p><a class="btn btn-secondary" href="/account">Подключить кабинет</a></p></div>{% endif %}
+{% if problem %}<div class="card"><p class="warn">Состояние в Директе не получили: {{ problem }}</p></div>{% endif %}
+<div class="card" id="new">
+  <h2>{{ icon("plus") }}Новая кампания</h2>
+  {% if b.state == "keywords_running" or b.state == "profile_running" %}<p class="muted">Подождите: сервис ещё готовит данные о бизнесе.</p>
+  {% elif b.state == "profile_ready" %}<p>Сначала <a href="/business/{{ b.id }}">проверьте описание бизнеса</a>.</p>
+  {% elif b.state != "keywords_ready" %}<p>Сначала <a href="/business/{{ b.id }}/keywords">подберите запросы</a>.</p>
+  {% elif outdated == "city" or not b.keywords.region_ids %}<p class="warn">Город {{ "в описании изменился" if outdated else "не указан" }}. {% if not outdated %}Укажите его в <a href="/business/{{ b.id }}">описании</a> и п{% else %}П{% endif %}одберите <a href="/business/{{ b.id }}/keywords">запросы</a> заново.</p>
+  {% else %}
+  {% if outdated %}<p class="warn">Описание изменилось после подбора <a href="/business/{{ b.id }}/keywords">запросов</a>. Если поменялись услуги, подберите их заново.</p>{% endif %}
+  <p class="muted">Введите, сколько готовы потратить и за сколько дней. Покажем, чего ждать, и напишем объявления.
+    Ничего не запустится и не спишется.</p>
+  <form method="post" action="/business/{{ b.id }}/plan">
+    <div class="cols row">
+      <label class="field">Всего, ₽<input name="budget" inputmode="numeric" required value="10000"></label>
+      <label class="field">Дней<input name="days" type="number" min="7" max="90" required value="14"></label>
+      <button class="btn btn-ya-plain" type="submit">Составить план</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% for p, d in rows %}
+{% set saved = d and d.state == "saved" %}
+<a class="card item" href="/plan/{{ p.id }}{{ "/campaign" if saved and account and account.external_id == d.account_id }}">
+  <span><b>{{ p.budget|money }} ₽ на {{ p.days }} дн.</b><br>
+    <span class="muted">создана {{ p.created_at.strftime("%d.%m.%Y") }}{% if saved %} · № {{ d.campaign_id }}{% if d.spec.start and d.spec.end %} · показы {{ d.spec.start|day }}–{{ d.spec.end|day }}{% endif %}{% if d.spec.approved and d.spec.approved != p.budget %} · снижена до {{ d.spec.approved|money }} ₽{% endif %}{% endif %}</span></span>
+  {% if p.state == "running" %}<span class="tag tag-plain">готовится</span>
+  {% elif not d and not p.ads %}<span class="tag">не получилась</span>
+  {% elif not d %}<span class="tag tag-plain">не сохранён в Директе</span>
+  {% elif d.state == "running" %}<span class="tag tag-plain">сохраняется в Директе</span>
+  {% elif not saved %}<span class="tag">не удалось сохранить в Директе</span>
+  {% elif not account or account.external_id != d.account_id %}<span class="tag">в другом кабинете</span>
+  {% elif d.campaign_id in labels %}<span class="tag {{ "tag-ok" if labels[d.campaign_id] == "Включена" else "tag" if labels[d.campaign_id].startswith("Откл") else "tag-plain" }}">{{ labels[d.campaign_id] }}</span>
+  {% elif problem %}<span class="tag tag-plain">состояние неизвестно</span>
+  {% else %}<span class="tag">не найдена в кабинете</span>{% endif %}
+</a>
+{% else %}<div class="card"><p class="muted">Кампаний пока нет.</p></div>
+{% endfor %}
+{% if running %}<script>setTimeout(() => { if (!document.activeElement || document.activeElement.tagName !== "INPUT") location.reload() }, 5000)</script>{% endif %}
+{% endblock %}

@@ -41,7 +41,7 @@ async def call(token: str, service: str, method: str, params: dict) -> dict:
         err = data.get("error") or {}
         log.warning("%s.%s: %s %s %s", service, method, err.get("error_code"), err.get("error_string"), err.get("error_detail"))
         if err.get("error_code") == 53:
-            raise UserError("Директ больше не принимает доступ. Подключите кабинет заново на главной странице.")
+            raise UserError("Директ больше не принимает доступ. Подключите кабинет заново в настройках.")
         raise UserError(f"Директ отклонил запрос: {err.get('error_detail') or err.get('error_string') or resp.status_code}.")
     return data["result"]
 
@@ -319,6 +319,13 @@ async def status(token: str, cid: int) -> dict:
     if not found:
         raise UserError("Кампания не найдена в кабинете.")
     return found[0]
+
+
+async def statuses(token: str, cids: list[int]) -> dict[int, dict]:
+    """Статусы кампаний для списка одним запросом. Удалённых в кабинете в ответе нет."""
+    found = await items(token, "campaigns", "Campaigns", {
+        "SelectionCriteria": {"Ids": cids}, "FieldNames": ["Id", "Status", "State"]}) if cids else []
+    return {c["Id"]: c for c in found}
 
 
 AD_STATUS = {"DRAFT": "Черновик", "MODERATION": "На модерации", "PREACCEPTED": "Допущено, проверка продолжается",

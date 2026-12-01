@@ -2,16 +2,17 @@ import logging
 import secrets
 from datetime import timedelta
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, launch, plan, yandex
+from app import adjust, business, launch, plan, telegram, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
-from app.db import AdAccount, Business, Draft, Plan, User, get_session, init_db, utcnow
-from app.web import allowed, current_user, error_page, render
+from app.db import AdAccount, User, get_session, init_db, utcnow
+from app.web import allowed, current_business, current_user, error_page, render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("shoutout")
@@ -28,6 +29,7 @@ app.include_router(business.router)
 app.include_router(plan.router)
 app.include_router(launch.router)
 app.include_router(adjust.router)
+app.include_router(telegram.router)
 
 
 @app.on_event("startup")
@@ -154,32 +156,41 @@ async def _finish_account(request: Request, token: dict):
         acc.connected_at = utcnow()
         s.commit()
     log.info("user %s connected direct account %s", user.id, external_id)
-    return RedirectResponse("/dashboard", status_code=303)
+    return RedirectResponse("/account", status_code=303)
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
-async def dashboard(request: Request):
+@app.get("/dashboard")
+def dashboard(request: Request):
+    """Вход в сервис: сразу открываем раздел, где владелец остановился."""
+    user = current_user(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    b = current_business(request, user)
+    if not b:
+        return RedirectResponse("/business/new", status_code=303)
+    step = {"keywords_ready": "/campaigns", "keywords_running": "/keywords", "profile_confirmed": "/keywords"}.get(b.state, "")
+    return RedirectResponse(f"/business/{b.id}{step}", status_code=303)
+
+
+@app.get("/account", response_class=HTMLResponse)
+async def account(request: Request):
     user = current_user(request)
     if not user:
         return RedirectResponse("/", status_code=303)
     with get_session() as s:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
-        businesses = s.scalars(select(Business).where(Business.user_id == user.id).order_by(Business.id.desc())).all()
-        plans = s.execute(select(Plan, Draft).join(Business, Plan.business_id == Business.id)
-                          .outerjoin(Draft, Draft.plan_id == Plan.id)
-                          .where(Business.user_id == user.id).order_by(Plan.id.desc())).all()
-    ctx: dict = {"user": user, "account": acc, "businesses": businesses, "plans": plans}
+    ctx: dict = {"user": user, "account": acc, "telegram": await telegram.view(request, user.id)}
     if acc:
         token = decrypt(acc.access_token_enc)
         try:
             ctx["campaigns"] = await yandex.direct_campaigns(token)
-        except yandex.YandexError as e:
-            ctx["direct_error"] = str(e)
+        except (yandex.YandexError, httpx.HTTPError, ValueError) as e:
+            ctx["direct_error"] = str(e) if isinstance(e, yandex.YandexError) else "Директ не ответил. Обновите страницу."
         try:
             ctx["counters"] = await yandex.metrika_counters(token)
-        except yandex.YandexError as e:
-            ctx["metrika_error"] = str(e)
-    return render(request, "dashboard.html", **ctx)
+        except (yandex.YandexError, httpx.HTTPError, ValueError) as e:
+            ctx["metrika_error"] = str(e) if isinstance(e, yandex.YandexError) else "Метрика не ответила. Обновите страницу."
+    return render(request, "account.html", **ctx)
 
 
 @app.post("/account/disconnect")
@@ -190,7 +201,7 @@ def disconnect_account(request: Request):
             for acc in s.scalars(select(AdAccount).where(AdAccount.user_id == user.id)):
                 s.delete(acc)
             s.commit()
-    return RedirectResponse("/dashboard", status_code=303)
+    return RedirectResponse("/account", status_code=303)
 
 
 @app.post("/logout")

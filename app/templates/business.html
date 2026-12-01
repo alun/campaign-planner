@@ -1,64 +1,54 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block content %}
-<h1>{{ b.url }}</h1>
-{% if b.error %}<div class="card"><p class="warn">{{ b.error }}</p></div>{% endif %}
-{% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
-{% if running %}
+<h1>Бизнес</h1>
+<p class="lead">{{ b.url|site }}. Проверьте описание: в рекламе используем только то, что вы подтвердите.</p>
+{% if b.state == "profile_running" %}
 <div class="card">
-  <h2>{{ "Читаем сайт и составляем описание…" if b.state == "profile_running" else "Подбираем запросы в Вордстате…" }}</h2>
+  <h2>Читаем сайт и составляем описание…</h2>
   <p class="muted">Обычно это занимает около минуты. Страница обновится сама.</p>
 </div>
 <script>setTimeout(() => location.reload(), 4000)</script>
+{% elif b.state == "keywords_running" %}
+<div class="card">
+  <h2>Подбираем запросы по этому описанию…</h2>
+  <p class="muted">Править описание можно будет, когда подбор закончится.</p>
+  <p><a href="/business/{{ b.id }}/keywords">Открыть запросы</a></p>
+</div>
 {% else %}
-{% if b.keywords %}
-<div class="card">
-  <h2>По каким запросам покажем рекламу</h2>
-  <p class="muted">Проверено запросов: {{ b.keywords.collected }}. Регион:
-    {{ b.keywords.city if b.keywords.region_ids else "не указан" }}</p>
-  {% if not b.keywords.region_ids %}<p class="warn">Город не указан, поэтому план составить нельзя. Укажите города в описании ниже и подберите запросы заново.</p>{% endif %}
-  {% if b.keywords.stat_ids and b.keywords.stat_ids != b.keywords.region_ids %}<p class="muted">В Вордстате нет части этих городов, поэтому «Ищут в месяц» посчитано по ближайшей территории, которая там есть. Рекламу покажем только в указанных городах.</p>{% endif %}
-  {% for g in b.keywords.groups %}
-  <h3>{{ g.name }}</h3>
-  <table><tr><th>Запрос</th><th>Ищут в месяц</th></tr>
-    {% for p in g.phrases %}<tr><td>{{ p.phrase }}</td><td>{{ p.count if p.count is not none else "добавлен вами" }}</td></tr>{% endfor %}</table>
-  {% endfor %}
-  {% if b.keywords.minus_words %}<p><b>Не показываем, если в запросе есть:</b> {{ b.keywords.minus_words|join(", ") }}</p>{% endif %}
-  <details><summary>Изменить запросы</summary>
-  <form method="post" action="/business/{{ b.id }}/keywords">
-    {% for g in b.keywords.groups %}<label>{{ g.name }}, каждый запрос с новой строки
-      <textarea name="g{{ loop.index0 }}" rows="{{ g.phrases|length + 1 }}">{% for p in g.phrases %}{{ p.phrase }}
-{% endfor %}</textarea></label>{% endfor %}
-    <label>Слова, по которым не показывать<textarea name="minus" rows="4">{{ b.keywords.minus_words|join(", ") }}</textarea></label>
-    <button class="btn btn-secondary" type="submit">Сохранить запросы</button>
-  </form></details>
-</div>
-<div class="card">
-  <h2>Бюджет</h2>
-  <p class="muted">Введите, сколько готовы потратить и за сколько дней. Покажем, чего ждать, и напишем объявления.
-    Ничего не запустится и не спишется.</p>
-  <form method="post" action="/business/{{ b.id }}/plan">
-    <label>Всего, ₽<input name="budget" inputmode="numeric" required value="10000"></label>
-    <label>Дней<input name="days" type="number" min="7" max="90" required value="14"></label>
-    <button class="btn btn-ya-plain" type="submit">Составить план</button>
-  </form>
-  {% for p in plans %}<p><a href="/plan/{{ p.id }}">План: {{ p.budget }} ₽ на {{ p.days }} дн.</a></p>{% endfor %}
-</div>
-{% endif %}
-<div class="card">
-  <h2>Описание бизнеса</h2>
-  <p class="muted">Проверьте и поправьте, каждый пункт с новой строки. В рекламе используем только то, что вы подтвердите.</p>
-  <form method="post" action="/business/{{ b.id }}/profile">
-    <label>Города показа через запятую<input name="city" value="{{ "" if everywhere else profile.city }}"></label>
-    <p><label><input type="checkbox" name="everywhere" value="yes" style="width:auto"{% if everywhere %} checked{% endif %}> Показывать по всей России</label></p>
-    {% for key, title in sections.items() %}
-    <label>{{ title }}
+{% if b.error and b.state == "profile_ready" %}<div class="card"><p class="warn">{{ b.error }}</p>
+  {% if not b.profile %}<form method="post" action="/business/{{ b.id }}/scan"><button class="btn btn-secondary" type="submit">Прочитать сайт ещё раз</button></form>
+  <p class="muted">Или заполните описание сами.</p>{% endif %}</div>
+{% elif request.query_params.get("saved") %}<div class="card"><p class="ok">✓ Описание сохранено.</p></div>{% endif %}
+{% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
+<form method="post" action="/business/{{ b.id }}/profile">
+  <div class="card">
+    <h2>{{ icon("pin") }}Где показывать рекламу</h2>
+    <label class="field">Города через запятую<input name="city" value="{{ "" if everywhere else profile.city }}"></label>
+    <label><input type="checkbox" name="everywhere" value="yes"{% if everywhere %} checked{% endif %}> Показывать по всей России</label>
+  </div>
+  {% for title, keys in parts.items() %}
+  <div class="card">
+    <h2>{{ title }}</h2>
+    <p class="muted">Каждый пункт с новой строки.</p>
+    {% for key in keys %}
+    <label class="field">{{ sections[key] }}
       <textarea name="{{ key }}" rows="{{ [profile[key]|length + 1, 2]|max }}">{% for i in profile[key] %}{{ i.value }}
 {% endfor %}</textarea></label>
     {% if key == "offers" %}<p class="muted">Можно добавить акцию, которой нет на сайте: укажите условие и срок. Модерация может попросить показать её и на сайте.</p>{% endif %}
     {% for i in profile[key] if i.basis == "assumption" %}<p><span class="tag">предположение</span> {{ i.value }}</p>{% endfor %}
     {% endfor %}
-    <button class="btn btn-ya-plain" type="submit">Всё верно, подобрать запросы</button>
-  </form>
-</div>
+  </div>
+  {% endfor %}
+  <div class="actions sticky">
+    {% if b.keywords %}
+    <button class="btn btn-ya-plain" type="submit" name="next" value="save">Сохранить</button>
+    <button class="btn btn-secondary" type="submit" name="next" value="collect" onclick="return confirm('Подобрать запросы заново? Ваши правки в запросах заменятся.')">Сохранить и подобрать запросы заново</button>
+    {% else %}
+    <button class="btn btn-ya-plain" type="submit" name="next" value="collect">Всё верно, подобрать запросы</button>
+    <button class="btn btn-secondary" type="submit" name="next" value="save">Только сохранить</button>
+    {% endif %}
+  </div>
+</form>
 {% endif %}
 {% endblock %}

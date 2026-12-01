@@ -110,7 +110,7 @@ def test_demo_screen(monkeypatch):
             assert not s.query(Demo).filter_by(plan_id=p.id).count()
         c.cookies.clear()
         _login(c, u.id)
-        assert "Посмотреть на демо-данных" in c.get(f"/plan/{p.id}").text
+        assert f'href="{url}"' in c.get(f"/plan/{p.id}").text
         assert c.post(url, data={"scenario": "x"}).status_code == 400
         page = c.post(url, data={"scenario": "busy"}).text
         assert "Применить к демо" in page and "Цифры придуманы" in page

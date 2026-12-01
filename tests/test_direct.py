@@ -198,7 +198,16 @@ def test_draft_screen(monkeypatch):
         assert "Директ не ответил" in c.post(url + "/draft").text
         page = c.post(url + "/draft").text
         assert "Сохранено в кабинете" in page and "совпали с планом" in page
-        assert "черновик в Директе №" in c.get("/dashboard").text
+        page = c.get("/dashboard").text
+        assert f"№ {fake.db['campaigns'][0]['Id']}" in page and "Черновик</span>" in page  # состояние прочитано из Директа
+
+        async def down(*a):
+            raise UserError(f"Директ не ответил. {direct.AGAIN}")
+        with monkeypatch.context() as m:
+            m.setattr(direct, "call", down)
+            page = c.get(f"/business/{b.id}/campaigns").text
+            assert "состояние неизвестно" in page and "Составить план" in page and "не задвоится" not in page
+        assert c.get("/account").status_code == 200
         c.post(url + "/draft")
         assert len(fake.db["campaigns"]) == 1
         assert c.post(url + "/ads", data={"t0_0": "Новый", "x0_0": "Текст"}).status_code == 400
@@ -458,7 +467,7 @@ def test_merged_groups_reach_the_draft(monkeypatch):
         assert "Часть групп объединена" in page.text and "2000 ₽" in page.text and "Цены: длинно" in page.text
         assert page.text.index("педикюр цена</td>") < page.text.index("маникюр цена</td>")
         c.post(url + "/ads", data={"t0_0": "Маникюр", "x0_0": "Ждём", "t1_0": "Педикюр", "x1_0": "Запись"})
-        assert "Посмотреть" in c.get(url).text and c.get(url + "/demo").status_code == 200
+        assert f'href="{url}/demo"' in c.get(url).text and c.get(url + "/demo").status_code == 200
         assert "совпали с планом" in c.post(url + "/draft").text
     assert [g["Name"] for g in fake.db["adgroups"]] == ["1. Маникюр", "2. Педикюр + Цены"]
     assert len([k for k in fake.db["keywords"] if k["Keyword"] != direct.AUTO]) == 3

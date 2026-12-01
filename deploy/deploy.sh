@@ -44,6 +44,7 @@ k -n $NS create secret generic shoutout-secrets --dry-run=client -o yaml \
   --from-literal=LLM_REASONING="${LLM_REASONING:-}" \
   --from-literal=WORDSTAT_API_KEY="${WORDSTAT_API_KEY:-}" \
   --from-literal=WORDSTAT_FOLDER_ID="${WORDSTAT_FOLDER_ID:-}" \
+  --from-literal=TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}" \
   --from-literal=POSTGRES_PASSWORD="$PG_PASS" \
   --from-literal=DATABASE_URL="postgresql+psycopg://shoutout:$PG_PASS@postgres:5432/shoutout" \
   | k apply -f -

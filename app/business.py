@@ -1,4 +1,4 @@
-"""Экраны «Бизнес»: сайт → профиль → ключевые фразы. Долгие шаги выполняются в фоне."""
+"""Разделы «Бизнес» (сайт → профиль) и «Поисковые запросы» (фразы Вордстата). Долгие шаги выполняются в фоне."""
 
 import logging
 from urllib.parse import parse_qs
@@ -9,12 +9,14 @@ from sqlalchemy import select, update
 
 from app import keywords, profile, regions, site, topics
 from app.crypto import decrypt
-from app.db import AdAccount, Business, Plan, get_session
+from app.db import AdAccount, Business, get_session
 from app.errors import UserError
 from app.web import current_user, error_page, render
 
 log = logging.getLogger("shoutout.business")
 router = APIRouter()
+PARTS = {"О бизнесе": ("name", "activity", "services", "contacts", "geography"),
+         "Что сказать в рекламе": ("audience", "advantages", "offers", "goals")}
 
 
 def recover() -> None:
@@ -22,8 +24,24 @@ def recover() -> None:
     msg = "Обработка прервалась. Запустите её ещё раз."
     with get_session() as s:
         s.execute(update(Business).where(Business.state == "profile_running").values(state="profile_ready", error=msg))
-        s.execute(update(Business).where(Business.state == "keywords_running").values(state="profile_confirmed", error=msg))
+        for b in s.scalars(select(Business).where(Business.state == "keywords_running")):
+            b.state, b.error = settled(b), msg
         s.commit()
+
+
+def settled(b: Business) -> str:
+    """Состояние вне фоновых шагов: при неудачном подборе прежние запросы остаются в силе."""
+    return "keywords_ready" if b.keywords else "profile_confirmed"
+
+
+def outdated(b: Business) -> str | None:
+    """Что изменилось в описании после подбора: город важен всегда, остальное — повод подобрать заново."""
+    kw, prof = b.keywords or {}, b.profile or {}
+    if not kw:
+        return None
+    if prof.get("city") and kw.get("city") and prof["city"] != kw["city"]:
+        return "city"
+    return "profile" if kw.get("profile_text") and kw["profile_text"] != profile.as_text({"city": "", **prof}) else None
 
 
 def own(request: Request, business_id: int) -> Business | None:
@@ -68,10 +86,10 @@ def _token(business_id: int) -> str | None:
     return decrypt(acc.access_token_enc) if acc else None
 
 
-async def _keywords_task(business_id: int, prof: dict, previous: dict | None) -> None:
+async def _keywords_task(business_id: int, prof: dict, previous: dict | None, fallback: str) -> None:
     async def work():
         return {"state": "keywords_ready", "keywords": await keywords.collect(prof, previous, token=_token(business_id)), "error": None}
-    await _run(business_id, "profile_confirmed", work)
+    await _run(business_id, fallback, work)
 
 
 @router.post("/business")
@@ -91,16 +109,34 @@ async def create(request: Request, tasks: BackgroundTasks):
     return RedirectResponse(f"/business/{b.id}", status_code=303)
 
 
+@router.get("/business/new")
+def new(request: Request):
+    user = current_user(request)
+    if not user:
+        return RedirectResponse("/", status_code=303)
+    return render(request, "new.html", user=user)
+
+
 @router.get("/business/{business_id}")
 def show(request: Request, business_id: int):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
-    with get_session() as s:
-        plans = s.scalars(select(Plan).where(Plan.business_id == b.id).order_by(Plan.id.desc())).all()
-    return render(request, "business.html", plans=plans, user=current_user(request), b=b, sections=profile.SECTIONS,
-                  profile=b.profile or profile.empty(),
-                  everywhere=regions.everywhere((b.profile or {}).get("city", "")), warnings=topics.warnings(b.profile or {}), running=b.state.endswith("_running"))
+    return render(request, "business.html", user=current_user(request), b=b, sections=profile.SECTIONS, parts=PARTS,
+                  profile=b.profile or profile.empty(), everywhere=regions.everywhere((b.profile or {}).get("city", "")),
+                  warnings=topics.warnings(b.profile or {}))
+
+
+@router.post("/business/{business_id}/scan")
+def scan(request: Request, business_id: int, tasks: BackgroundTasks):
+    """Повторить чтение сайта, если оно не удалось. Готовое описание не перезаписываем."""
+    b = own(request, business_id)
+    if not b:
+        return RedirectResponse("/", status_code=303)
+    if not b.profile and not b.state.endswith("_running"):
+        _save(b.id, state="profile_running", error=None)
+        tasks.add_task(_profile_task, b.id, b.url)
+    return RedirectResponse(f"/business/{b.id}", status_code=303)
 
 
 @router.post("/business/{business_id}/profile")
@@ -108,25 +144,59 @@ async def confirm(request: Request, business_id: int, tasks: BackgroundTasks):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
-    if not b.state.endswith("_running"):
-        form = await read_form(request)
-        prof = profile.from_form(form, b.profile or {})
-        everywhere, both = "everywhere" in form, False
-        if everywhere:
-            both = regions.named(prof["city"]) and not regions.everywhere(prof["city"])
-            prof["city"] = prof["city"] if both else regions.ALL
-        if not prof["services"]:
-            _save(b.id, profile=prof, state="profile_ready", keywords=None,
-                  error="Добавьте хотя бы одну услугу: по ним подбираются запросы.")
-        elif why := topics.stop(prof):
-            _save(b.id, profile=prof, state="profile_ready", keywords=None, error=why)
-        elif both or not regions.named(prof["city"]):
-            _save(b.id, profile=prof, state="profile_ready", keywords=None,
-                  error="Выберите что-то одно: города или всю Россию." if both else regions.ASK)
+    if b.state.endswith("_running"):
+        return RedirectResponse(f"/business/{b.id}", status_code=303)
+    form = await read_form(request)
+    prof = profile.from_form(form, b.profile or {})
+    error = None
+    if "everywhere" in form:
+        if regions.named(prof["city"]) and not regions.everywhere(prof["city"]):
+            error = "Выберите что-то одно: города или всю Россию."
         else:
-            _save(b.id, profile=prof, state="keywords_running", keywords=None, error=None)
-            tasks.add_task(_keywords_task, b.id, prof, b.keywords)
-    return RedirectResponse(f"/business/{b.id}", status_code=303)
+            prof["city"] = regions.ALL
+    error = _problem(prof) or error
+    if error:
+        _save(b.id, profile=prof, state="profile_ready", error=error)
+        return RedirectResponse(f"/business/{b.id}", status_code=303)
+    b.profile = prof
+    if (form.get("next") or [""])[0] == "save":
+        _save(b.id, profile=prof, state=settled(b), error=None)
+        return RedirectResponse(f"/business/{b.id}?saved=1", status_code=303)
+    return _collect(b, tasks)
+
+
+def _problem(prof: dict) -> str | None:
+    if not prof["services"]:
+        return "Добавьте хотя бы одну услугу: по ним подбираются запросы."
+    return topics.stop(prof) or (None if regions.named(prof["city"]) else regions.ASK)
+
+
+def _collect(b: Business, tasks: BackgroundTasks) -> RedirectResponse:
+    """Прежние запросы остаются, пока не готовы новые: сбой Вордстата их не сотрёт."""
+    _save(b.id, profile=b.profile, state="keywords_running", error=None)
+    tasks.add_task(_keywords_task, b.id, b.profile, b.keywords, settled(b))
+    return RedirectResponse(f"/business/{b.id}/keywords", status_code=303)
+
+
+@router.post("/business/{business_id}/collect")
+def collect(request: Request, business_id: int, tasks: BackgroundTasks):
+    b = own(request, business_id)
+    if not b:
+        return RedirectResponse("/", status_code=303)
+    if b.state.endswith("_running"):
+        return RedirectResponse(f"/business/{b.id}/keywords", status_code=303)
+    if why := _problem(b.profile or profile.empty()):
+        _save(b.id, state="profile_ready", error=why)
+        return RedirectResponse(f"/business/{b.id}", status_code=303)
+    return _collect(b, tasks)
+
+
+@router.get("/business/{business_id}/keywords")
+def show_keywords(request: Request, business_id: int):
+    b = own(request, business_id)
+    if not b:
+        return RedirectResponse("/", status_code=303)
+    return render(request, "keywords.html", user=current_user(request), b=b, outdated=outdated(b))
 
 
 @router.post("/business/{business_id}/keywords")
@@ -136,7 +206,7 @@ async def save_keywords(request: Request, business_id: int):
         return RedirectResponse("/", status_code=303)
     if b.state == "keywords_ready":
         try:
-            _save(b.id, keywords=keywords.from_form(await read_form(request), b.keywords))
+            _save(b.id, keywords=keywords.from_form(await read_form(request), b.keywords), error=None)
         except UserError as e:
             return error_page(request, "Фразы не сохранены", str(e))
-    return RedirectResponse(f"/business/{b.id}", status_code=303)
+    return RedirectResponse(f"/business/{b.id}/keywords?saved=1", status_code=303)

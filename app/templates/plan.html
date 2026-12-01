@@ -1,9 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
-<p><a href="/business/{{ b.id }}">← {{ b.url }}</a></p>
-<h1>{{ p.budget }} ₽ на {{ p.days }} дн.</h1>
-{% if p.error %}<div class="card"><p class="warn">{{ p.error }}</p></div>{% endif %}
+{% set tab = "plan" %}{% include "_campaign_head.html" %}
+{% if not running and not p.ads %}<div class="card"><p class="warn">{{ p.error or "Объявления не написаны." }}</p>
+  <form method="post" action="/plan/{{ p.id }}/retry"><button class="btn btn-ya-plain" type="submit">Попробовать ещё раз</button></form>
+  <p class="muted">Бюджет и срок останутся прежними.</p></div>
+{% elif p.error %}<div class="card"><p class="warn">{{ p.error }}</p></div>{% endif %}
 {% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
+{% if stale and not d %}<div class="card"><p class="warn">Описание бизнеса изменилось после этого плана. Проверьте, что цены и акции в объявлениях ещё верны, или составьте новый план.</p></div>{% endif %}
 {% if running %}
 <div class="card"><h2>Считаем прогноз и пишем объявления…</h2>
   <p class="muted">Обычно это занимает одну-две минуты. Страница обновится сама.</p></div>
@@ -19,19 +22,19 @@
     Объявление открывают в {{ f.ctr|string|replace(".", ",") }}% показов, платите только за переходы. Посчитано от {{ limit }} ₽, которые уйдут в Директ. Это прогноз Директа только для Поиска, а не обещание: реальная цена может отличаться в разы.</p>
   {% if f.level == "demand" %}<p class="warn">Столько денег поиск по этим запросам не потратит: спроса хватит примерно на {{ f.spend }} ₽ из {{ limit }} ₽.
     Остаток могут потратить сайты-партнёры Яндекса: прогноза по ним нет, переходы там обычно дешевле, но случайных больше.
-    {% if f.full_days <= max_days %}Вся сумма уйдёт на Поиске примерно за <b>{{ f.full_days }} дн.</b>: составьте новый план на такой срок.
+    {% if f.full_days <= max_days %}Вся сумма уйдёт на Поиске примерно за <b>{{ f.full_days }} дн.</b>: <a href="/business/{{ b.id }}/campaigns#new">составьте новый план</a> на такой срок.
     {% else %}Даже за {{ max_days }} дн. Поиск не потратит всю сумму: уменьшите бюджет.{% endif %} Ещё можно добавить запросы.</p>
   {% elif f.level == "few" %}<p class="warn">Переходов мало, чтобы судить о рекламе. Увеличьте бюджет или уберите самые дорогие запросы.</p>{% endif %}
   {% if f.phrases %}
-  {% macro rows(items) %}<table><tr><th>Запрос</th><th>Цена перехода</th><th>Показов в месяц</th><th>Переходов в месяц</th></tr>
-    {% for x in items %}<tr><td>{{ x.phrase }}</td><td>{{ x.cpc ~ " ₽" if x.cpc else "нет данных" }}{% if x.cpc and x.clicks <= few_clicks %} <span class="muted">ненадёжно</span>{% endif %}</td><td>{{ x.shows }}</td><td>{{ x.clicks }}</td></tr>{% endfor %}</table>{% endmacro %}
+  {% macro rows(items) %}<div class="scroll"><table><tr><th>Запрос</th><th>Цена перехода</th><th>Показов в месяц</th><th>Переходов в месяц</th></tr>
+    {% for x in items %}<tr><td>{{ x.phrase }}</td><td>{{ x.cpc ~ " ₽" if x.cpc else "нет данных" }}{% if x.cpc and x.clicks <= few_clicks %} <span class="muted">ненадёжно</span>{% endif %}</td><td>{{ x.shows }}</td><td>{{ x.clicks }}</td></tr>{% endfor %}</table></div>{% endmacro %}
   <h3>Самые дорогие запросы</h3>
   {{ rows(f.phrases[:10]) }}
   {% if f.phrases|length > 10 %}<details><summary>Остальные запросы: {{ f.phrases|length - 10 }}</summary>{{ rows(f.phrases[10:]) }}</details>{% endif %}
   {% if f.asked > f.phrases|length %}<p class="muted">Прогноз есть по {{ f.phrases|length }} запросам из {{ f.asked }}: Директ считает не больше ста за раз, берём самые частые.</p>{% endif %}
   <p class="muted">Это прогноз верхнего места на весь месяц, до вашего бюджета. «Ненадёжно» — цена посчитана всего по одному-двум переходам.
     {% if f.level == "demand" %}Спроса и так не хватает: без дорогих запросов переходов, скорее всего, станет меньше.
-    {% else %}Чтобы убрать дорогие, <a href="/business/{{ b.id }}">измените запросы</a> и составьте новый план.{% endif %}</p>
+    {% else %}Чтобы убрать дорогие, <a href="/business/{{ b.id }}/keywords">измените запросы</a> и составьте новый план.{% endif %}</p>
   {% else %}<p class="muted">Цены по каждому запросу появятся в новом плане: в этом они не сохранились.</p>{% endif %}
   {% endif %}
 </div>
@@ -80,11 +83,6 @@
   </form></details>{% endif %}
 </div>
 <div class="card">
-  <h2>Корректировки</h2>
-  <p>Как сервис предлагает и вносит правки по статистике. Пока реклама не запущена, на демо-данных.</p>
-  <p><a href="/plan/{{ p.id }}/demo">Посмотреть на демо-данных</a></p>
-</div>
-<div class="card">
   <h2>Черновик в Яндекс Директе</h2>
   {% if d and d.state == "saved" %}
   <p class="ok">✓ Сохранено в кабинете, кампания № {{ d.campaign_id }}. Показы не идут, на модерацию ничего не отправлено.</p>
@@ -92,7 +90,7 @@
   {% else %}<p>Бюджет, срок, регион, места показа, запросы и объявления в кабинете совпали с планом.</p>{% endif %}
   <p>Где показываем: {{ "Поиск и сайты-партнёры Яндекса" if d.spec.networks is not defined or d.spec.networks else "только Поиск" }}{{ ", без Карт и товарной галереи" if d.spec.places else ". Карты и товарная галерея включены Директом по умолчанию" }}.</p>
   {% if not d.spec.counter %}<p class="warn">Не нашли ровно один счётчик Метрики для этого сайта, поэтому кампания без счётчика.</p>{% endif %}
-  <p><a href="/plan/{{ p.id }}/campaign">Статус, модерация, запуск и пауза</a></p>
+  <p><a class="btn btn-ya-plain" href="/plan/{{ p.id }}/campaign">Запуск и статус</a></p>
   <p><a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Открыть Директ</a></p>
   {% elif d and d.state == "running" %}
   <p>Сохраняем… Обычно это меньше минуты. Страница обновится сама.</p>
@@ -104,8 +102,8 @@
   <p class="muted">В Директ запишем {{ limit }} ₽ на {{ p.days }} дн.: это {{ p.budget }} ₽ минус НДС и запас 10%, чтобы не выйти за вашу сумму. Автопродление выключено.</p>
   <form method="post" action="/plan/{{ p.id }}/draft">
   {% if not d %}
-  <label><input type="radio" name="networks" value="yes" checked style="width:auto"> Поиск и сайты-партнёры Яндекса</label>
-  <label><input type="radio" name="networks" value="no" style="width:auto"> Только Поиск: показы тем, кто ищет вас прямо сейчас</label>
+  <label class="check"><input type="radio" name="networks" value="yes" checked> Поиск и сайты-партнёры Яндекса</label>
+  <label class="check"><input type="radio" name="networks" value="no"> Только Поиск: показы тем, кто ищет вас прямо сейчас</label>
   {% if f and f.level == "demand" %}<p class="warn">Спроса в Поиске меньше, чем бюджета. Если оставить сайты-партнёры, остаток может уйти туда. Если выбрать только Поиск, часть денег, скорее всего, не потратится.</p>{% endif %}
   {% endif %}
   <button class="btn btn-ya-plain" type="submit">Сохранить черновик в Директе</button></form>

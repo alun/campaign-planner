@@ -1,43 +1,133 @@
+{% from "_icons.html" import icon, logo %}
 <!doctype html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id=%22lg%22%20x1=%220%22%20y1=%220%22%20x2=%221%22%20y2=%221%22%3E%3Cstop%20stop-color=%22%23ff8a3d%22/%3E%3Cstop%20offset=%22.55%22%20stop-color=%22%23fc3f1d%22/%3E%3Cstop%20offset=%221%22%20stop-color=%22%23d4145a%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width=%2232%22%20height=%2232%22%20rx=%229%22%20fill=%22url(%23lg)%22/%3E%3Cg%20stroke=%22%23fff%22%20stroke-width=%222%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%20fill=%22none%22%3E%3Cpath%20d=%22M7%2013.2h4L18%209v13l-7-4.2H7z%22%20fill=%22%23fff%22/%3E%3Cpath%20d=%22m10.2%2018.5%201.4%205.2%22/%3E%3Cpath%20d=%22M21.6%2012.8a4.4%204.4%200%200%201%200%205.4%22/%3E%3Cpath%20d=%22M24.6%2010.2a8.6%208.6%200%200%201%200%2010.6%22/%3E%3C/g%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Shoutout — реклама без агентства{% endblock %}</title>
 <style>
-  :root { --fg:#1d1d1f; --muted:#6e6e73; --bg:#f5f5f7; --card:#fff; --accent:#fc3f1d; --ok:#1a7f37; --warn:#b54708; }
+  :root { --fg:#1d1d1f; --muted:#6e6e73; --bg:#f5f5f7; --card:#fff; --line:#e5e5ea; --accent:#fc3f1d; --ok:#1a7f37; --warn:#b54708; }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
-  header { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; background:var(--card); border-bottom:1px solid #e5e5ea; }
-  header .brand { font-weight:700; font-size:18px; text-decoration:none; color:var(--fg); }
-  header form { margin:0; }
-  main { max-width:760px; margin:0 auto; padding:24px 16px 60px; }
-  .card { background:var(--card); border-radius:14px; padding:20px; margin-bottom:16px; box-shadow:0 1px 2px rgba(0,0,0,.05); }
-  h1 { font-size:28px; line-height:1.2; margin:8px 0 12px; }
+  a { color:#0a58ca; }
+  main { width:100%; max-width:820px; margin:0 auto; padding:28px 20px 80px; }
+  .card { background:var(--card); border-radius:14px; padding:20px; margin-bottom:16px; box-shadow:0 1px 2px rgba(0,0,0,.05); overflow-wrap:anywhere; }
+  .card > :first-child { margin-top:0; } .card > :last-child { margin-bottom:0; }
+  h1 { font-size:28px; line-height:1.2; margin:0 0 6px; overflow-wrap:anywhere; }
   h2 { font-size:19px; margin:0 0 10px; }
+  .lead { color:var(--muted); margin:0 0 20px; }
   .muted { color:var(--muted); }
-  .btn { display:inline-block; padding:12px 20px; border-radius:10px; border:0; font-size:16px; font-weight:600; cursor:pointer; text-decoration:none; }
+  .btn { display:inline-block; padding:11px 18px; border-radius:10px; border:0; font:inherit; font-weight:600; cursor:pointer; text-decoration:none; }
   .btn-ya { background:#000; color:#fff; }
   .btn-ya::before { content:"Я"; display:inline-block; width:22px; height:22px; margin-right:10px; border-radius:50%; background:var(--accent); color:#fff; text-align:center; line-height:22px; font-size:14px; }
   .btn-link { background:none; color:var(--muted); padding:6px 8px; font-weight:400; font-size:14px; }
-  .btn-secondary { background:#e5e5ea; color:var(--fg); }
+  .btn-secondary { background:var(--line); color:var(--fg); }
   .btn-ya-plain { background:#000; color:#fff; }
-  input, textarea { width:100%; padding:10px; margin:4px 0 12px; border:1px solid #d2d2d7; border-radius:10px; font:inherit; }
-  .tag { font-size:12px; padding:1px 8px; border-radius:8px; background:#fff4e5; color:var(--warn); }
+  input, textarea { width:100%; padding:10px; margin:4px 0 12px; border:1px solid #d2d2d7; border-radius:10px; font:inherit; background:#fff; }
+  input[type=radio], input[type=checkbox] { width:auto; margin:0 6px 0 0; }
+  label.field { display:block; font-weight:600; } label.field input, label.field textarea { font-weight:400; }
+  .check { display:block; margin:0 0 12px; } .card form + form, .card form + details { margin-top:14px; }
+  .cols { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0 16px; }
+  .cols.row { align-items:end; } .cols.row input, .cols.row .btn { margin-bottom:0; } .cols.row .btn { min-height:46px; margin-top:12px; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .sticky { position:sticky; bottom:0; padding:12px 0; background:var(--bg); z-index:2; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:8px; background:#fff4e5; color:var(--warn); }
+  .tag-ok { background:#e6f4ea; color:var(--ok); } .tag-plain { background:var(--line); color:var(--muted); }
   .ok { color:var(--ok); } .warn { color:var(--warn); }
+  .scroll { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; font-size:14px; }
   td, th { text-align:left; padding:6px 4px; border-bottom:1px solid #eee; }
   ol.steps li { margin-bottom:6px; }
+  summary { cursor:pointer; }
+  .tabs { display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid #d2d2d7; margin:14px 0 20px; }
+  .tabs a, .tabs span { padding:8px 12px; color:var(--muted); text-decoration:none; border-bottom:2px solid transparent; margin-bottom:-1px; }
+  .tabs a:hover { color:var(--fg); } .tabs a[aria-current] { color:var(--fg); font-weight:600; border-color:var(--fg); } .tabs span { opacity:.55; }
+  .item { display:flex; justify-content:space-between; gap:12px; align-items:center; text-decoration:none; color:inherit; }
+  .item:hover { box-shadow:0 2px 10px rgba(0,0,0,.08); }
+
+  .icon { width:20px; height:20px; flex:none; vertical-align:-4px; } .logo { width:34px; height:34px; flex:none; }
+  h2 .icon { margin-right:9px; color:var(--accent); } .menu .icon { color:var(--muted); } .menu a[aria-current] .icon { color:var(--accent); }
+  .shell { display:grid; grid-template-columns:250px minmax(0, 1fr); min-height:100vh; }
+  .side { position:sticky; top:0; height:100vh; overflow-y:auto; display:flex; flex-direction:column; gap:14px; padding:20px 14px; background:var(--card); border-right:1px solid var(--line); }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:20px; letter-spacing:-.02em; text-decoration:none; color:var(--fg); padding:0 10px; }
+  .sites { border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:14px; }
+  .sites > summary { display:flex; align-items:center; gap:8px; list-style:none; font-weight:600; overflow-wrap:anywhere; } .sites > summary::-webkit-details-marker { display:none; }
+  .sites > summary span { flex:1; } .sites > summary::after { content:""; width:7px; height:7px; border:solid var(--muted); border-width:0 1.75px 1.75px 0; transform:rotate(45deg); } .sites[open] > summary::after { transform:rotate(225deg); }
+  .side .btn .icon, .sites a.add .icon { margin-right:8px; }
+  .sites a { display:block; padding:6px 0; color:var(--fg); text-decoration:none; overflow-wrap:anywhere; } .sites a:hover { text-decoration:underline; }
+  .menu { display:flex; flex-direction:column; gap:2px; }
+  .menu a, .menu span.off { display:flex; align-items:center; gap:11px; padding:9px 10px; border-radius:10px; text-decoration:none; color:var(--fg); line-height:1.3; }
+  .menu a:hover { background:var(--bg); } .menu a[aria-current] { background:#ececf0; font-weight:600; }
+  .menu span.off { color:var(--muted); opacity:.6; }
+  .menu small { display:block; font-weight:400; font-size:12px; color:var(--muted); } .menu small.warn { color:var(--warn); }
+  .side .foot { margin-top:auto; padding-top:12px; border-top:1px solid var(--line); } .side .foot form { margin:0; } .side .foot .btn { padding:6px 10px; }
+  .who { padding:0 10px 6px; font-size:14px; line-height:1.3; overflow-wrap:anywhere; } .who small { display:block; }
+  .plainhead { padding:14px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  .drawer { flex:1; display:flex; flex-direction:column; gap:14px; }
+  .burger { display:none; }
+  @media (max-width:820px) {
+    .shell { display:block; }
+    .side { height:auto; overflow:visible; padding:0; border-right:0; border-bottom:1px solid var(--line); z-index:10; }
+    .top { display:flex; justify-content:space-between; align-items:center; padding:8px 8px 8px 14px; }
+    .brand { padding:0; }
+    .burger { display:grid; place-items:center; width:44px; height:44px; border:0; border-radius:10px; background:none; color:var(--fg); cursor:pointer; }
+    .burger .icon { width:26px; height:26px; } .burger[aria-expanded=false] .icon:last-child, .burger[aria-expanded=true] .icon:first-child { display:none; }
+    .drawer { display:none; position:absolute; top:100%; left:0; right:0; max-height:calc(100vh - 61px); max-height:calc(100dvh - 61px); overflow-y:auto; padding:8px 12px 12px; background:var(--card); border-bottom:1px solid var(--line); box-shadow:0 14px 24px rgba(0,0,0,.12); }
+    .drawer.open { display:flex; }
+    .menu a, .menu span.off { min-height:48px; }
+    .side .foot { margin:0; } .side .foot .btn { min-height:44px; }
+    main { padding:20px 14px 60px; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Shoutout</a>
-  {% if user %}
-  <form method="post" action="/logout"><span class="muted">{{ user.name or user.login }}</span>
-    <button class="btn btn-link" type="submit">Выйти</button></form>
+{% if user and nav %}
+{% macro link(section, href, title, note="", warn=False) %}
+<a href="{{ href }}"{% if nav.section == section %} aria-current="page"{% endif %}>{{ icon(section) }}<span>{{ title }}{% if note %}<small{% if warn %} class="warn"{% endif %}>{{ note }}</small>{% endif %}</span></a>
+{% endmacro %}
+<div class="shell">
+<aside class="side">
+  <div class="top"><a class="brand" href="/dashboard">{{ logo() }}Shoutout</a>
+    <button class="burger" type="button" aria-label="Меню" aria-expanded="false" aria-controls="drawer">{{ icon("menu") }}{{ icon("close") }}</button></div>
+  <div class="drawer" id="drawer">
+  {% if nav.b %}
+  <details class="sites"><summary>{{ icon("site") }}<span>{{ nav.b.url|site }}</span></summary>
+    {% for x in nav.sites if x.id != nav.b.id %}<a href="/business/{{ x.id }}">{{ x.url|site }} <span class="muted">{{ x.created_at.strftime("%d.%m") }}</span></a>{% endfor %}
+    <a class="add" href="/business/new">{{ icon("plus") }}Добавить сайт</a></details>
+  {% else %}<a class="btn btn-secondary" href="/business/new">{{ icon("plus") }}Добавить сайт</a>{% endif %}
+  <nav class="menu" aria-label="Разделы">
+  {% if nav.b %}
+    {% set st = nav.b.state %}
+    {{ link("business", "/business/%d"|format(nav.b.id), "Бизнес", "читаем сайт…" if st == "profile_running" else "проверьте описание" if st == "profile_ready" else "описание готово", st == "profile_ready") }}
+    {{ link("keywords", "/business/%d/keywords"|format(nav.b.id), "Поисковые запросы", "подбираем…" if st == "keywords_running" else "запросов: %d"|format(nav.phrases) if nav.phrases else "ещё не подобраны") }}
+    {{ link("campaigns", "/business/%d/campaigns"|format(nav.b.id), "Кампании", "кампаний: %d"|format(nav.plans) if nav.plans else "ещё нет") }}
+  {% else %}
+    <span class="off">{{ icon("business") }}Бизнес</span><span class="off">{{ icon("keywords") }}Поисковые запросы</span><span class="off">{{ icon("campaigns") }}Кампании</span>
   {% endif %}
-</header>
+  </nav>
+  <div class="foot">
+    <div class="who"><b>{{ user.name or user.login }}</b>{% if user.name and user.name != user.login %}<small class="muted">{{ user.login }}</small>{% endif %}</div>
+    <nav class="menu" aria-label="Настройки">{{ link("account", "/account", "Настройки", "" if nav.acc else "Директ не подключён", True) }}</nav>
+    <form method="post" action="/logout"><button class="btn btn-link" type="submit">{{ icon("logout") }}Выйти</button></form>
+  </div>
+  </div>
+</aside>
 <main>{% block content %}{% endblock %}</main>
+</div>
+<script>
+  (() => {
+    const button = document.querySelector(".burger"), drawer = document.getElementById("drawer");
+    const set = open => { drawer.classList.toggle("open", open); button.setAttribute("aria-expanded", open); };
+    button.addEventListener("click", () => set(!drawer.classList.contains("open")));
+    document.addEventListener("click", e => { if (!e.target.closest(".side")) set(false); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && drawer.classList.contains("open")) { set(false); button.focus(); } });
+    addEventListener("pageshow", () => set(false));
+  })();
+</script>
+{% else %}
+<header class="plainhead"><a class="brand" href="/">{{ logo() }}Shoutout</a></header>
+<main>{{ self.content() }}</main>
+{% endif %}
 </body>
 </html>

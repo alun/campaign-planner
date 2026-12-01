@@ -1,4 +1,4 @@
-"""Экран «Кампания»: модерация → запуск → пауза, снижение лимита. Каждый шаг — отдельное действие владельца.
+"""Вкладка «Запуск и статус»: модерация → запуск → пауза, снижение лимита. Каждый шаг — отдельное действие владельца.
 
 Состояние всегда читаем из Директа. Модерация и запуск закрыты настройкой LAUNCH_ENABLED; пауза доступна всегда.
 """
@@ -6,12 +6,12 @@
 import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
-from app import direct, forecast, yandex
-from app.business import read_form
+from app import direct, forecast, telegram, yandex
+from app.business import own, read_form
 from app.config import settings
 from app.crypto import decrypt
 from app.db import AdAccount, Draft, Event, Plan, get_session
@@ -102,6 +102,7 @@ async def show(request: Request, plan_id: int):
     if not found:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
     p, d, acc = found
+    b = own(request, p.business_id)
     token, ctx, events = decrypt(acc.access_token_enc), {}, _events(d.id)
     try:
         c = await direct.status(token, d.campaign_id)
@@ -110,12 +111,12 @@ async def show(request: Request, plan_id: int):
                "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
     except UserError as e:
         ctx["problem"] = str(e)
-    return render(request, "campaign.html", user=current_user(request), p=p, d=d, events=events, names=NAMES,
+    return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=events, names=NAMES,
                   enabled=settings.launch_enabled, approved=d.spec.get("approved") or p.budget, **ctx)
 
 
 @router.post("/plan/{plan_id}/campaign/{action}")
-async def act(request: Request, plan_id: int, action: str):
+async def act(request: Request, plan_id: int, action: str, tasks: BackgroundTasks):
     found = _open(request, plan_id)
     if not found or action not in NAMES:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
@@ -126,6 +127,9 @@ async def act(request: Request, plan_id: int, action: str):
     if action in ("moderate", "launch") and (form.get("sure") or [""])[0] != "yes":
         return error_page(request, "Нужно подтверждение", "Вернитесь и поставьте отметку, что вы согласны.")
     token = decrypt(acc.access_token_enc)
+
+    def tell(result: str) -> None:
+        tasks.add_task(telegram.send, acc.user_id, f"Кампания № {d.campaign_id}. {NAMES[action]}: {result}")
     if action == "launch":  # решение записываем до запроса: ответ может потеряться
         _event(d.id, action, "запрошен")
     try:
@@ -146,8 +150,10 @@ async def act(request: Request, plan_id: int, action: str):
         _event(d.id, "launch_failed" if action == "launch" else f"{action}_failed", str(e))
         if action == "launch":
             await _undo_launch(token, d)
+        tell(f"не получилось. {e}")
         return error_page(request, f"{NAMES[action]}: не получилось", str(e))
     _event(d.id, action, result)
+    tell(result)
     return RedirectResponse(f"/plan/{plan_id}/campaign", status_code=303)
 
 

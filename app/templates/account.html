@@ -1,9 +1,15 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block content %}
-<h1>Здравствуйте{% if user.name %}, {{ user.name }}{% endif %}!</h1>
+<h1>Настройки</h1>
+<p class="lead">Вход и подключения. Они общие для всех ваших сайтов.</p>
+<div class="card">
+  <h2>{{ icon("key") }}Вход</h2>
+  <p>Яндекс ID: <b>{{ user.login }}</b>{% if user.email %} <span class="muted">{{ user.email }}</span>{% endif %}</p>
+</div>
 
 <div class="card">
-  <h2>Рекламный кабинет Директа</h2>
+  <h2>{{ icon("campaigns") }}Рекламный кабинет Директа</h2>
   {% if not account %}
     <p>Чтобы сервис мог создавать и запускать рекламу, подключите кабинет Яндекс Директа и Метрику.
       Кабинет может быть заведён на другой логин Яндекса — на следующем шаге вы сможете выбрать нужный аккаунт.</p>
@@ -30,7 +36,7 @@
 
 {% if account %}
 <div class="card">
-  <h2>Яндекс Метрика</h2>
+  <h2>{{ icon("metrika") }}Яндекс Метрика</h2>
   {% if metrika_error %}
     <p class="warn">Не удалось получить счётчики: {{ metrika_error }}</p>
   {% elif counters %}
@@ -47,18 +53,17 @@
 {% endif %}
 
 <div class="card">
-  <h2>Ваш бизнес</h2>
-  <p>Укажите сайт: сервис прочитает его, составит описание и подберёт запросы, по которым вас ищут.</p>
-  <form method="post" action="/business">
-    <input name="url" required placeholder="moy-salon.ru" aria-label="Адрес сайта">
-    <button class="btn btn-ya-plain" type="submit">Прочитать сайт</button>
-  </form>
-  {% for b in businesses %}
-  <p><a href="/business/{{ b.id }}">{{ b.url }}</a></p>
-  {% for p, d in plans if p.business_id == b.id %}
-  <p style="margin-left:16px"><a href="/plan/{{ p.id }}">План: {{ p.budget }} ₽ на {{ p.days }} дн.</a>
-    <span class="muted">{% if p.state == "running" %}готовится{% elif not d %}не сохранён в Директе{% elif d.state == "saved" %}черновик в Директе № {{ d.campaign_id }}{% elif d.state == "running" %}сохраняется в Директе{% else %}не удалось сохранить в Директе{% endif %}</span></p>
-  {% endfor %}
-  {% endfor %}
+  <h2>{{ icon("bell") }}Telegram</h2>
+  <p class="muted">Бот напишет о модерации, запуске, паузе и снижении бюджета, которые вы делаете в сервисе, и о сбоях этих действий.</p>
+  {% if telegram.off %}<p>На этом сервере Telegram пока не настроен.</p>
+  {% elif telegram.link %}
+  <p class="ok">✓ Подключён <b>{{ telegram.link.name }}</b></p>
+  <form method="post" action="/account/telegram/disconnect"><button class="btn btn-link" type="submit">Отключить</button></form>
+  {% elif telegram.error %}<p class="warn">{{ telegram.error }}</p>
+  {% else %}
+  <ol class="steps"><li>Откройте бота <a href="{{ telegram.url }}" target="_blank" rel="noopener">{{ telegram.bot }}</a> и нажмите «Старт».</li><li>Вернитесь сюда и проверьте подключение.</li></ol>
+  <form method="post" action="/account/telegram/check" class="actions"><a class="btn btn-ya-plain" href="{{ telegram.url }}" target="_blank" rel="noopener">Открыть бота</a>
+    <button class="btn btn-secondary" type="submit">Проверить подключение</button></form>
+  {% endif %}
 </div>
 {% endblock %}

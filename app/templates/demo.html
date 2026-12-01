@@ -22,11 +22,10 @@
   .nums { display:flex; flex-wrap:wrap; gap:8px 28px; } .nums b { display:block; font-size:22px; }
   td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
 </style>
-<p><a href="/plan/{{ p.id }}">← План</a></p>
-<h1>Корректировки на демо-данных</h1>
+{% set tab = "demo" %}{% include "_campaign_head.html" %}
 <div class="card"><p class="warn"><b>Демо.</b> Цифры придуманы сервисом, реклама не показывалась. Правки меняют только демо-копию плана, в Директ ничего не уходит.</p>
 {% if ready %}<form method="post" action="/plan/{{ p.id }}/demo">
-  {% for k, v in scenarios.items() %}<label><input type="radio" name="scenario" value="{{ k }}" style="width:auto"{% if k == (demo.scenario if demo else "busy") %} checked{% endif %}> {{ v }}</label><br>{% endfor %}
+  {% for k, v in scenarios.items() %}<label><input type="radio" name="scenario" value="{{ k }}"{% if k == (demo.scenario if demo else "busy") %} checked{% endif %}> {{ v }}</label><br>{% endfor %}
   {% if demo %}<p class="muted">Новые данные сотрут журнал правок этого демо.</p>{% endif %}
   <button class="btn btn-secondary" type="submit">{{ "Сформировать заново" if demo else "Сформировать тестовые данные" }}</button>
 </form>{% else %}<p class="muted">Запросы изменились после создания плана. Чтобы построить новое демо, создайте новый план.</p>{% endif %}</div>
