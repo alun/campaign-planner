@@ -44,12 +44,12 @@ def outdated(b: Business) -> str | None:
     return "profile" if kw.get("profile_text") and kw["profile_text"] != profile.as_text({"city": "", **prof}) else None
 
 
-def own(request: Request, business_id: int) -> Business | None:
+def own(request: Request, business_id: str) -> Business | None:
     user = current_user(request)
-    if not user:
+    if not user or not business_id.isalnum():
         return None
     with get_session() as s:
-        return s.scalar(select(Business).where(Business.id == business_id, Business.user_id == user.id))
+        return s.scalar(select(Business).where(Business.public_id == business_id, Business.user_id == user.id))
 
 
 def _save(business_id: int, **values) -> None:
@@ -106,7 +106,7 @@ async def create(request: Request, tasks: BackgroundTasks):
         s.add(b)
         s.commit()
     tasks.add_task(_profile_task, b.id, url)
-    return RedirectResponse(f"/business/{b.id}", status_code=303)
+    return RedirectResponse(f"/business/{b.public_id}", status_code=303)
 
 
 @router.get("/business/new")
@@ -118,7 +118,7 @@ def new(request: Request):
 
 
 @router.get("/business/{business_id}")
-def show(request: Request, business_id: int):
+def show(request: Request, business_id: str):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
@@ -128,7 +128,7 @@ def show(request: Request, business_id: int):
 
 
 @router.post("/business/{business_id}/scan")
-def scan(request: Request, business_id: int, tasks: BackgroundTasks):
+def scan(request: Request, business_id: str, tasks: BackgroundTasks):
     """Повторить чтение сайта, если оно не удалось. Готовое описание не перезаписываем."""
     b = own(request, business_id)
     if not b:
@@ -136,16 +136,16 @@ def scan(request: Request, business_id: int, tasks: BackgroundTasks):
     if not b.profile and not b.state.endswith("_running"):
         _save(b.id, state="profile_running", error=None)
         tasks.add_task(_profile_task, b.id, b.url)
-    return RedirectResponse(f"/business/{b.id}", status_code=303)
+    return RedirectResponse(f"/business/{b.public_id}", status_code=303)
 
 
 @router.post("/business/{business_id}/profile")
-async def confirm(request: Request, business_id: int, tasks: BackgroundTasks):
+async def confirm(request: Request, business_id: str, tasks: BackgroundTasks):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
     if b.state.endswith("_running"):
-        return RedirectResponse(f"/business/{b.id}", status_code=303)
+        return RedirectResponse(f"/business/{b.public_id}", status_code=303)
     form = await read_form(request)
     prof = profile.from_form(form, b.profile or {})
     error = None
@@ -157,11 +157,11 @@ async def confirm(request: Request, business_id: int, tasks: BackgroundTasks):
     error = _problem(prof) or error
     if error:
         _save(b.id, profile=prof, state="profile_ready", error=error)
-        return RedirectResponse(f"/business/{b.id}", status_code=303)
+        return RedirectResponse(f"/business/{b.public_id}", status_code=303)
     b.profile = prof
     if (form.get("next") or [""])[0] == "save":
         _save(b.id, profile=prof, state=settled(b), error=None)
-        return RedirectResponse(f"/business/{b.id}?saved=1", status_code=303)
+        return RedirectResponse(f"/business/{b.public_id}?saved=1", status_code=303)
     return _collect(b, tasks)
 
 
@@ -175,24 +175,24 @@ def _collect(b: Business, tasks: BackgroundTasks) -> RedirectResponse:
     """Прежние запросы остаются, пока не готовы новые: сбой Вордстата их не сотрёт."""
     _save(b.id, profile=b.profile, state="keywords_running", error=None)
     tasks.add_task(_keywords_task, b.id, b.profile, b.keywords, settled(b))
-    return RedirectResponse(f"/business/{b.id}/keywords", status_code=303)
+    return RedirectResponse(f"/business/{b.public_id}/keywords", status_code=303)
 
 
 @router.post("/business/{business_id}/collect")
-def collect(request: Request, business_id: int, tasks: BackgroundTasks):
+def collect(request: Request, business_id: str, tasks: BackgroundTasks):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
     if b.state.endswith("_running"):
-        return RedirectResponse(f"/business/{b.id}/keywords", status_code=303)
+        return RedirectResponse(f"/business/{b.public_id}/keywords", status_code=303)
     if why := _problem(b.profile or profile.empty()):
         _save(b.id, state="profile_ready", error=why)
-        return RedirectResponse(f"/business/{b.id}", status_code=303)
+        return RedirectResponse(f"/business/{b.public_id}", status_code=303)
     return _collect(b, tasks)
 
 
 @router.get("/business/{business_id}/keywords")
-def show_keywords(request: Request, business_id: int):
+def show_keywords(request: Request, business_id: str):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
@@ -200,7 +200,7 @@ def show_keywords(request: Request, business_id: int):
 
 
 @router.post("/business/{business_id}/keywords")
-async def save_keywords(request: Request, business_id: int):
+async def save_keywords(request: Request, business_id: str):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
@@ -209,4 +209,4 @@ async def save_keywords(request: Request, business_id: int):
             _save(b.id, keywords=keywords.from_form(await read_form(request), b.keywords), error=None)
         except UserError as e:
             return error_page(request, "Фразы не сохранены", str(e))
-    return RedirectResponse(f"/business/{b.id}/keywords?saved=1", status_code=303)
+    return RedirectResponse(f"/business/{b.public_id}/keywords?saved=1", status_code=303)

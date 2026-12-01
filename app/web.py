@@ -35,7 +35,7 @@ def current_business(request: Request, user: User) -> Business | None:
     with get_session() as s:
         found = s.scalars(select(Business).where(Business.user_id == user.id).order_by(Business.id.desc())).all()
     chosen = request.session.get("business_id")
-    return next((b for b in found if b.id == chosen), found[0] if found else None)
+    return next((b for b in found if b.public_id == chosen), found[0] if found else None)
 
 
 def _section(path: str) -> str:
@@ -52,7 +52,7 @@ def _section(path: str) -> str:
 
 def _nav(request: Request, user: User, b: Business | None) -> dict:
     if b:
-        request.session["business_id"] = b.id
+        request.session["business_id"] = b.public_id
     b = b or current_business(request, user)
     with get_session() as s:
         sites = s.scalars(select(Business).where(Business.user_id == user.id).order_by(Business.id.desc())).all()

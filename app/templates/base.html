@@ -93,15 +93,15 @@
   <div class="drawer" id="drawer">
   {% if nav.b %}
   <details class="sites"><summary>{{ icon("site") }}<span>{{ nav.b.url|site }}</span></summary>
-    {% for x in nav.sites if x.id != nav.b.id %}<a href="/business/{{ x.id }}">{{ x.url|site }} <span class="muted">{{ x.created_at.strftime("%d.%m") }}</span></a>{% endfor %}
+    {% for x in nav.sites if x.id != nav.b.id %}<a href="/business/{{ x.public_id }}">{{ x.url|site }} <span class="muted">{{ x.created_at.strftime("%d.%m") }}</span></a>{% endfor %}
     <a class="add" href="/business/new">{{ icon("plus") }}Добавить сайт</a></details>
   {% else %}<a class="btn btn-secondary" href="/business/new">{{ icon("plus") }}Добавить сайт</a>{% endif %}
   <nav class="menu" aria-label="Разделы">
   {% if nav.b %}
     {% set st = nav.b.state %}
-    {{ link("business", "/business/%d"|format(nav.b.id), "Бизнес", "читаем сайт…" if st == "profile_running" else "проверьте описание" if st == "profile_ready" else "описание готово", st == "profile_ready") }}
-    {{ link("keywords", "/business/%d/keywords"|format(nav.b.id), "Поисковые запросы", "подбираем…" if st == "keywords_running" else "запросов: %d"|format(nav.phrases) if nav.phrases else "ещё не подобраны") }}
-    {{ link("campaigns", "/business/%d/campaigns"|format(nav.b.id), "Кампании", "кампаний: %d"|format(nav.plans) if nav.plans else "ещё нет") }}
+    {{ link("business", "/business/%s"|format(nav.b.public_id), "Бизнес", "читаем сайт…" if st == "profile_running" else "проверьте описание" if st == "profile_ready" else "описание готово", st == "profile_ready") }}
+    {{ link("keywords", "/business/%s/keywords"|format(nav.b.public_id), "Поисковые запросы", "подбираем…" if st == "keywords_running" else "запросов: %d"|format(nav.phrases) if nav.phrases else "ещё не подобраны") }}
+    {{ link("campaigns", "/business/%s/campaigns"|format(nav.b.public_id), "Кампании", "кампаний: %d"|format(nav.plans) if nav.plans else "ещё нет") }}
   {% else %}
     <span class="off">{{ icon("business") }}Бизнес</span><span class="off">{{ icon("keywords") }}Поисковые запросы</span><span class="off">{{ icon("campaigns") }}Кампании</span>
   {% endif %}

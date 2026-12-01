@@ -12,6 +12,7 @@ dependencies = [
     "cryptography>=44",
     "itsdangerous>=2.2",
     "jinja2>=3.1",
+    "alembic>=1.16",
 ]
 
 [dependency-groups]
@@ -22,3 +23,7 @@ pythonpath = ["."]
 
 [tool.uv]
 package = false
+
+[tool.alembic]
+script_location = "%(here)s/app/migrations"
+prepend_sys_path = ["."]

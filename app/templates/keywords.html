@@ -12,17 +12,17 @@
 <script>setTimeout(() => location.reload(), 4000)</script>
 {% else %}
 {% if b.error and b.state != "profile_ready" %}<div class="card"><p class="warn">{{ b.error }}</p>
-  <form method="post" action="/business/{{ b.id }}/collect" class="actions"><button class="btn btn-ya-plain" type="submit">Попробовать ещё раз</button>
-    <a href="/business/{{ b.id }}">Открыть описание бизнеса</a></form></div>
+  <form method="post" action="/business/{{ b.public_id }}/collect" class="actions"><button class="btn btn-ya-plain" type="submit">Попробовать ещё раз</button>
+    <a href="/business/{{ b.public_id }}">Открыть описание бизнеса</a></form></div>
 {% elif request.query_params.get("saved") %}<div class="card"><p class="ok">✓ Запросы сохранены.</p></div>{% endif %}
 {% if b.state == "profile_ready" %}
 <div class="card"><h2>Сначала проверьте описание бизнеса</h2>
   <p>Запросы подбираются по услугам и городам из него.</p>
-  <a class="btn btn-ya-plain" href="/business/{{ b.id }}">Проверить описание</a></div>
+  <a class="btn btn-ya-plain" href="/business/{{ b.public_id }}">Проверить описание</a></div>
 {% elif not kw and not b.error %}
 <div class="card"><h2>Запросы ещё не подобраны</h2>
   <p class="muted">Найдём запросы в Вордстате по вашему описанию. Это около минуты.</p>
-  <form method="post" action="/business/{{ b.id }}/collect"><button class="btn btn-ya-plain" type="submit">Подобрать запросы</button></form></div>
+  <form method="post" action="/business/{{ b.public_id }}/collect"><button class="btn btn-ya-plain" type="submit">Подобрать запросы</button></form></div>
 {% elif outdated %}
 <div class="card">
   {% if outdated == "city" %}<p class="warn">В описании теперь «{{ b.profile.city }}», а запросы подобраны для «{{ kw.city }}». Пока не подберёте заново, новую кампанию составить нельзя.</p>
@@ -33,7 +33,7 @@
 <div class="card">
   <p class="muted">Проверено запросов: {{ kw.collected }}. Регион:
     {{ kw.city if kw.region_ids else "не указан" }}</p>
-  {% if not kw.region_ids %}<p class="warn">Город не указан, поэтому план составить нельзя. Укажите города в <a href="/business/{{ b.id }}">описании</a> и подберите запросы заново.</p>{% endif %}
+  {% if not kw.region_ids %}<p class="warn">Город не указан, поэтому план составить нельзя. Укажите города в <a href="/business/{{ b.public_id }}">описании</a> и подберите запросы заново.</p>{% endif %}
   {% if kw.stat_ids and kw.stat_ids != kw.region_ids %}<p class="muted">В Вордстате нет части этих городов, поэтому «Ищут в месяц» посчитано по ближайшей территории, которая там есть. Рекламу покажем только в указанных городах.</p>{% endif %}
   {% for g in kw.groups %}
   <h3>{{ g.name }} <span class="muted">{{ g.phrases|length }}</span></h3>
@@ -49,7 +49,7 @@
 {% if b.state == "keywords_ready" %}
 <div class="card">
   <details><summary>{{ icon("edit") }} <b>Изменить запросы</b></summary>
-  <form method="post" action="/business/{{ b.id }}/keywords">
+  <form method="post" action="/business/{{ b.public_id }}/keywords">
     {% for g in kw.groups %}<label class="field">{{ g.name }}, каждый запрос с новой строки
       <textarea name="g{{ loop.index0 }}" rows="{{ g.phrases|length + 1 }}">{% for p in g.phrases %}{{ p.phrase }}
 {% endfor %}</textarea></label>{% endfor %}
@@ -58,8 +58,8 @@
   </form></details>
 </div>
 <div class="actions">
-  <a class="btn btn-ya-plain" href="/business/{{ b.id }}/campaigns#new">Дальше: кампания</a>
-  <form method="post" action="/business/{{ b.id }}/collect" onsubmit="return confirm('Подобрать запросы заново? Ваши правки заменятся.')"><button class="btn btn-secondary" type="submit">Подобрать заново</button></form>
+  <a class="btn btn-ya-plain" href="/business/{{ b.public_id }}/campaigns#new">Дальше: кампания</a>
+  <form method="post" action="/business/{{ b.public_id }}/collect" onsubmit="return confirm('Подобрать запросы заново? Ваши правки заменятся.')"><button class="btn btn-secondary" type="submit">Подобрать заново</button></form>
 </div>
 {% endif %}
 {% endif %}

@@ -11,10 +11,10 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
 from app import direct, forecast, telegram, yandex
-from app.business import own, read_form
+from app.business import read_form
 from app.config import settings
 from app.crypto import decrypt
-from app.db import AdAccount, Draft, Event, Plan, get_session
+from app.db import AdAccount, Business, Draft, Event, Plan, get_session
 from app.errors import UserError
 from app.plan import _account, _draft, _find
 from app.web import current_user, error_page, render
@@ -88,21 +88,20 @@ async def lower(token: str, d: Draft, approved: int, budget: int) -> str:
     return f"{approved} ₽ → {budget} ₽"
 
 
-def _open(request: Request, plan_id: int) -> tuple[Plan, Draft, AdAccount] | None:
+def _open(request: Request, plan_id: str) -> tuple[Plan, Business, Draft, AdAccount] | None:
     found = _find(request, plan_id)
-    d = _draft(plan_id) if found else None
+    d = _draft(found[0].id) if found else None
     acc = _account(found[1]) if found else None
     ok = d and d.state == "saved" and d.campaign_id and acc and acc.external_id == d.account_id
-    return (found[0], d, acc) if ok else None
+    return (*found, d, acc) if ok else None
 
 
 @router.get("/plan/{plan_id}/campaign")
-async def show(request: Request, plan_id: int):
+async def show(request: Request, plan_id: str):
     found = _open(request, plan_id)
     if not found:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
-    p, d, acc = found
-    b = own(request, p.business_id)
+    p, b, d, acc = found
     token, ctx, events = decrypt(acc.access_token_enc), {}, _events(d.id)
     try:
         c = await direct.status(token, d.campaign_id)
@@ -116,11 +115,11 @@ async def show(request: Request, plan_id: int):
 
 
 @router.post("/plan/{plan_id}/campaign/{action}")
-async def act(request: Request, plan_id: int, action: str, tasks: BackgroundTasks):
+async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTasks):
     found = _open(request, plan_id)
     if not found or action not in NAMES:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
-    p, d, acc = found
+    p, _, d, acc = found
     if action in ("moderate", "launch") and not settings.launch_enabled:
         return error_page(request, "Пока недоступно", "Модерация и запуск на этом сервере выключены.", status=403)
     form = await read_form(request)

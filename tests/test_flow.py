@@ -163,12 +163,12 @@ def test_full_flow(monkeypatch):
         assert "Маникюр — 2000 ₽" in page.text and "предположение" in page.text
         with get_session() as s:
             b = s.query(Business).filter_by(user_id=u.id).one()
-        page = c.post(f"/business/{b.id}/profile", data={"city": "Москва", "services": "Маникюр — 2000 ₽"})
+        page = c.post(f"/business/{b.public_id}/profile", data={"city": "Москва", "services": "Маникюр — 2000 ₽"})
         assert "маникюр цена" in page.text and "редкая" not in page.text and "курсы" in page.text
-        page = c.post(f"/business/{b.id}/keywords", data={"g0": "маникюр цена\nманикюр рядом", "minus": "курсы, маникюр"})
+        page = c.post(f"/business/{b.public_id}/keywords", data={"g0": "маникюр цена\nманикюр рядом", "minus": "курсы, маникюр"})
         assert "добавлен вами" in page.text
-        assert c.post(f"/business/{b.id}/plan", data={"budget": "100", "days": "7"}).status_code == 400
-        page = c.post(f"/business/{b.id}/plan", data={"budget": "10 000", "days": "7"})
+        assert c.post(f"/business/{b.public_id}/plan", data={"budget": "100", "days": "7"}).status_code == 400
+        page = c.post(f"/business/{b.public_id}/plan", data={"budget": "10 000", "days": "7"})
         assert "Маникюр за 2000 ₽" in page.text and "999" not in page.text and "Лучший" not in page.text
         assert "о другом бизнесе" not in page.text
         assert "Подключите кабинет" in page.text and "https://example.com/manicure" in page.text
@@ -179,10 +179,10 @@ def test_full_flow(monkeypatch):
         c.cookies.clear()
         _login(c, other.id)
         for path in ("", "/keywords", "/campaigns"):
-            page = c.get(f"/business/{b.id}{path}")
+            page = c.get(f"/business/{b.public_id}{path}")
             assert "маникюр цена" not in page.text and "example.com" not in page.text and page.url.path == "/business/new"
         for path in ("scan", "collect"):
-            c.post(f"/business/{b.id}/{path}")
+            c.post(f"/business/{b.public_id}/{path}")
         with get_session() as s:
             assert s.get(Business, b.id).state == "keywords_ready"
         assert "Новый заголовок" not in c.get(plan_url).text
@@ -390,8 +390,8 @@ def test_stopped_topic_gets_no_keywords(monkeypatch):
             s.add_all([b, ready])
             s.commit()
         _login(c, u.id)
-        assert "не разрешает рекламу" in c.post(f"/business/{b.id}/profile", data={"services": "Кальяны"}).text
-        page = c.post(f"/business/{ready.id}/plan", data={"budget": "10000", "days": "7"})
+        assert "не разрешает рекламу" in c.post(f"/business/{b.public_id}/profile", data={"services": "Кальяны"}).text
+        page = c.post(f"/business/{ready.public_id}/plan", data={"budget": "10000", "days": "7"})
         assert page.status_code == 400 and "пиво" in page.text
 
 
@@ -545,15 +545,15 @@ def test_region_is_required(monkeypatch):
             s.add_all([b, old])
             s.commit()
         _login(c, u.id)
-        send = lambda **kw: c.post(f"/business/{b.id}/profile", data={"services": "Роллы", **kw}).text  # noqa: E731
+        send = lambda **kw: c.post(f"/business/{b.public_id}/profile", data={"services": "Роллы", **kw}).text  # noqa: E731
         assert "Укажите города показа" in send(city=" , ")
         assert "что-то одно" in send(city="Москва", everywhere="yes")
         page = send(everywhere="yes")
         assert "Регион:\n    Вся Россия" in page
-        page = c.get(f"/business/{b.id}").text
+        page = c.get(f"/business/{b.public_id}").text
         assert "checked" in page and 'name="city" value=""' in page
-        assert "план составить нельзя" in c.get(f"/business/{old.id}/keywords").text
-        r = c.post(f"/business/{old.id}/plan", data={"budget": "10000", "days": "7"})
+        assert "план составить нельзя" in c.get(f"/business/{old.public_id}/keywords").text
+        r = c.post(f"/business/{old.public_id}/plan", data={"budget": "10000", "days": "7"})
         assert r.status_code == 400 and "не указан город" in r.text
 
 
@@ -589,7 +589,7 @@ def test_demand_warning_suggests_days(monkeypatch):
             s.add_all(plans)
             s.commit()
         _login(c, u.id)
-        short, ok, rich = (c.get(f"/plan/{p.id}").text for p in plans)
+        short, ok, rich = (c.get(f"/plan/{p.public_id}").text for p in plans)
     assert "10 дн.</b>" in short and "переходов, скорее всего, станет меньше" in short
     assert short.count("ненадёжно</span>") == 1
     assert "измените запросы" in ok and "не потратит" not in ok
@@ -621,7 +621,7 @@ def test_profile_edit_keeps_keywords(monkeypatch):
             with get_session() as s:
                 x = s.get(Business, b.id)
                 return x.state, x.keywords["groups"][0]["phrases"][0]["phrase"]
-        base = f"/business/{b.id}"
+        base = f"/business/{b.public_id}"
         send = lambda **kw: c.post(base + "/profile", data={"services": "Роллы", "city": "Москва", **kw})  # noqa: E731
         plan = lambda: c.post(base + "/plan", data={"budget": "10000", "days": "14"}, follow_redirects=False)  # noqa: E731
         r = send(next="save")
@@ -665,14 +665,14 @@ def test_interrupted_collect_and_failed_scan(monkeypatch):
         with get_session() as s:
             assert [s.get(Business, b.id).state for b in rows] == ["profile_confirmed", "keywords_ready"]
         _login(c, u.id)
-        assert "Прочитать сайт ещё раз" in c.get(f"/business/{empty.id}").text
-        assert "Роллы" in c.post(f"/business/{empty.id}/scan").text
-        c.post(f"/business/{rows[1].id}/scan")  # готовое описание не перезаписываем
+        assert "Прочитать сайт ещё раз" in c.get(f"/business/{empty.public_id}").text
+        assert "Роллы" in c.post(f"/business/{empty.public_id}/scan").text
+        c.post(f"/business/{rows[1].public_id}/scan")  # готовое описание не перезаписываем
         with get_session() as s:
             assert s.get(Business, rows[1].id).profile == prof()
         # меню помнит сайт, с которым работали
-        c.get(f"/business/{rows[0].id}")
-        assert c.get("/dashboard").url.path == f"/business/{rows[0].id}/keywords"
+        c.get(f"/business/{rows[0].public_id}")
+        assert c.get("/dashboard").url.path == f"/business/{rows[0].public_id}/keywords"
 
 
 def test_failed_plan_can_be_retried(monkeypatch):
@@ -696,7 +696,7 @@ def test_failed_plan_can_be_retried(monkeypatch):
             s.add(b)
             s.commit()
         _login(c, u.id)
-        page = c.post(f"/business/{b.id}/plan", data={"budget": "10000", "days": "14"})
+        page = c.post(f"/business/{b.public_id}/plan", data={"budget": "10000", "days": "14"})
         url = page.url.path
         assert "не отвечает" in page.text and "Попробовать ещё раз" in page.text
         assert "не отвечает" in c.post(url + "/retry").text and len(runs) == 2

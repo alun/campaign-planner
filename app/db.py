@@ -1,6 +1,9 @@
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -9,6 +12,10 @@ from app.config import settings
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def new_public_id() -> str:
+    return uuid.uuid4().hex
 
 
 if settings.database_url.startswith("sqlite:///"):
@@ -73,6 +80,8 @@ class Business(Base):
     __tablename__ = "businesses"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # в адресах страниц: по порядковому id видно, сколько записей в сервисе
+    public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_public_id)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     url: Mapped[str] = mapped_column(Text)
     # profile_running | profile_ready | profile_confirmed | keywords_running | keywords_ready
@@ -89,6 +98,7 @@ class Plan(Base):
     __tablename__ = "plans"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_public_id)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id"), index=True)
     state: Mapped[str] = mapped_column(String(32))  # running | ready
     error: Mapped[str | None] = mapped_column(Text)
@@ -153,7 +163,9 @@ class WordstatCache(Base):
 
 
 def init_db() -> None:
-    Base.metadata.create_all(engine)
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).parent / "migrations").replace("%", "%%"))
+    command.upgrade(cfg, "head")
 
 
 def get_session() -> Session:

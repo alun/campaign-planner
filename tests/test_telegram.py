@@ -72,20 +72,20 @@ def test_connect_and_notify(bot, monkeypatch):
         async def switch(*a):
             pass
         monkeypatch.setattr(direct, "switch", switch)
-        c.post(f"/plan/{p.id}/campaign/pause", follow_redirects=False)
+        c.post(f"/plan/{p.public_id}/campaign/pause", follow_redirects=False)
         assert bot["sent"][-1] == (42, "Кампания № 55. Пауза: кампания на паузе")
 
         async def broken(*a):
             raise UserError("Директ не ответил.")
         monkeypatch.setattr(direct, "switch", broken)
-        assert c.post(f"/plan/{p.id}/campaign/pause").status_code == 400
+        assert c.post(f"/plan/{p.public_id}/campaign/pause").status_code == 400
         assert "не получилось" in bot["sent"][-1][1]
 
         async def down(*a, **kw):
             raise UserError("Telegram не ответил.")
         monkeypatch.setattr(telegram, "call", down)
         monkeypatch.setattr(direct, "switch", switch)  # сбой Telegram не мешает паузе
-        assert c.post(f"/plan/{p.id}/campaign/pause", follow_redirects=False).status_code == 303
+        assert c.post(f"/plan/{p.public_id}/campaign/pause", follow_redirects=False).status_code == 303
         n = len(bot["sent"])
         c.post("/account/telegram/disconnect")
         with get_session() as s:

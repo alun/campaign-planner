@@ -169,7 +169,7 @@ def dashboard(request: Request):
     if not b:
         return RedirectResponse("/business/new", status_code=303)
     step = {"keywords_ready": "/campaigns", "keywords_running": "/keywords", "profile_confirmed": "/keywords"}.get(b.state, "")
-    return RedirectResponse(f"/business/{b.id}{step}", status_code=303)
+    return RedirectResponse(f"/business/{b.public_id}{step}", status_code=303)
 
 
 @app.get("/account", response_class=HTMLResponse)

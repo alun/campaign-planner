@@ -22,7 +22,7 @@
   {% if c and c.Status == "DRAFT" or ads and ads|selectattr("label", "equalto", "Черновик")|list %}
   <h3>Модерация</h3>
   <p>Директ проверит объявления. Сразу после отправки сервис поставит кампанию на паузу: <b>показы начнутся только после отдельного запуска</b>.</p>
-  {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.id }}/campaign/moderate">
+  {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/moderate">
     <label class="check"><input type="checkbox" name="sure" value="yes"> Отправить объявления на модерацию</label>
     <button class="btn btn-ya-plain" type="submit">Отправить на модерацию</button></form>
   {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
@@ -30,16 +30,16 @@
   {% if c and c.Status == "ACCEPTED" and c.State != "ON" %}
   <h3>Запуск</h3>
   <p>После запуска деньги в кабинете начнут тратиться, до {{ approved|money }} ₽ с НДС.</p>
-  {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.id }}/campaign/launch">
+  {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/launch">
     <label class="check"><input type="checkbox" name="sure" value="yes"> Запустить показы и тратить бюджет</label>
     <button class="btn btn-ya-plain" type="submit">Запустить</button></form>
   {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
   {% endif %}
   {% if not c or c.Status != "DRAFT" %}
-  <form method="post" action="/plan/{{ p.id }}/campaign/pause"><button class="btn btn-secondary" type="submit">Поставить на паузу</button></form>
+  <form method="post" action="/plan/{{ p.public_id }}/campaign/pause"><button class="btn btn-secondary" type="submit">Поставить на паузу</button></form>
   {% endif %}
   <details><summary>Снизить бюджет</summary>
-  <form method="post" action="/plan/{{ p.id }}/campaign/limit">
+  <form method="post" action="/plan/{{ p.public_id }}/campaign/limit">
     <label>Новая сумма с НДС, меньше {{ approved|money }} ₽<input name="budget" inputmode="numeric"></label>
     <button class="btn btn-secondary" type="submit">Снизить</button></form></details>
 </div>

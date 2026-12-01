@@ -28,11 +28,14 @@ def recover() -> None:
         s.commit()
 
 
-def _find(request: Request, plan_id: int) -> tuple[Plan, Business] | None:
+def _find(request: Request, plan_id: str) -> tuple[Plan, Business] | None:
+    user = current_user(request)
+    if not user or not plan_id.isalnum():
+        return None
     with get_session() as s:
-        p = s.get(Plan, plan_id)
-    b = own(request, p.business_id) if p else None
-    return (p, b) if b else None
+        found = s.execute(select(Plan, Business).join(Business, Plan.business_id == Business.id)
+                          .where(Plan.public_id == plan_id, Business.user_id == user.id)).first()
+    return (found[0], found[1]) if found else None
 
 
 def _account(b: Business) -> AdAccount | None:
@@ -109,7 +112,7 @@ async def _statuses(acc: AdAccount | None, drafts: list[Draft]) -> tuple[dict[in
 
 
 @router.get("/business/{business_id}/campaigns")
-async def campaigns(request: Request, business_id: int):
+async def campaigns(request: Request, business_id: str):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
@@ -124,12 +127,12 @@ async def campaigns(request: Request, business_id: int):
 
 
 @router.post("/business/{business_id}/plan")
-async def create(request: Request, business_id: int, tasks: BackgroundTasks):
+async def create(request: Request, business_id: str, tasks: BackgroundTasks):
     b = own(request, business_id)
     if not b:
         return RedirectResponse("/", status_code=303)
     if b.state != "keywords_ready":
-        return RedirectResponse(f"/business/{b.id}/campaigns", status_code=303)
+        return RedirectResponse(f"/business/{b.public_id}/campaigns", status_code=303)
     if why := _banned(b):
         return error_page(request, "Директ не примет такую рекламу", why)
     if why := _no_region(b):
@@ -150,17 +153,17 @@ async def create(request: Request, business_id: int, tasks: BackgroundTasks):
         s.add(p)
         s.commit()
     tasks.add_task(_task, p.id, b, budget, days)
-    return RedirectResponse(f"/plan/{p.id}", status_code=303)
+    return RedirectResponse(f"/plan/{p.public_id}", status_code=303)
 
 
 @router.post("/plan/{plan_id}/retry")
-def retry(request: Request, plan_id: int, tasks: BackgroundTasks):
+def retry(request: Request, plan_id: str, tasks: BackgroundTasks):
     """Повторить неудавшийся план с тем же бюджетом и сроком. Готовые объявления не переписываем."""
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
     p, b = found
-    back = RedirectResponse(f"/plan/{p.id}", status_code=303)
+    back = RedirectResponse(f"/plan/{p.public_id}", status_code=303)
     if p.ads or p.state != "ready":
         return back
     if b.state != "keywords_ready":
@@ -178,7 +181,7 @@ def retry(request: Request, plan_id: int, tasks: BackgroundTasks):
 
 
 @router.get("/plan/{plan_id}")
-def show(request: Request, plan_id: int):
+def show(request: Request, plan_id: str):
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
@@ -191,7 +194,7 @@ def show(request: Request, plan_id: int):
 
 
 @router.post("/plan/{plan_id}/ads")
-async def save_ads(request: Request, plan_id: int):
+async def save_ads(request: Request, plan_id: str):
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
@@ -205,7 +208,7 @@ async def save_ads(request: Request, plan_id: int):
         with get_session() as s:
             s.execute(update(Plan).where(Plan.id == p.id).values(ads={**p.ads, **new}))
             s.commit()
-    return RedirectResponse(f"/plan/{p.id}", status_code=303)
+    return RedirectResponse(f"/plan/{p.public_id}", status_code=303)
 
 
 async def _save_draft(d: Draft, token: str) -> None:
@@ -229,13 +232,13 @@ async def _counter(token: str, url: str) -> int | None:
 
 
 @router.post("/plan/{plan_id}/draft")
-async def save_draft(request: Request, plan_id: int, tasks: BackgroundTasks):
+async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
     p, b = found
     form = await read_form(request)
-    back = RedirectResponse(f"/plan/{p.id}", status_code=303)
+    back = RedirectResponse(f"/plan/{p.public_id}", status_code=303)
     acc, d = _account(b), _draft(p.id)
     if not acc:
         return error_page(request, "Кабинет не подключён", "Подключите его в настройках.")

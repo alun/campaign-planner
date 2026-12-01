@@ -2,7 +2,7 @@
 {% block content %}
 {% set tab = "plan" %}{% include "_campaign_head.html" %}
 {% if not running and not p.ads %}<div class="card"><p class="warn">{{ p.error or "Объявления не написаны." }}</p>
-  <form method="post" action="/plan/{{ p.id }}/retry"><button class="btn btn-ya-plain" type="submit">Попробовать ещё раз</button></form>
+  <form method="post" action="/plan/{{ p.public_id }}/retry"><button class="btn btn-ya-plain" type="submit">Попробовать ещё раз</button></form>
   <p class="muted">Бюджет и срок останутся прежними.</p></div>
 {% elif p.error %}<div class="card"><p class="warn">{{ p.error }}</p></div>{% endif %}
 {% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
@@ -22,7 +22,7 @@
     Объявление открывают в {{ f.ctr|string|replace(".", ",") }}% показов, платите только за переходы. Посчитано от {{ limit }} ₽, которые уйдут в Директ. Это прогноз Директа только для Поиска, а не обещание: реальная цена может отличаться в разы.</p>
   {% if f.level == "demand" %}<p class="warn">Столько денег поиск по этим запросам не потратит: спроса хватит примерно на {{ f.spend }} ₽ из {{ limit }} ₽.
     Остаток могут потратить сайты-партнёры Яндекса: прогноза по ним нет, переходы там обычно дешевле, но случайных больше.
-    {% if f.full_days <= max_days %}Вся сумма уйдёт на Поиске примерно за <b>{{ f.full_days }} дн.</b>: <a href="/business/{{ b.id }}/campaigns#new">составьте новый план</a> на такой срок.
+    {% if f.full_days <= max_days %}Вся сумма уйдёт на Поиске примерно за <b>{{ f.full_days }} дн.</b>: <a href="/business/{{ b.public_id }}/campaigns#new">составьте новый план</a> на такой срок.
     {% else %}Даже за {{ max_days }} дн. Поиск не потратит всю сумму: уменьшите бюджет.{% endif %} Ещё можно добавить запросы.</p>
   {% elif f.level == "few" %}<p class="warn">Переходов мало, чтобы судить о рекламе. Увеличьте бюджет или уберите самые дорогие запросы.</p>{% endif %}
   {% if f.phrases %}
@@ -34,7 +34,7 @@
   {% if f.asked > f.phrases|length %}<p class="muted">Прогноз есть по {{ f.phrases|length }} запросам из {{ f.asked }}: Директ считает не больше ста за раз, берём самые частые.</p>{% endif %}
   <p class="muted">Это прогноз верхнего места на весь месяц, до вашего бюджета. «Ненадёжно» — цена посчитана всего по одному-двум переходам.
     {% if f.level == "demand" %}Спроса и так не хватает: без дорогих запросов переходов, скорее всего, станет меньше.
-    {% else %}Чтобы убрать дорогие, <a href="/business/{{ b.id }}/keywords">измените запросы</a> и составьте новый план.{% endif %}</p>
+    {% else %}Чтобы убрать дорогие, <a href="/business/{{ b.public_id }}/keywords">измените запросы</a> и составьте новый план.{% endif %}</p>
   {% else %}<p class="muted">Цены по каждому запросу появятся в новом плане: в этом они не сохранились.</p>{% endif %}
   {% endif %}
 </div>
@@ -64,7 +64,7 @@
   {% if not p.ads.sitelinks %}<p class="muted">Быстрых ссылок нет: на сайте не нашлось хотя бы четырёх подходящих страниц или разделов. Их можно добавить ниже.</p>
   {% if p.ads.sitelinks_refused %}<details><summary>Какие ссылки отклонены</summary><ul>{% for x in p.ads.sitelinks_refused %}<li>{{ x }}</li>{% endfor %}</ul></details>{% endif %}{% endif %}
   {% if not d %}<details><summary>Изменить объявления</summary>
-  <form method="post" action="/plan/{{ p.id }}/ads">
+  <form method="post" action="/plan/{{ p.public_id }}/ads">
     {% for g in p.ads.groups %}{% set n = loop.index0 %}{% set items = variants(g) %}
     <h3>{{ g.name }}</h3>
     <label>Куда ведёт группа, если не на {{ b.url }}<input name="u{{ n }}" value="{{ g.url or "" }}"></label>
@@ -90,7 +90,7 @@
   {% else %}<p>Бюджет, срок, регион, места показа, запросы и объявления в кабинете совпали с планом.</p>{% endif %}
   <p>Где показываем: {{ "Поиск и сайты-партнёры Яндекса" if d.spec.networks is not defined or d.spec.networks else "только Поиск" }}{{ ", без Карт и товарной галереи" if d.spec.places else ". Карты и товарная галерея включены Директом по умолчанию" }}.</p>
   {% if not d.spec.counter %}<p class="warn">Не нашли ровно один счётчик Метрики для этого сайта, поэтому кампания без счётчика.</p>{% endif %}
-  <p><a class="btn btn-ya-plain" href="/plan/{{ p.id }}/campaign">Запуск и статус</a></p>
+  <p><a class="btn btn-ya-plain" href="/plan/{{ p.public_id }}/campaign">Запуск и статус</a></p>
   <p><a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Открыть Директ</a></p>
   {% elif d and d.state == "running" %}
   <p>Сохраняем… Обычно это меньше минуты. Страница обновится сама.</p>
@@ -100,7 +100,7 @@
   <p>Сейчас план хранится только у нас. Сервис создаст в вашем кабинете отдельную кампанию-черновик. <b>Реклама не запустится и на модерацию не уйдёт</b>: это отдельные шаги.</p>
   <p class="muted">Рекламу увидят в выбранных городах и те, кто интересуется этими местами из других регионов: так Директ работает с 31 августа 2026 года, выключить это нельзя.</p>
   <p class="muted">В Директ запишем {{ limit }} ₽ на {{ p.days }} дн.: это {{ p.budget }} ₽ минус НДС и запас 10%, чтобы не выйти за вашу сумму. Автопродление выключено.</p>
-  <form method="post" action="/plan/{{ p.id }}/draft">
+  <form method="post" action="/plan/{{ p.public_id }}/draft">
   {% if not d %}
   <label class="check"><input type="radio" name="networks" value="yes" checked> Поиск и сайты-партнёры Яндекса</label>
   <label class="check"><input type="radio" name="networks" value="no"> Только Поиск: показы тем, кто ищет вас прямо сейчас</label>

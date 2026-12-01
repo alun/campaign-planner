@@ -187,7 +187,7 @@ def test_draft_screen(monkeypatch):
             p = Plan(business_id=b.id, state="ready", budget=10000, days=14, ads=ADS, forecast={"cpc": 100, "level": "ok"})
             s.add(p)
             s.commit()
-        url = f"/plan/{p.id}"
+        url = f"/plan/{p.public_id}"
         _login(c, other.id)
         c.post(url + "/draft")
         assert not fake.calls
@@ -205,7 +205,7 @@ def test_draft_screen(monkeypatch):
             raise UserError(f"Директ не ответил. {direct.AGAIN}")
         with monkeypatch.context() as m:
             m.setattr(direct, "call", down)
-            page = c.get(f"/business/{b.id}/campaigns").text
+            page = c.get(f"/business/{b.public_id}/campaigns").text
             assert "состояние неизвестно" in page and "Составить план" in page and "не задвоится" not in page
         assert c.get("/account").status_code == 200
         c.post(url + "/draft")
@@ -309,7 +309,7 @@ def _saved(monkeypatch, uid):
         db.flush()
         db.add(Draft(plan_id=p.id, account_id=uid, state="saved", spec=s, campaign_id=fake.db["campaigns"][0]["Id"]))
         db.commit()
-        return fake, u.id, f"/plan/{p.id}/campaign"
+        return fake, u.id, f"/plan/{p.public_id}/campaign"
 
 
 def _allow(monkeypatch):
@@ -462,7 +462,7 @@ def test_merged_groups_reach_the_draft(monkeypatch):
             s.add_all([b, AdAccount(user_id=u.id, external_id="778", login="m", access_token_enc=encrypt("t"))])
             s.commit()
         _login(c, u.id)
-        page = c.post(f"/business/{b.id}/plan", data={"budget": "10000", "days": "14"})
+        page = c.post(f"/business/{b.public_id}/plan", data={"budget": "10000", "days": "14"})
         url = page.url.path
         assert "Часть групп объединена" in page.text and "2000 ₽" in page.text and "Цены: длинно" in page.text
         assert page.text.index("педикюр цена</td>") < page.text.index("маникюр цена</td>")

@@ -162,7 +162,7 @@ def _ready(b: Business, p: Plan) -> bool:
 
 
 @router.get("/plan/{plan_id}/demo")
-def show(request: Request, plan_id: int):
+def show(request: Request, plan_id: str):
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
@@ -179,7 +179,7 @@ def show(request: Request, plan_id: int):
 
 
 @router.post("/plan/{plan_id}/demo")
-async def create(request: Request, plan_id: int):
+async def create(request: Request, plan_id: str):
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
@@ -199,18 +199,19 @@ async def create(request: Request, plan_id: int):
         else:
             s.add(Demo(plan_id=p.id, version=1, **values))
         s.commit()
-    return RedirectResponse(f"/plan/{p.id}/demo", status_code=303)
+    return RedirectResponse(f"/plan/{p.public_id}/demo", status_code=303)
 
 
 @router.post("/plan/{plan_id}/demo/{action}")
-async def act(request: Request, plan_id: int, action: str):
+async def act(request: Request, plan_id: str, action: str):
     found = _find(request, plan_id)
     if not found or action not in ("apply", "undo"):
         return RedirectResponse("/", status_code=303)
+    p, _ = found
     form = await read_form(request)
     back = RedirectResponse(f"/plan/{plan_id}/demo", status_code=303)
     with get_session() as s:
-        d = s.scalar(select(Demo).where(Demo.plan_id == plan_id).with_for_update())
+        d = s.scalar(select(Demo).where(Demo.plan_id == p.id).with_for_update())
         if not d:
             return back
         # владелец подтверждает то, что видел: если настройки с тех пор изменились, правку не применяем
