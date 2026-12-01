@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from math import ceil
 
 import httpx
 
@@ -10,6 +11,9 @@ from app.errors import UserError
 log = logging.getLogger("shoutout.forecast")
 URL = "https://api.direct.yandex.ru/live/v4/json/"
 MAX_PHRASES = 100  # в одном прогнозе
+MAX_DAYS = 90
+ENOUGH = 0.9  # если Поиск потратит меньше этой доли суммы, спроса не хватает
+FEW_CLICKS = 2  # при стольких переходах в месяц цена запроса ненадёжна
 MIN_PER_DAY = 300  # ₽, MinDailyBudgetForPeriod из справочника Currencies
 
 
@@ -64,12 +68,13 @@ async def request(token: str, phrases: list[str], regions: list[str]) -> dict:
 def estimate(monthly: dict, limit: int, days: int) -> dict:
     """Сколько показов и кликов даст сумма, которая уйдёт в Директ, и хватит ли спроса, чтобы её потратить."""
     if not monthly["clicks"] or not monthly["cost"]:
-        return {"clicks": 0, "cpc": 0, "spend": 0, "shows": 0, "ctr": 0, "level": "nodata"}
+        return {"clicks": 0, "cpc": 0, "spend": 0, "shows": 0, "ctr": 0, "full_days": None, "level": "nodata"}
     cpc = monthly["cost"] / monthly["clicks"]
     by_demand, by_budget = monthly["clicks"] * days / 30, limit / cpc
     clicks = min(by_demand, by_budget)
-    level = "demand" if clicks * cpc < 0.7 * limit else "few" if clicks < 20 else "ok"
+    level = "demand" if clicks * cpc < ENOUGH * limit else "few" if clicks < 20 else "ok"
     return {"clicks": round(clicks), "cpc": round(cpc), "spend": round(clicks * cpc), "level": level,
+            "full_days": ceil(30 * limit / monthly["cost"]),  # за сколько дней Поиск потратит всю сумму
             "shows": round(monthly["shows"] * clicks / monthly["clicks"]),
             "ctr": round(100 * monthly["clicks"] / monthly["shows"], 1) if monthly["shows"] else 0}
 

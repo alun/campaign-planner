@@ -112,7 +112,7 @@ async def create(request: Request, business_id: int, tasks: BackgroundTasks):
         return error_page(request, "Не поняли сумму или срок", "Введите целые числа: сумму в рублях и число дней.")
     # минимум Директа относится к сумме без НДС и без запаса
     least = -(-forecast.MIN_PER_DAY * max(days, 7) * direct.VAT // direct.RESERVE)
-    if not 7 <= days <= 90 or budget > 1_000_000 or direct.limit(budget) < forecast.MIN_PER_DAY * days:
+    if not 7 <= days <= forecast.MAX_DAYS or budget > 1_000_000 or direct.limit(budget) < forecast.MIN_PER_DAY * days:
         return error_page(request, "Такой бюджет Директ не примет",
                           f"Срок — от 7 до 90 дней, бюджет — не меньше {least:.0f} ₽ для {max(days, 7)} дней "
                           "(с НДС и запасом) и не больше 1 000 000 ₽.")
@@ -131,6 +131,7 @@ def show(request: Request, plan_id: int):
         return RedirectResponse("/", status_code=303)
     p, b = found
     return render(request, "plan.html", user=current_user(request), p=p, b=b, f=forecast.view(p.forecast, direct.limit(p.budget), p.days),
+                  max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 

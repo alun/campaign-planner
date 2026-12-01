@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app import web
 from app import ads, forecast, keywords, llm, profile, regions, site, topics, wordstat
 from app.config import settings
-from app.db import Business, User, get_session
+from app.db import Business, Plan, User, get_session
 from app.errors import UserError
 from app.main import app
 
@@ -558,3 +558,31 @@ def test_refused_sitelinks_are_explained(monkeypatch):
     good, refused = asyncio.run(ads._links(raw, pages, "", [], set()))
     assert good == [] and [x.split(":")[0] for x in refused] == ["Цены", "Нет", "Ещё"]
     assert "не открылись" in refused[0]
+
+
+def test_demand_warning_suggests_days(monkeypatch):
+    # цифры плана 7: 40 000 ₽ на 7 дней, в Директ уходит 29 508 ₽
+    monthly = {"shows": 1803, "clicks": 90, "cost": 95201.06}
+    f = forecast.estimate(monthly, 29508, 7)
+    assert (f["level"], f["full_days"], f["spend"]) == ("demand", 10, 22214)
+    assert forecast.estimate(monthly, 29508, 10)["level"] == "ok"
+    assert forecast.estimate(monthly, 900000, 90)["full_days"] > forecast.MAX_DAYS
+    phrases = [{"phrase": "дорогой", "shows": 9, "clicks": 2, "cpc": 1612}, {"phrase": "обычный", "shows": 9, "clicks": 8, "cpc": 1500}]
+    with TestClient(app) as c:
+        with get_session() as s:
+            u = User(yandex_id="f1", login="f")
+            s.add(u)
+            s.flush()
+            b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", profile=prof(), keywords={})
+            s.add(b)
+            s.flush()
+            plans = [Plan(business_id=b.id, state="ready", budget=n, days=d, forecast={"monthly": {**monthly, "phrases": phrases}})
+                     for n, d in ((40000, 7), (40000, 14), (1000000, 90))]
+            s.add_all(plans)
+            s.commit()
+        _login(c, u.id)
+        short, ok, rich = (c.get(f"/plan/{p.id}").text for p in plans)
+    assert "10 дн.</b>" in short and "переходов, скорее всего, станет меньше" in short
+    assert short.count("ненадёжно</span>") == 1
+    assert "измените запросы" in ok and "не потратит" not in ok
+    assert "Даже за 90 дн." in rich
