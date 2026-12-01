@@ -5,7 +5,9 @@ spec:
   replicas: 1
   selector: {matchLabels: {app: web}}
   template:
-    metadata: {labels: {app: web}}
+    metadata:
+      labels: {app: web}
+      annotations: {shoutout/secrets: "SECRETS_HASH"}  # хеш: новые секреты пересоздают под
     spec:
       imagePullSecrets: [{name: regcred}]
       containers:

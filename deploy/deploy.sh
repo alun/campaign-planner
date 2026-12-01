@@ -50,7 +50,13 @@ k -n $NS create secret generic shoutout-secrets --dry-run=client -o yaml \
   | k apply -f -
 
 k apply -f deploy/k8s/postgres.yaml
-sed "s|IMAGE|$IMAGE|" deploy/k8s/app.yaml | k apply -f -
-k -n $NS rollout restart deploy/web >/dev/null
+# Зачем хеш секретов в аннотации пода (сами секреты туда не попадают):
+# - под читает секреты из переменных окружения только при старте, поэтому после их смены его нужно пересоздать;
+# - Kubernetes пересоздаёт под, только если изменился его шаблон. Новый образ шаблон меняет, а новое значение
+#   в shoutout-secrets нет: в шаблоне только ссылка на него. Хеш меняется вместе с секретами.
+# Не добавлять сюда rollout restart: после apply с новым образом он запускает вторую раскатку, стартуют два новых пода
+# и оба одновременно применяют миграции (так было при выкладке f942914).
+SECRETS_HASH=$(k -n $NS get secret shoutout-secrets -o json | jq -cS .data | shasum -a 256 | cut -c1-16)
+sed "s|IMAGE|$IMAGE|; s|SECRETS_HASH|$SECRETS_HASH|" deploy/k8s/app.yaml | k apply -f -
 k -n $NS rollout status deploy/web --timeout=180s
 echo "Готово: https://shoutout.katlex.com ($IMAGE)"
