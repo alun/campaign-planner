@@ -11,7 +11,11 @@ set -a; . ./.env; set +a
 if [ "${LLM_VIA_CLUSTER_PROXY:-}" = 1 ]; then
   # Тестовый LiteLLM в кластере: подписка личная, поэтому только со списком логинов
   if [ -z "${ALLOWED_LOGINS:-}" ]; then
-    echo "LLM_VIA_CLUSTER_PROXY требует ALLOWED_LOGINS: иначе подпиской сможет пользоваться любой." >&2; exit 1
+    if [ "${LLM_OPEN_ACCESS:-}" != 1 ]; then
+      echo "LLM_VIA_CLUSTER_PROXY требует ALLOWED_LOGINS: иначе подпиской сможет пользоваться любой." >&2
+      echo "Открыть вход всем на подписке — LLM_OPEN_ACCESS=1." >&2; exit 1
+    fi
+    echo "ВНИМАНИЕ: вход открыт всем, модель — на личной подписке (LLM_OPEN_ACCESS=1)." >&2
   fi
   LLM_BASE_URL=http://litellm:4000/v1
   OPENAI_API_KEY=$(k -n $NS get secret litellm-secrets -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)
