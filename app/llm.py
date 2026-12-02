@@ -1,5 +1,6 @@
 """Языковая модель: OpenAI Responses API со строгой JSON-схемой. Модель задаётся в LLM_MODEL."""
 
+import base64
 import json
 import logging
 import time
@@ -80,3 +81,27 @@ async def ask(prompt_name: str, user: str, schema: dict, model: str | None = Non
     log.info("llm %s %s %.1fs in=%s out=%s", body["model"], prompt_name, result.seconds,
              result.input_tokens, result.output_tokens)
     return result
+
+
+async def image(prompt_text: str, size: str) -> bytes:
+    """Картинка через инструмент image_generation того же Responses API. PNG в байтах."""
+    if not settings.openai_api_key:
+        raise UserError("Не подключена языковая модель. Администратору сервиса нужно задать OPENAI_API_KEY.")
+    body = {"model": settings.image_model or settings.llm_model, "input": prompt_text, "store": False,
+            "tools": [{"type": "image_generation", "size": size}]}
+    started = time.monotonic()
+    try:
+        async with httpx.AsyncClient(timeout=300) as client:
+            resp = await client.post(f"{settings.llm_base_url}/responses", json=body,
+                                     headers={"Authorization": f"Bearer {settings.openai_api_key}"})
+    except httpx.HTTPError as e:
+        log.warning("image request failed: %s", type(e).__name__)
+        raise UserError("Модель не отвечает. Попробуйте нарисовать ещё раз.")
+    if resp.status_code != 200:
+        log.warning("image http %s: %s", resp.status_code, resp.text[:300])
+        raise UserError("Модель вернула ошибку. Попробуйте нарисовать ещё раз.")
+    found = [o.get("result") for o in resp.json().get("output", []) if o.get("type") == "image_generation_call" and o.get("result")]
+    if not found:
+        raise UserError("Модель не нарисовала картинку: возможно, сюжет не прошёл её правила. Нарисуйте заново.")
+    log.info("image %s %.1fs", body["model"], time.monotonic() - started)
+    return base64.b64decode(found[0])

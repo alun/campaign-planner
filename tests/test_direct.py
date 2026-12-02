@@ -41,6 +41,9 @@ class Fake:
         return result
 
     def add(self, service, params):
+        if service == "adimages":  # одинаковый файл — тот же номер
+            import hashlib
+            return {"AddResults": [{"AdImageHash": hashlib.md5(x["ImageData"].encode()).hexdigest()[:22]} for x in params["AdImages"]]}
         out = []
         for x in params[self.KEYS[service]]:
             x = {"Id": next(self.next), **x}
@@ -73,8 +76,8 @@ class Fake:
             rows = [x for x in rows if x["AdGroupId"] in crit["AdGroupIds"]]
         if "Ids" in crit:
             rows = [x for x in rows if x["Id"] in crit["Ids"]]
-        if service == "ads":  # в ответе уточнения приходят объектами AdExtensions
-            rows = [{**x, "ResponsiveAd": {**x["ResponsiveAd"], "AdExtensions": [
+        if service == "ads":  # в ответе уточнения приходят объектами AdExtensions, картинки — в AdImages
+            rows = [{**x, "ResponsiveAd": {**x["ResponsiveAd"], "AdImages": [{"AdImageHash": h} for h in x["ResponsiveAd"].get("AdImageHashes", [])] or None, "AdExtensions": [
                 {"AdExtensionId": i, "Type": "CALLOUT"} for i in x["ResponsiveAd"].get("AdExtensionIds", [])]}} for x in rows]
         return {self.KEYS[service]: list(rows)}
 

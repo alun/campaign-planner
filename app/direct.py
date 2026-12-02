@@ -3,6 +3,7 @@
 Каждый шаг сначала ищет уже созданное, поэтому повтор после сбоя не создаёт дубль.
 """
 
+import base64
 import logging
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -188,6 +189,8 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
     href, extra = g.get("url") or s["url"], {"AdExtensionIds": callouts} if callouts else {}
     if links:
         extra["SitelinkSetId"] = links
+    if s.get("image_hashes"):
+        extra["AdImageHashes"] = s["image_hashes"]
     # один заголовок и один текст: Директу нечего комбинировать, показывается то, что утвердил владелец
     missing = [{"AdGroupId": gid, "ResponsiveAd": {"Titles": [a["title"]], "Texts": [a["text"]], "Href": href, **extra}}
                for a in variants(g) if (a["title"], a["text"], href.rstrip("/")) not in have_ads]
@@ -197,7 +200,7 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
 
 async def _ads(token: str, crit: dict) -> list[dict]:
     found = await items(token, "ads", "Ads", {"SelectionCriteria": crit, "FieldNames": ["Id", "AdGroupId", "State"],
-                                              "ResponsiveAdFieldNames": ["Titles", "Texts", "Href", "AdExtensions", "SitelinkSetId"]})
+                                              "ResponsiveAdFieldNames": ["Titles", "Texts", "Href", "AdExtensions", "SitelinkSetId", "AdImages"]})
     if any(not a.get("ResponsiveAd") for a in found):
         raise UserError("Директ не показал содержание объявлений.")
     return found
@@ -215,13 +218,34 @@ async def find(token: str, name: str) -> dict | None:
     return next((c for c in found if c["Name"] == name), None)
 
 
-async def save(token: str, s: dict, on_campaign) -> list[str]:
-    """Создаёт недостающее и возвращает расхождения с утверждённой версией. on_campaign сохраняет номер сразу."""
+async def upload(token: str, images: list[tuple[str, bytes]]) -> list[str]:
+    """Картинки в кабинет. Одинаковый файл Директ хранит один раз, поэтому повтор после сбоя не плодит копий."""
+    hashes = []
+    for name, data in images:  # Директ советует не больше трёх за вызов; по одной проще понять, какая не прошла
+        r = (await call(token, "adimages", "add", {"AdImages": [{"ImageData": base64.b64encode(data).decode(), "Name": name[:255]}]}))
+        r = (r.get("AddResults") or [{}])[0]
+        if r.get("Errors") or not r.get("AdImageHash"):
+            raise UserError("Директ не принял картинку: " + "; ".join(e.get("Details") or e.get("Message") or "" for e in r.get("Errors") or [{}]) + ".")
+        hashes.append(r["AdImageHash"])
+    return hashes
+
+
+def image_hashes(ad: dict) -> set[str]:
+    return {x["AdImageHash"] if isinstance(x, dict) else x for x in ad["ResponsiveAd"].get("AdImages") or []}
+
+
+async def save(token: str, s: dict, on_campaign, images: list[tuple[str, bytes]] = (), on_images=None) -> list[str]:
+    """Создаёт недостающее и возвращает расхождения с утверждённой версией. on_campaign сохраняет номер сразу,
+    on_images — номера загруженных картинок: по ним потом сверяем объявления."""
     old = await find(token, s["name"])
     if old and old["Status"] != "DRAFT":
         raise UserError("Кампанию уже отправили на модерацию в кабинете Директа. Сервис её больше не меняет.")
     cid = old["Id"] if old else ids(await call(token, "campaigns", "add", {"Campaigns": [campaign(s)]}))[0]
     on_campaign(cid)
+    if images:
+        s = {**s, "image_hashes": await upload(token, list(images))}
+        if on_images:
+            on_images(s["image_hashes"])
     have = {g["Name"]: g["Id"] for g in await items(token, "adgroups", "AdGroups", {
         "SelectionCriteria": {"CampaignIds": [cid]}, "FieldNames": ["Id", "Name"]})}
     callouts = await _callouts(token, s["callouts"])
@@ -343,6 +367,8 @@ async def _check_ads(token: str, crit: dict, groups: list[dict], s: dict) -> lis
     sets = await _sitelinks(token, links) if links else [None]
     if any(a["ResponsiveAd"].get("SitelinkSetId") not in sets for a in found):
         out.append("быстрые ссылки")
+    if "image_hashes" in s and any(image_hashes(a) != set(s["image_hashes"]) for a in found):
+        out.append("картинки")
     return out
 
 

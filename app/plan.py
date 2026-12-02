@@ -8,10 +8,10 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, keywords, profile, topics, yandex
+from app import ads, direct, forecast, images, keywords, profile, topics, yandex
 from app.business import outdated, own, read_form
 from app.crypto import decrypt
-from app.db import AdAccount, Business, Draft, Plan, get_session
+from app.db import AdAccount, Business, Draft, Image, Plan, get_session
 from app.errors import UserError
 from app.web import current_user, error_page, render
 
@@ -189,7 +189,8 @@ def show(request: Request, plan_id: str):
     return render(request, "plan.html", user=current_user(request), p=p, b=b, f=forecast.view(p.forecast, direct.limit(p.budget), p.days),
                   stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
-                  d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES,
+                  d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES, pics=images.of_plan(p.id),
+                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN,
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
@@ -211,9 +212,19 @@ async def save_ads(request: Request, plan_id: str):
     return RedirectResponse(f"/plan/{p.public_id}", status_code=303)
 
 
+def _keep_hashes(draft_id: int, hashes: list[str]) -> None:
+    with get_session() as s:
+        d = s.scalar(select(Draft).where(Draft.id == draft_id).with_for_update())
+        d.spec = {**d.spec, "image_hashes": hashes}
+        s.commit()
+
+
 async def _save_draft(d: Draft, token: str) -> None:
     try:
-        wrong = await direct.save(token, d.spec, lambda cid: _set_draft(d.id, campaign_id=cid))
+        with get_session() as s:
+            chosen = list(s.scalars(select(Image).where(Image.id.in_(d.spec.get("images") or [])).order_by(Image.n)))
+        wrong = await direct.save(token, d.spec, lambda cid: _set_draft(d.id, campaign_id=cid),
+                                  images.files(chosen), lambda h: _keep_hashes(d.id, h))
         values = {"state": "saved", "error": None, "mismatches": wrong}
     except UserError as e:
         values = {"state": "failed", "error": str(e)}
@@ -262,9 +273,12 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
         except UserError as e:
             return error_page(request, "Черновик не сохранён", str(e))
         plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days}
-        d = Draft(plan_id=p.id, account_id=acc.external_id, state="running",
-                  spec=direct.spec(plan, b.url, b.keywords, secrets.token_hex(3), counter,
-                                   networks=(form.get("networks") or ["yes"])[0] != "no"))
+        pics = [i for i in images.of_plan(p.id) if i.chosen and i.state == "ready"]
+        if any(i.state == "running" for i in images.of_plan(p.id)):
+            return error_page(request, "Картинки ещё рисуются", "Дождитесь картинок или сохраните черновик, когда они будут готовы.")
+        spec = direct.spec(plan, b.url, b.keywords, secrets.token_hex(3), counter,
+                           networks=(form.get("networks") or ["yes"])[0] != "no")
+        d = Draft(plan_id=p.id, account_id=acc.external_id, state="running", spec={**spec, "images": [i.id for i in pics]})
         try:
             with get_session() as s:
                 s.add(d)

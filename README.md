@@ -36,6 +36,7 @@ uv run pytest -q                          # тесты, без внешних с
 | `DATABASE_URL` | PostgreSQL; пусто — SQLite в `./data` | — |
 | `WORDSTAT_API_KEY`, `WORDSTAT_FOLDER_ID` | Вордстат и поиск по открытым источникам (Yandex Cloud Search API) | `docs/wordstat-key.md` |
 | `OPENAI_API_KEY`, `LLM_MODEL`, `LLM_REASONING`, `LLM_BASE_URL` | Языковая модель; меняется без правки кода | `docs/prompts.md` |
+| `IMAGE_MODEL` | Необязательно: модель для картинок; пусто — `LLM_MODEL` | — |
 | `ALLOWED_LOGINS` | Кто может войти; пусто — все | — |
 | `LAUNCH_ENABLED` | `1` — разрешить модерацию и запуск. По умолчанию выключено | — |
 | `TELEGRAM_BOT_TOKEN` | Необязательно: уведомления владельцу | BotFather |
@@ -59,6 +60,7 @@ FastAPI, шаблоны Jinja2, SQLAlchemy и Alembic, httpx. Код в `app/`:
 - `site.py`, `profile.py` — сайт и профиль;
 - `wordstat.py`, `keywords.py`, `regions.py` — запросы и регионы;
 - `ads.py` — объявления;
+- `images.py` — картинки для РСЯ;
 - `forecast.py` — прогноз;
 - `direct.py` — API Директа;
 - `plan.py`, `launch.py` — план и кампания;
