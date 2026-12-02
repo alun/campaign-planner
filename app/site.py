@@ -93,7 +93,8 @@ async def _fetch(url: str, proxy: str | None) -> tuple[str, str]:
             target, extra = url, {}
         async with httpx.AsyncClient(timeout=20 if proxy else 15, trust_env=False, proxy=proxy) as client:
             async with client.stream(
-                "GET", target, headers={"Host": host, "User-Agent": "Mozilla/5.0 (compatible; SiteReader/1.0)"},
+                "GET", target, headers={"Host": host, "User-Agent": "Mozilla/5.0 (compatible; SiteReader/1.0)",
+                                 "Accept-Language": "ru-RU,ru;q=0.9"},
                 extensions=extra,
             ) as resp:
                 if resp.is_redirect:
