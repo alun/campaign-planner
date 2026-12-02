@@ -31,7 +31,7 @@ def own_caps(prof: dict) -> set[str]:
 
 
 def facts(prof: dict) -> str:
-    """Только подтверждённое сайтом или владельцем."""
+    """Только подтверждённое сайтом, открытым источником (без чисел и контактов, см. profile.verify) или владельцем."""
     return "\n".join(f"{profile.SECTIONS[k]}: {i['value']}" for k in FACTS for i in prof.get(k, []) if i["basis"] != "assumption")
 
 

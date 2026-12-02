@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import web
-from app import ads, forecast, keywords, llm, profile, regions, site, topics, wordstat
+from app import ads, forecast, keywords, llm, profile, regions, site, topics, websearch, wordstat
 from app.config import settings
 from app.db import Business, Plan, User, get_session
 from app.errors import UserError
@@ -127,7 +127,9 @@ def test_full_flow(monkeypatch):
     async def ask(name, user, schema, model=None):
         data = {"profile": prof(city="Москва", services=[{"value": "Маникюр — 2000 ₽", "basis": "site",
                                                          "quote": "Маникюр с покрытием 2 000 ₽"}],
-                                audience=[{"value": "Женщины", "basis": "assumption", "quote": ""}]),
+                                audience=[{"value": "Женщины", "basis": "assumption", "quote": ""}],
+                                advantages=[{"value": "Мастера со стажем", "basis": "web", "quote": "мастера со стажем",
+                                             "source": "https://2gis.ru/moscow/firm/1"}]),
                 "seeds": {"seeds": ["маникюр"]}, "more_seeds": {"seeds": ["ногти"]},
                 "keywords": {"groups": [{"name": "Маникюр", "ids": [0]}], "minus_words": ["курсы"], "foreign_brands": []},
                 "ads": {"groups": [{"index": 0, "ads": [
@@ -148,6 +150,10 @@ def test_full_flow(monkeypatch):
     async def opens(url):
         return True
 
+    async def find(url, text):
+        return [{"url": "https://2gis.ru/moscow/firm/1", "title": "Салон", "text": "Мастера со стажем"}]
+
+    monkeypatch.setattr(websearch, "find", find)
     monkeypatch.setattr(site, "read_site", read)
     monkeypatch.setattr(site, "opens", opens)
     monkeypatch.setattr(llm, "ask", ask)
@@ -161,6 +167,7 @@ def test_full_flow(monkeypatch):
         assert "moy-salon" in c.get("/dashboard").text
         page = c.post("/business", data={"url": "example.com"})
         assert "Маникюр — 2000 ₽" in page.text and "предположение" in page.text
+        assert "из открытых источников: <a href=\"https://2gis.ru/moscow/firm/1\"" in page.text
         with get_session() as s:
             b = s.query(Business).filter_by(user_id=u.id).one()
         page = c.post(f"/business/{b.public_id}/profile", data={"city": "Москва", "services": "Маникюр — 2000 ₽"})
@@ -648,7 +655,7 @@ def test_interrupted_collect_and_failed_scan(monkeypatch):
     async def read(url):
         return SITE, []
 
-    async def build(*a):
+    async def build(*a, **kw):
         return llm.Result(prof(city="Москва", services=[{"value": "Роллы", "basis": "owner", "quote": ""}]), 0, 0, 0)
     monkeypatch.setattr(site, "read_site", read)
     monkeypatch.setattr(profile, "build", build)

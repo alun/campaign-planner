@@ -7,7 +7,7 @@ import argparse
 import asyncio
 import json
 
-from app import keywords, profile, site
+from app import keywords, profile, site, websearch
 from app.db import init_db
 from app.errors import UserError
 
@@ -15,10 +15,11 @@ from app.errors import UserError
 async def main(url: str, city: str | None, models: list[str]) -> None:
     init_db()  # кэш Вордстата
     text, pages = await site.read_site(site.normalize_url(url))
-    print(f"##### {url}: {len(text)} символов")
+    web = await websearch.find(url, text)
+    print(f"##### {url}: {len(text)} символов, сниппетов из открытых источников {len(web)}")
     for model in models:
         try:
-            r = await profile.build(text, pages, model)
+            r = await profile.build(text, pages, model, web)
             if city:
                 r.data["city"] = city
             items = [i for k in profile.SECTIONS for i in r.data[k]]

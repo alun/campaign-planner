@@ -37,6 +37,7 @@
 {% endfor %}</textarea></label>
     {% if key == "offers" %}<p class="muted">Можно добавить акцию, которой нет на сайте: укажите условие и срок. Модерация может попросить показать её и на сайте.</p>{% endif %}
     {% for i in profile[key] if i.basis == "assumption" %}<p><span class="tag">предположение</span> {{ i.value }}</p>{% endfor %}
+    {% for i in profile[key] if i.basis == "web" %}<p><span class="tag">из открытых источников: <a href="{{ i.source }}" rel="noopener noreferrer nofollow" target="_blank">{{ (i.source|site).split("/")[0] }}</a></span> {{ i.value }}</p>{% endfor %}
     {% endfor %}
   </div>
   {% endfor %}

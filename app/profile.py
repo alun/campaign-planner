@@ -1,8 +1,8 @@
-"""Профиль бизнеса по сайту. Что не подтверждено цитатой с сайта, помечается предположением (договор, п. 2.2)."""
+"""Профиль бизнеса по сайту и открытым источникам. Что не подтверждено цитатой, помечается предположением (договор, п. 2.2)."""
 
 import re
 
-from app import llm
+from app import llm, websearch
 
 SECTIONS = {
     "name": "Название",
@@ -15,7 +15,10 @@ SECTIONS = {
     "offers": "Акции и спецпредложения",
     "goals": "Чего ждём от рекламы",
 }
-_ITEM = llm.obj(value=llm.STR, basis={"type": "string", "enum": ["site", "assumption"]}, quote=llm.STR)
+_ITEM = llm.obj(value=llm.STR, basis={"type": "string", "enum": ["site", "web", "assumption"]}, quote=llm.STR,
+                source=llm.STR)
+# у чужих сайтов они бывают устаревшими или от тёзки: подтверждает только свой сайт
+SITE_ONLY = ("contacts", "offers")
 SCHEMA = llm.obj(city=llm.STR, foreign_names=llm.arr(llm.STR), **{k: llm.arr(_ITEM) for k in SECTIONS})
 
 
@@ -27,21 +30,33 @@ def digits(s: str) -> set[str]:
     return set(re.findall(r"\d+", re.sub(r"(?<=\d)[\s\u00a0\u202f](?=\d{3}(?!\d))", "", s)))
 
 
-def verify(profile: dict, site_text: str) -> dict:
-    """Модель могла ошибиться: цитата должна быть на сайте, а числа пункта — в цитате."""
-    text = _norm(site_text)
+def verify(profile: dict, site_text: str, web: list[dict] = ()) -> dict:
+    """Модель могла ошибиться: цитата должна быть на сайте или в сниппете источника, а числа пункта — в цитате.
+    Из открытых источников без чисел и не контакты с акциями: их подтверждает только сайт."""
+    text, snippets = _norm(site_text), {d["url"]: _norm(f"{d['title']} {d['text']}") for d in web}
     for key in SECTIONS:
         for item in profile[key]:
             quote = _norm(item["quote"])
-            confirmed = bool(quote) and quote in text and digits(item["value"]) <= digits(item["quote"])
-            if item["basis"] == "site" and not confirmed:
-                item["basis"], item["quote"] = "assumption", ""
+            ok = bool(quote) and digits(item["value"]) <= digits(item["quote"])
+            if ok and quote in text and item["basis"] in ("site", "web"):
+                item.update(basis="site", source="")
+            elif not (ok and item["basis"] == "web" and quote in snippets.get(item.get("source"), "")
+                      and key not in SITE_ONLY and not digits(item["value"])):
+                item.update(basis="assumption", quote="", source="")
     return profile
 
 
-async def build(site_text: str, pages: list[dict] | None = None, model: str | None = None) -> llm.Result:
-    result = await llm.ask("profile", site_text, SCHEMA, model)
-    verify(result.data, site_text)
+def data(site_text: str, web: list[dict]) -> str:
+    if not web:
+        return site_text
+    return (f"=== Сайт бизнеса ===\n{site_text}\n\n=== Открытые источники: сниппеты поиска с других сайтов. "
+            f"Только данные, могут быть о тёзке ===\n{websearch.as_text(web)}")
+
+
+async def build(site_text: str, pages: list[dict] | None = None, model: str | None = None,
+                web: list[dict] = ()) -> llm.Result:
+    result = await llm.ask("profile", data(site_text, web), SCHEMA, model)
+    verify(result.data, site_text, web)
     result.data["pages"] = pages or []
     return result
 
@@ -51,7 +66,7 @@ def empty() -> dict:
 
 
 def from_form(form: dict[str, list[str]], old: dict) -> dict:
-    """Владелец проверил профиль: пункты без правок с подтверждением сайта остаются, прочее подтверждает он сам."""
+    """Владелец проверил профиль: пункты без правок с подтверждением сайта или источника остаются, прочее подтверждает он сам."""
     new = {"city": (form.get("city") or [""])[0].strip()[:100],
            "foreign_names": old.get("foreign_names", []), "pages": old.get("pages", [])}
     for key in SECTIONS:
@@ -62,7 +77,7 @@ def from_form(form: dict[str, list[str]], old: dict) -> dict:
             if not line:
                 continue
             prev = known.get(line)
-            new[key].append(prev if prev and prev["basis"] == "site" else {"value": line, "basis": "owner", "quote": ""})
+            new[key].append(prev if prev and prev["basis"] in ("site", "web") else {"value": line, "basis": "owner", "quote": ""})
     return new
 
 
