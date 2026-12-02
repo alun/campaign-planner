@@ -111,14 +111,33 @@
   {% elif d and d.spec.images %}<p>В черновик ушло картинок: {{ d.spec.images|length }}.</p>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">{% for im in pics if im.id in d.spec.images %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" alt="{{ im.idea }}, 16:9" style="width:200px;border-radius:6px"><img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" alt="{{ im.idea }}, квадрат" style="width:112px;border-radius:6px">{% endfor %}</div>
   {% elif d %}<p class="muted">Черновик сохранён без картинок.</p>{% endif %}
-  {% set chosen = pics|selectattr("chosen")|list %}
-  {% if chosen and p.ads.groups and variants(p.ads.groups[0]) %}{% set a = variants(p.ads.groups[0])[0] %}
+  {% set shown = (ready if not d else pics|selectattr("id", "in", d.spec.images or [])|list) %}
+  {% set flat = [] %}{% for g in p.ads.groups %}{% for a in variants(g) %}{% set _ = flat.append((a, g.url or b.url)) %}{% endfor %}{% endfor %}
+  {% if shown and flat %}
+  <div id="previews"{% if not d and not shown|selectattr("chosen")|list %} hidden{% endif %}>
   <h3>Так объявление может выглядеть на сайте-партнёре</h3>
-  <div style="max-width:360px;border:1px solid #e5e5ea;border-radius:10px;overflow:hidden">
-    <img src="/plan/{{ p.public_id }}/images/{{ chosen[0].id }}.jpg" alt="" style="width:100%;display:block">
-    <div style="padding:10px"><div style="font-weight:600">{{ a.title }}</div><div style="font-size:14px">{{ a.text }}</div>
-    <div class="muted" style="font-size:12px">Реклама · {{ p.ads.groups[0].url or b.url }}</div></div>
-  </div>{% endif %}
+  <p class="muted">По примеру на каждую выбранную картинку. Какую картинку показать с каким объявлением, решает Директ.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;align-items:start">
+  {% for im in shown %}{% set a, url = flat[loop.index0 % flat|length] %}
+    <div data-preview="{{ im.id }}" style="border:1px solid #e5e5ea;border-radius:10px;overflow:hidden"{% if not d and not im.chosen %} hidden{% endif %}>
+      <img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" alt="" style="width:100%;display:block" loading="lazy">
+      <div style="padding:10px"><div style="font-weight:600">{{ a.title }}</div><div style="font-size:14px">{{ a.text }}</div>
+      <div class="muted" style="font-size:12px">Реклама · {{ url }}</div></div>
+    </div>
+  {% endfor %}
+  </div></div>
+  {% if not d %}<script>
+  (() => {
+    const box = document.getElementById("previews"), form = document.querySelector('form[action$="/images/choose"]');
+    const sync = () => {
+      const on = new Set([...form.querySelectorAll('input[name=image]:checked')].map(i => i.value));
+      box.querySelectorAll("[data-preview]").forEach(c => { c.hidden = !on.has(c.dataset.preview); });
+      box.hidden = !on.size;
+    };
+    form?.addEventListener("change", sync);
+  })();
+  </script>{% endif %}
+  {% endif %}
   {% if not d and not busy %}<form method="post" action="/plan/{{ p.public_id }}/images/invent">
     <button class="btn {{ 'btn-link' if pics else 'btn-ya-plain' }}" type="submit">{{ "Придумать другие картинки" if pics else "Придумать и нарисовать картинки" }}</button></form>{% endif %}
 </div>

@@ -77,7 +77,9 @@ def test_invent_choose_and_save_with_images(monkeypatch):
         sizes = {k: P.open(io.BytesIO(c.get(f"{url}/images/{pics[0].id}.jpg?kind={k}").content)).size for k in ("square", "wide")}
         assert sizes == {"square": (1024, 1024), "wide": (1536, 864)}
         c.post(f"{url}/images/choose", data={"image": [str(i.id) for i in pics]})
-        assert all(i.chosen for i in images.of_plan(pid)) and "Так объявление может выглядеть" in c.get(url).text
+        page = c.get(url).text
+        assert all(i.chosen for i in images.of_plan(pid)) and "Так объявление может выглядеть" in page
+        assert page.count("data-preview=") == len(pics) and "hidden" not in page.split('id="previews"')[1][:20]  # пример на каждую
         fake = Fake()
         monkeypatch.setattr(direct, "call", fake)
 
