@@ -1,0 +1,25 @@
+{% macro chart(title, key, unit, days) %}
+{% set top = [days|map(attribute=key)|max, 1]|max %}
+<h3 id="c-{{ key }}">{{ title }}</h3>
+<div class="chart" role="group" aria-labelledby="c-{{ key }}">
+  <span class="tick">{{ "%.0f"|format(top) }}{{ unit }}</span>
+  <div class="plot">{% for d in days %}<div class="slot" tabindex="0" role="img" aria-label="{{ d.date[8:] }}.{{ d.date[5:7] }}: {{ '%.0f'|format(d[key]) }}{{ unit }}">
+    <i style="height:{{ '%.1f'|format(100 * d[key] / top) }}%"></i><b><strong>{{ '%.0f'|format(d[key]) }}{{ unit }}</strong> {{ d.date[8:] }}.{{ d.date[5:7] }}</b></div>{% endfor %}</div>
+  <div class="ends"><span>{{ days[0].date[8:] }}.{{ days[0].date[5:7] }}</span><span>{{ days[-1].date[8:] }}.{{ days[-1].date[5:7] }}</span></div>
+</div>
+{% endmacro %}
+{% macro style() %}
+<style>
+  .chart { --series-1:#2a78d6; margin-bottom:18px; }
+  .tick, .ends { color:var(--muted); font-size:12px; } .ends { display:flex; justify-content:space-between; }
+  .plot { display:flex; height:120px; border-top:1px solid #eee; border-bottom:1px solid #d2d2d7; }
+  .slot { position:relative; flex:1; display:flex; align-items:flex-end; justify-content:center; padding:0 1px; outline-offset:-2px; }
+  .slot i { display:block; width:100%; max-width:24px; background:var(--series-1); border-radius:4px 4px 0 0; }
+  .slot b { display:none; position:absolute; bottom:100%; left:50%; transform:translateX(-50%); z-index:1; background:var(--card); border:1px solid #d2d2d7; border-radius:8px; padding:2px 8px; font-size:12px; font-weight:400; white-space:nowrap; }
+  .slot:hover i, .slot:focus i { opacity:.75; } .slot:hover b, .slot:focus b { display:block; }
+  .slot:first-child b { left:0; transform:none; } .slot:last-child b { left:auto; right:0; transform:none; }
+  .nums { display:flex; flex-wrap:wrap; gap:8px 28px; } .nums b { display:block; font-size:22px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+</style>
+
+{% endmacro %}

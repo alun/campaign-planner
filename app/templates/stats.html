@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_stats.html" import chart, style %}
+{% block content %}
+{{ style() }}
+{% set tab = "stats" %}{% include "_campaign_head.html" %}
+{% if stat.error %}<div class="card"><p class="warn">{{ stat.error }}</p></div>{% endif %}
+{% if stat.state != "ready" %}<div class="card"><p>{{ "Запрашиваем отчёты в Директе, это может занять несколько минут." if stat.state == "running" else "Вносим правку в кабинет." }} Страница обновится сама.</p></div>
+<script>setTimeout(() => location.reload(), 5000)</script>{% endif %}
+<div class="card"><h2>Цели Метрики</h2>
+  {% if problem %}<p class="warn">{{ problem }}</p>
+  {% elif not d.spec.counter %}<p class="warn">У кампании нет счётчика Метрики, поэтому обращения посчитать нельзя.</p>
+  {% elif not goals %}<p class="warn">В счётчике № {{ d.spec.counter }} нет целей. Добавьте их в Метрике: звонок, заявка, переход в мессенджер.</p>
+  {% else %}<p class="muted">Что считать обращением. Это действия на сайте, а не подтверждённые продажи: клик по телефону не значит, что позвонили.</p>
+  <form method="post" action="/plan/{{ p.public_id }}/stats/goals">
+    {% for g in goals %}<label class="check"><input type="checkbox" name="goal" value="{{ g.id }}"{% if g.id in stat.goals %} checked{% endif %}> {{ g.name }}</label>{% endfor %}
+    <button class="btn btn-secondary" type="submit">Сохранить цели</button></form>{% endif %}
+</div>
+<div class="card"><h2>Данные Директа</h2>
+  {% if stat.fetched_at and stat.data %}<p class="muted">Обновлено {{ stat.fetched_at.strftime("%d.%m %H:%M") }} UTC. Суммы с НДС. Директ показывает статистику с задержкой, в кабинете цифры могут быть новее.</p>{% endif %}
+  {% if stat.state == "ready" %}<form method="post" action="/plan/{{ p.public_id }}/stats/refresh"><button class="btn btn-secondary" type="submit">{{ "Обновить" if stat.data else "Запросить статистику" }}</button></form>{% endif %}
+  {% if t %}
+  {% if not stat.data.days %}<p>Показов ещё не было.</p>{% else %}
+  <div class="nums">
+    <span><b>{{ t.shows }}</b>показов</span><span><b>{{ t.clicks }}</b>кликов</span><span><b>{{ "%.0f"|format(t.cost) }} ₽</b>потрачено из {{ approved|money }} ₽</span>
+    <span><b>{{ "%.0f"|format(t.cpc) }} ₽</b>за клик</span>
+    {% if stat.goals %}<span><b>{{ t.conversions }}</b>обращений</span>{% if t.conversions %}<span><b>{{ "%.0f"|format(t.cost / t.conversions) }} ₽</b>за обращение</span>{% endif %}{% endif %}
+  </div>
+  {% if stat.goals|length > 1 %}<p class="muted">Обращения — сумма выбранных целей: один человек мог выполнить несколько.</p>{% endif %}
+  {{ chart("Клики по дням", "clicks", "", stat.data.days) }}{{ chart("Расход по дням", "cost", " ₽", stat.data.days) }}
+  <details><summary>Таблица по дням</summary><table><tr><th>День</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
+  {% for x in stat.data.days %}<tr><td>{{ x.date[8:] }}.{{ x.date[5:7] }}</td><td class="n">{{ x.shows }}</td><td class="n">{{ x.clicks }}</td><td class="n">{{ "%.0f"|format(x.cost) }}</td>{% if stat.goals %}<td class="n">{{ x.conversions }}</td>{% endif %}</tr>{% endfor %}</table></details>
+  <details><summary>Объявления и запросы</summary><table><tr><th>Объявление</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
+  {% for a in stat.data.ads %}<tr><td>{{ stat.data.groups[a.group].ads[a.ad].title if a.group is not none else "Не из плана, № " ~ a.id }}{% if [a.group, a.ad] in off %} <span class="tag">отключено</span>{% endif %}</td><td class="n">{{ a.shows }}</td><td class="n">{{ a.clicks }}</td><td class="n">{{ "%.0f"|format(a.cost) }}</td>{% if stat.goals %}<td class="n">{{ a.conversions }}</td>{% endif %}</tr>{% endfor %}</table>
+  <table><tr><th>Запрос</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
+  {% for q in stat.data.queries[:50] %}<tr><td>{{ q.query }}</td><td class="n">{{ q.shows }}</td><td class="n">{{ q.clicks }}</td><td class="n">{{ "%.0f"|format(q.cost) }}</td>{% if stat.goals %}<td class="n">{{ q.conversions }}</td>{% endif %}</tr>{% endfor %}</table></details>
+  {% endif %}{% endif %}
+</div>
+{% if t and stat.data.days %}<div class="card"><h2>Что предлагаем</h2>
+  {% if not stat.goals %}<p class="warn">Выберите цели: без них не видно обращений, поэтому ничего не предлагаем.</p>
+  {% elif t.clicks < min_clicks %}<p class="warn">Мало данных: кликов {{ t.clicks }}, для выводов нужно от {{ min_clicks }}. Ничего не меняем.</p>
+  {% elif not recs %}<p>Предложений нет.</p>{% endif %}
+  {% for r in recs %}<h3>{{ r.title }}</h3><p>{{ r.why }}{% if "₽" in r.why %} <span class="muted">Суммы без НДС.</span>{% endif %}</p>
+  {% if r.key %}<table><tr><th>Было</th><th>Станет</th></tr><tr><td>{{ describe(r.key, r.before, stat.data.groups) }}</td><td>{{ describe(r.key, r.after, stat.data.groups) }}</td></tr></table>
+  {% if stat.state == "ready" %}<form method="post" action="/plan/{{ p.public_id }}/stats/apply"><input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="version" value="{{ stat.version }}">
+    <button class="btn btn-ya-plain" type="submit">Внести в Директ</button></form>{% endif %}
+  {% else %}<p><span class="tag">гипотеза</span> Сервис это не применяет.</p>{% endif %}{% endfor %}
+</div>{% endif %}
+{% if stat.log and stat.data %}<div class="card"><h2>Журнал правок</h2>
+  <table><tr><th>Когда</th><th>Что</th><th>Было</th><th>Стало</th></tr>
+  {% for x in stat.log|reverse %}<tr><td>{{ x.at }}</td><td>{{ names[x.key] }}{% if x.undone %}<br><span class="tag">отменено {{ x.undone }}</span>{% endif %}</td><td>{{ describe(x.key, x.before, stat.data.groups) }}</td><td>{{ describe(x.key, x.after, stat.data.groups) }}</td></tr>{% endfor %}</table>
+  {% if last and stat.state == "ready" %}<form method="post" action="/plan/{{ p.public_id }}/stats/undo"><input type="hidden" name="version" value="{{ stat.version }}">
+    <button class="btn btn-secondary" type="submit">Отменить последнюю правку</button></form>{% endif %}</div>{% endif %}
+{% endblock %}

@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, launch, plan, telegram, yandex
+from app import adjust, business, launch, plan, stats, telegram, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, User, get_session, init_db, utcnow
@@ -30,6 +30,7 @@ app.include_router(plan.router)
 app.include_router(launch.router)
 app.include_router(adjust.router)
 app.include_router(telegram.router)
+app.include_router(stats.router)
 
 
 @app.on_event("startup")
@@ -37,6 +38,7 @@ def _startup() -> None:
     init_db()
     business.recover()
     plan.recover()
+    stats.recover()
 
 
 @app.get("/healthz")

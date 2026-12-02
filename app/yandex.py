@@ -101,6 +101,15 @@ async def direct_campaigns(access_token: str) -> list[dict]:
     return [{**c, "label": campaign_label(c)} for c in result.get("Campaigns", [])]
 
 
+async def metrika_goals(access_token: str, counter: int) -> list[dict]:
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.get(f"{METRIKA_API}/management/v1/counter/{counter}/goals",
+                                headers={"Authorization": f"OAuth {access_token}"})
+    if resp.status_code != 200:
+        raise YandexError(f"Метрика вернула HTTP {resp.status_code}")
+    return [{"id": g["id"], "name": g["name"]} for g in resp.json().get("goals", []) if g.get("status", "Active") == "Active"]
+
+
 async def metrika_counters(access_token: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.get(

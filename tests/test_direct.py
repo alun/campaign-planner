@@ -268,7 +268,15 @@ class Live(Fake):
         self.db["campaigns"][0]["Status"] = "MODERATION"
         return {"ModerateResults": [{"Id": i} for i in params["SelectionCriteria"]["Ids"]]}
 
+    def _ads_state(self, params, state, key):
+        for a in self.db["ads"]:
+            if a["Id"] in params["SelectionCriteria"]["Ids"]:
+                a["State"] = state
+        return {key: [{"Id": i} for i in params["SelectionCriteria"]["Ids"]]}
+
     def suspend(self, service, params):
+        if service == "ads":
+            return self._ads_state(params, "SUSPENDED", "SuspendResults")
         c = self.db["campaigns"][0]
         if c["Status"] == "DRAFT":
             return {"SuspendResults": [{"Errors": [{"Code": 8300, "Details": "черновик"}]}]}
@@ -277,13 +285,17 @@ class Live(Fake):
         return {"SuspendResults": [{"Id": c["Id"]}]}
 
     def resume(self, service, params):
+        if service == "ads":
+            return self._ads_state(params, "ON", "ResumeResults")
         self.db["campaigns"][0]["State"] = "ON"
         return {"ResumeResults": [{"Id": self.db["campaigns"][0]["Id"]}]}
 
     def update(self, service, params):
         if service == "campaigns":
-            new = params["Campaigns"][0]["UnifiedCampaign"]
-            self.db["campaigns"][0]["UnifiedCampaign"].update(new)
+            new = params["Campaigns"][0]
+            self.db["campaigns"][0]["UnifiedCampaign"].update(new.get("UnifiedCampaign", {}))
+            if "NegativeKeywords" in new:
+                self.db["campaigns"][0]["NegativeKeywords"] = new["NegativeKeywords"]
             return {"UpdateResults": [{"Id": params["Campaigns"][0]["Id"]}]}
         return super().update(service, params)
 

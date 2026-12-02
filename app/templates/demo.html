@@ -1,27 +1,7 @@
 {% extends "base.html" %}
-{% macro chart(title, key, unit) %}
-{% set top = [demo.stats.days|map(attribute=key)|max, 1]|max %}
-<h3 id="c-{{ key }}">{{ title }}</h3>
-<div class="chart" role="group" aria-labelledby="c-{{ key }}">
-  <span class="tick">{{ "%.0f"|format(top) }}{{ unit }}</span>
-  <div class="plot">{% for d in demo.stats.days %}<div class="slot" tabindex="0" role="img" aria-label="{{ d.date[8:] }}.{{ d.date[5:7] }}: {{ '%.0f'|format(d[key]) }}{{ unit }}">
-    <i style="height:{{ '%.1f'|format(100 * d[key] / top) }}%"></i><b><strong>{{ '%.0f'|format(d[key]) }}{{ unit }}</strong> {{ d.date[8:] }}.{{ d.date[5:7] }}</b></div>{% endfor %}</div>
-  <div class="ends"><span>{{ demo.stats.days[0].date[8:] }}.{{ demo.stats.days[0].date[5:7] }}</span><span>{{ demo.stats.days[-1].date[8:] }}.{{ demo.stats.days[-1].date[5:7] }}</span></div>
-</div>
-{% endmacro %}
+{% from "_stats.html" import chart, style %}
 {% block content %}
-<style>
-  .chart { --series-1:#2a78d6; margin-bottom:18px; }
-  .tick, .ends { color:var(--muted); font-size:12px; } .ends { display:flex; justify-content:space-between; }
-  .plot { display:flex; height:120px; border-top:1px solid #eee; border-bottom:1px solid #d2d2d7; }
-  .slot { position:relative; flex:1; display:flex; align-items:flex-end; justify-content:center; padding:0 1px; outline-offset:-2px; }
-  .slot i { display:block; width:100%; max-width:24px; background:var(--series-1); border-radius:4px 4px 0 0; }
-  .slot b { display:none; position:absolute; bottom:100%; left:50%; transform:translateX(-50%); z-index:1; background:var(--card); border:1px solid #d2d2d7; border-radius:8px; padding:2px 8px; font-size:12px; font-weight:400; white-space:nowrap; }
-  .slot:hover i, .slot:focus i { opacity:.75; } .slot:hover b, .slot:focus b { display:block; }
-  .slot:first-child b { left:0; transform:none; } .slot:last-child b { left:auto; right:0; transform:none; }
-  .nums { display:flex; flex-wrap:wrap; gap:8px 28px; } .nums b { display:block; font-size:22px; }
-  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
-</style>
+{{ style() }}
 {% set tab = "demo" %}{% include "_campaign_head.html" %}
 <div class="card"><p class="warn"><b>Демо.</b> Цифры придуманы сервисом, реклама не показывалась. Правки меняют только демо-копию плана, в Директ ничего не уходит.</p>
 {% if ready %}<form method="post" action="/plan/{{ p.public_id }}/demo">
@@ -36,7 +16,7 @@
     <span><b>{{ "%.0f"|format(t.cpc) }} ₽</b>за клик</span><span><b>{{ t.conversions }}</b>обращений</span>
     {% if t.conversions %}<span><b>{{ "%.0f"|format(t.cost / t.conversions) }} ₽</b>за обращение</span>{% endif %}
   </div>
-  {{ chart("Клики по дням, демо", "clicks", "") }}{{ chart("Расход по дням, демо", "cost", " ₽") }}
+  {{ chart("Клики по дням, демо", "clicks", "", demo.stats.days) }}{{ chart("Расход по дням, демо", "cost", " ₽", demo.stats.days) }}
   <details><summary>Таблица по дням</summary><table><tr><th>День</th><th class="n">Клики</th><th class="n">Расход, ₽</th><th class="n">Обращения</th></tr>
   {% for d in demo.stats.days %}<tr><td>{{ d.date[8:] }}.{{ d.date[5:7] }}</td><td class="n">{{ d.clicks }}</td><td class="n">{{ "%.0f"|format(d.cost) }}</td><td class="n">{{ d.conversions }}</td></tr>{% endfor %}</table></details>
   <details><summary>Объявления и запросы</summary><table><tr><th>Объявление</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Обращения</th></tr>

@@ -8,20 +8,24 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from app import direct, forecast, telegram, yandex
+from app import adjust, direct, forecast, keywords, telegram, yandex
 from app.business import read_form
 from app.config import settings
 from app.crypto import decrypt
-from app.db import AdAccount, Business, Draft, Event, Plan, get_session
+from app.db import AdAccount, Business, Check, Draft, Event, Plan, get_session, utcnow
 from app.errors import UserError
 from app.plan import _account, _draft, _find
 from app.web import current_user, error_page, render
 
 log = logging.getLogger("shoutout.launch")
 router = APIRouter()
-NAMES = {"moderate": "Отправка на модерацию", "launch": "Запуск показов", "pause": "Пауза", "limit": "Снижение лимита"}
+NAMES = {"moderate": "Отправка на модерацию", "launch": "Запуск показов", "pause": "Пауза", "limit": "Снижение лимита",
+         "minus": "Минус-слова", "ceiling": "Предел цены клика", "change": "Корректировка", "guard": "Автоматическая пауза"}
+ACTIONS = ("moderate", "launch", "pause", "limit", "minus", "ceiling")
+MAX_CEILING = 10_000
+STALE = timedelta(hours=2)  # проверка идёт раз в час
 
 
 def _event(draft_id: int, action: str, result: str) -> None:
@@ -33,6 +37,13 @@ def _event(draft_id: int, action: str, result: str) -> None:
 def _events(draft_id: int) -> list[Event]:
     with get_session() as s:
         return list(s.scalars(select(Event).where(Event.draft_id == draft_id).order_by(Event.id.desc())))
+
+
+def checked(draft_id: int) -> dict:
+    with get_session() as s:
+        row = s.get(Check, draft_id)
+    at = row.at.replace(tzinfo=timezone.utc) if row and row.at else None
+    return {"at": at, "error": row.error if row else None, "stale": not at or utcnow() - at > STALE}
 
 
 def launched(events: list[Event]) -> bool:
@@ -82,10 +93,36 @@ async def lower(token: str, d: Draft, approved: int, budget: int) -> str:
         raise UserError(f"Директ не примет меньше {int(-(-forecast.MIN_PER_DAY * days * direct.VAT // direct.RESERVE))} ₽ на {days} дн.")
     new = {**d.spec, "limit": direct.limit(budget), "approved": budget}
     await direct.set_limit(token, d.campaign_id, new)
-    with get_session() as s:
-        s.execute(update(Draft).where(Draft.id == d.id).values(spec=new))
-        s.commit()
+    save_spec(d.id, limit=new["limit"], approved=budget)
     return f"{approved} ₽ → {budget} ₽"
+
+
+def save_spec(draft_id: int, **values) -> None:
+    """Записываем только изменённое: соседняя правка не должна потеряться."""
+    with get_session() as s:
+        d = s.scalar(select(Draft).where(Draft.id == draft_id).with_for_update())
+        d.spec = {**d.spec, **values}
+        s.commit()
+
+
+async def edit(token: str, d: Draft, key: str, raw: str) -> str:
+    if key == "ceiling":
+        raw = raw.replace(" ", "")
+        if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_CEILING:
+            raise UserError(f"Введите предел целым числом рублей, от 1 до {MAX_CEILING}.")
+        after = int(raw)
+    else:
+        after = sorted(set(keywords.WORD.findall(raw.lower())))
+        mine = {w for g in d.spec["groups"] for p in g["phrases"] for w in p.lower().split()}
+        # прежние слова уже прошли проверку, новые не должны отключить свои запросы
+        if bad := [w for w in after if w not in d.spec["minus"] and any(adjust.same(w, m) for m in mine)]:
+            raise UserError("Эти слова есть в ваших запросах, показы бы отключились: " + ", ".join(bad))
+    before = d.spec[key]
+    if after == before:
+        return "без изменений"
+    await direct.change(token, d.campaign_id, d.spec, {**d.spec, key: after})
+    save_spec(d.id, **{key: after})
+    return f"{adjust.describe(key, before, [])} → {adjust.describe(key, after, [])}"
 
 
 def _open(request: Request, plan_id: str) -> tuple[Plan, Business, Draft, AdAccount] | None:
@@ -110,14 +147,14 @@ async def show(request: Request, plan_id: str):
                "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
     except UserError as e:
         ctx["problem"] = str(e)
-    return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=events, names=NAMES,
+    return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=events, names=NAMES, guard=checked(d.id),
                   enabled=settings.launch_enabled, approved=d.spec.get("approved") or p.budget, **ctx)
 
 
 @router.post("/plan/{plan_id}/campaign/{action}")
 async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTasks):
     found = _open(request, plan_id)
-    if not found or action not in NAMES:
+    if not found or action not in ACTIONS:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
     p, _, d, acc = found
     if action in ("moderate", "launch") and not settings.launch_enabled:
@@ -139,6 +176,8 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
         elif action == "pause":
             await direct.switch(token, d.campaign_id, "suspend")
             result = "кампания на паузе"
+        elif action in ("minus", "ceiling"):
+            result = await edit(token, d, action, (form.get(action) or [""])[0])
         else:
             raw = (form.get("budget") or [""])[0].replace(" ", "")
             if not raw.isascii() or not raw.isdigit():

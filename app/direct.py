@@ -28,6 +28,10 @@ PLACES = {"SearchResults": "YES", "DynamicPlaces": "YES", "ProductGallery": "NO"
 AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
 
 
+class NotFound(UserError):
+    pass
+
+
 async def call(token: str, service: str, method: str, params: dict) -> dict:
     try:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -192,7 +196,7 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
 
 
 async def _ads(token: str, crit: dict) -> list[dict]:
-    found = await items(token, "ads", "Ads", {"SelectionCriteria": crit, "FieldNames": ["Id", "AdGroupId"],
+    found = await items(token, "ads", "Ads", {"SelectionCriteria": crit, "FieldNames": ["Id", "AdGroupId", "State"],
                                               "ResponsiveAdFieldNames": ["Titles", "Texts", "Href", "AdExtensions", "SitelinkSetId"]})
     if any(not a.get("ResponsiveAd") for a in found):
         raise UserError("Директ не показал содержание объявлений.")
@@ -283,12 +287,54 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
     return out
 
 
+def _off(s: dict) -> set[tuple[str, str, str]]:
+    """Объявления, которые владелец отключил: группа, заголовок, текст."""
+    return {(s["groups"][n]["name"], ad["title"], ad["text"]) for n, k in s.get("off") or [] for ad in [variants(s["groups"][n])[k]]}
+
+
+async def ad_ids(token: str, cid: int, s: dict) -> dict[tuple[int, int], int]:
+    """Номера объявлений в кабинете по месту в плане: (группа, объявление)."""
+    crit = {"CampaignIds": [cid]}
+    groups = {g["Id"]: g["Name"] for g in await items(token, "adgroups", "AdGroups", {"SelectionCriteria": crit, "FieldNames": ["Id", "Name"]})}
+    place = {(g["name"], a["title"], a["text"]): (n, k) for n, g in enumerate(s["groups"]) for k, a in enumerate(variants(g))}
+    found = {(groups.get(a["AdGroupId"]), *_pair(a)[:2]): a["Id"] for a in await _ads(token, crit)}
+    return {place[key]: found[key] for key in found if key in place}
+
+
+async def change(token: str, cid: int, old: dict, new: dict) -> None:
+    """Внести правку в кабинет: минус-слова, предел цены клика, отключённые объявления. Верим не ответу, а прочитанному."""
+    wrong = await check(token, cid, old)
+    if wrong and await check(token, cid, new):  # совпало с новой версией — прошлая попытка дошла, но ответ потерялся
+        raise UserError("В кабинете отличается от утверждённого: " + "; ".join(wrong) + ". Верните как было или создайте новый план.")
+    body: dict = {}
+    if new["minus"] != old["minus"]:
+        body["NegativeKeywords"] = {"Items": new["minus"]} if new["minus"] else None
+    if new["ceiling"] != old["ceiling"]:
+        body["UnifiedCampaign"] = {"BiddingStrategy": campaign(new)["UnifiedCampaign"]["BiddingStrategy"]}
+    if body:
+        ids(await call(token, "campaigns", "update", {"Campaigns": [{"Id": cid, **body}]}), "UpdateResults")
+    was, now = ({tuple(x) for x in s.get("off") or []} for s in (old, new))
+    if was != now:
+        have = await ad_ids(token, cid, new)
+        for method, places in (("suspend", now - was), ("resume", was - now)):
+            if places:
+                if places - set(have):
+                    raise UserError("Объявление не нашлось в кабинете.")
+                ids(await call(token, "ads", method, {"SelectionCriteria": {"Ids": [have[x] for x in sorted(places)]}}),
+                    {"suspend": "SuspendResults", "resume": "ResumeResults"}[method])
+    wrong = await check(token, cid, new)
+    if wrong:
+        raise UserError("Директ принял правку, но в кабинете отличается: " + "; ".join(wrong) + ".")
+
+
 async def _check_ads(token: str, crit: dict, groups: list[dict], s: dict) -> list[str]:
     names, out = {g["Id"]: g["Name"] for g in groups}, []
     found = await _ads(token, crit["SelectionCriteria"])
     want = sorted((g["name"], a["title"], a["text"], (g.get("url") or s["url"]).rstrip("/")) for g in s["groups"] for a in variants(g))
     if sorted((names.get(a["AdGroupId"], ""), *_pair(a)) for a in found) != want:
         out.append("объявления")
+    if any((a.get("State") == "SUSPENDED") != ((names.get(a["AdGroupId"], ""), *_pair(a)[:2]) in _off(s)) for a in found):
+        out.append("отключённые объявления")
     callouts = set(await _callouts(token, s["callouts"], create=False))
     if len(callouts) != len(set(s["callouts"])) or any(
             {x["AdExtensionId"] for x in a["ResponsiveAd"].get("AdExtensions") or []} != callouts for a in found):
@@ -317,7 +363,7 @@ async def status(token: str, cid: int) -> dict:
     found = await items(token, "campaigns", "Campaigns", {
         "SelectionCriteria": {"Ids": [cid]}, "FieldNames": ["Id", "Status", "State", "StatusClarification"]})
     if not found:
-        raise UserError("Кампания не найдена в кабинете.")
+        raise NotFound("Кампания не найдена в кабинете.")
     return found[0]
 
 

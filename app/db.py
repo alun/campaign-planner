@@ -152,6 +152,32 @@ class Demo(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Stat(Base):
+    """Последняя статистика Директа по черновику, выбранные цели и журнал внесённых правок."""
+
+    __tablename__ = "stats"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id"), unique=True)
+    version: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))  # ready | running | applying
+    error: Mapped[str | None] = mapped_column(Text)
+    goals: Mapped[list] = mapped_column(JSON)
+    data: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    log: Mapped[list] = mapped_column(JSON)
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Check(Base):
+    """Последняя удачная проверка автопаузой (app/guard.py) и ошибка, если после неё проверить не вышло."""
+
+    __tablename__ = "checks"
+
+    draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id"), primary_key=True)
+    at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class WordstatCache(Base):
     """Ответы Вордстата: квота 100 запросов в час, данные меняются медленно."""
 

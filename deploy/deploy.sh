@@ -59,4 +59,6 @@ k apply -f deploy/k8s/postgres.yaml
 SECRETS_HASH=$(k -n $NS get secret shoutout-secrets -o json | jq -cS .data | shasum -a 256 | cut -c1-16)
 sed "s|IMAGE|$IMAGE|; s|SECRETS_HASH|$SECRETS_HASH|" deploy/k8s/app.yaml | k apply -f -
 k -n $NS rollout status deploy/web --timeout=180s
+# после web: он применяет миграции
+sed "s|IMAGE|$IMAGE|" deploy/k8s/guard.yaml | k apply -f -
 echo "Готово: https://shoutout.katlex.com ($IMAGE)"

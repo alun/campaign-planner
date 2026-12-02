@@ -9,6 +9,9 @@
   {% if risk %}<p class="warn">Запуск вы не подтверждали, а паузы в Директе нет: после модерации показы могут начаться. Нажмите «Поставить на паузу».</p>{% endif %}
   {% if wrong %}<p class="warn">В кабинете отличается от вашего плана: {{ wrong|join("; ") }}. Модерация и запуск закрыты, пока это не исправлено.</p>
   {% else %}<p class="ok">✓ Всё совпадает с утверждённым планом.</p>{% endif %}
+  {% if guard.stale %}<p class="warn">Автопауза {{ "не проверяла кампанию с " ~ guard.at.strftime("%d.%m %H:%M") ~ " UTC" if guard.at else "ещё не проверяла кампанию" }}. {% if c.State == "ON" %}Следите за расходом в Директе сами или поставьте на паузу.{% endif %}</p>
+  {% else %}<p class="muted">Автопауза проверила кампанию {{ guard.at.strftime("%d.%m %H:%M") }} UTC.</p>{% endif %}
+  {% if guard.error %}<p class="warn">Последняя проверка автопаузы не удалась: {{ guard.error }}</p>{% endif %}
   <p>Утверждено: {{ approved|money }} ₽. Лимит в Директе: {{ d.spec.limit|money }} ₽. Показы с {{ d.spec.start|day }} по {{ d.spec.end|day }}.</p>
 </div>
 <div class="card">
@@ -42,6 +45,14 @@
   <form method="post" action="/plan/{{ p.public_id }}/campaign/limit">
     <label>Новая сумма с НДС, меньше {{ approved|money }} ₽<input name="budget" inputmode="numeric"></label>
     <button class="btn btn-secondary" type="submit">Снизить</button></form></details>
+  <details><summary>Изменить минус-слова и предел цены клика</summary>
+  <form method="post" action="/plan/{{ p.public_id }}/campaign/minus">
+    <label>Слова, по которым не показывать<textarea name="minus" rows="4">{{ d.spec.minus|join(", ") }}</textarea></label>
+    <button class="btn btn-secondary" type="submit">Сохранить минус-слова в Директе</button></form>
+  <form method="post" action="/plan/{{ p.public_id }}/campaign/ceiling">
+    <label>Предел цены клика без НДС, ₽<input name="ceiling" inputmode="numeric" value="{{ d.spec.ceiling or "" }}"></label>
+    <p class="muted">Слишком низкий предел остановит показы, высокий — сделает клики дороже. Общую сумму он не меняет.</p>
+    <button class="btn btn-secondary" type="submit">Сохранить предел в Директе</button></form></details>
 </div>
 {% if events %}<div class="card"><h2>Что происходило</h2><table>
 {% for e in events %}<tr><td>{{ e.created_at.strftime("%d.%m %H:%M") }} UTC</td><td>{{ names.get(e.action) or (names.get(e.action.removesuffix("_failed"), e.action) ~ ": не получилось") }}</td><td>{{ e.result }}</td></tr>{% endfor %}</table></div>{% endif %}

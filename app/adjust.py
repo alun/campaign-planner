@@ -1,7 +1,7 @@
 """Вкладка «Корректировки»: правила на статистике и их применение с журналом «было — стало».
 
-Пока реклама не запускалась, статистика демонстрационная: её строит сервис, а правки меняют только демо-копию плана.
-К Директу этот модуль не обращается. Правила (recommend) не знают, демо это или настоящие данные.
+Здесь демо: статистику строит сервис, а правки меняют только демо-копию плана. К Директу этот модуль не обращается,
+настоящие цифры и запись в кабинет — в app/stats.py. Правила (recommend) не знают, демо это или настоящие данные.
 """
 
 import random
@@ -25,6 +25,7 @@ STEP = 0.2  # за один раз ставку меняем не больше �
 QUERY_CLICKS, QUERY_SHARE = 5, 0.05  # запрос без обращений: от 5 кликов и заметной доли расхода
 MIN_SHOWS = 300
 BUSY_CPC = 25  # условная цена клика второго сценария
+NAMES = {"minus": "Минус-слова", "off": "Отключённые объявления", "ceiling": "Предел цены клика"}
 SCENARIOS = {"plan": "По прогнозу этого плана", "busy": f"Активная кампания: условный клик до {BUSY_CPC} ₽"}
 JUNK = ("бесплатно", "вакансии", "своими руками", "скачать", "реферат")
 
@@ -135,6 +136,8 @@ def recommend(state: dict, stats: dict, log: list[dict]) -> list[dict]:
                 out.append({"id": f"off:{n}:{a['ad']}", "title": f"Отключить объявление «{g['ads'][a['ad']]['title']}»",
                             "why": f"Кликают в {a['clicks'] / a['shows']:.1%} показов, у лучшего в группе {best['clicks'] / best['shows']:.1%}.",
                             "key": "off", "before": state["off"], "after": sorted([*state["off"], [n, a["ad"]]])})
+    if not state["ceiling"]:  # прогноза не было, предел не задан
+        return out
     after = max(ceil(state["ceiling"] * (1 - STEP)), ceil(t["cpc"] * 1.1))
     # на одних данных предел снижаем один раз: иначе шаги по 20% складывались бы
     if t["cpc"] <= state["ceiling"] * 0.7 and after < state["ceiling"] and not any(x["key"] == "ceiling" for x in active(log)):
@@ -150,7 +153,7 @@ def recommend(state: dict, stats: dict, log: list[dict]) -> list[dict]:
 
 def describe(key: str, value, groups: list[dict]) -> str:
     if key == "ceiling":
-        return f"{value} ₽"
+        return f"{value} ₽" if value else "не задан"
     if key == "off":
         return "; ".join(f"«{groups[n]['ads'][k]['title']}»" for n, k in value) or "ничего не отключено"
     return ", ".join(value) or "нет минус-слов"
@@ -174,7 +177,7 @@ def show(request: Request, plan_id: str):
         recs = recommend(d.state, d.stats, d.log)
         ctx = {"t": totals(d.stats), "recs": recs, "last": (active(d.log) or [None])[-1]}
     return render(request, "demo.html", user=current_user(request), p=p, b=b, d=_draft(p.id), demo=d, ready=_ready(b, p), scenarios=SCENARIOS,
-                  describe=describe, names={"minus": "Минус-слова", "off": "Отключённые объявления", "ceiling": "Предел цены клика"},
+                  describe=describe, names=NAMES,
                   min_clicks=MIN_CLICKS, min_conversions=MIN_CONVERSIONS, **ctx)
 
 

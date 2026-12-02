@@ -1,0 +1,28 @@
+# Автопауза раз в час. Вручную: kubectl -n shoutout create job --from=cronjob/guard guard-check
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: guard, namespace: shoutout}
+spec:
+  schedule: "7 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          imagePullSecrets: [{name: regcred}]
+          containers:
+            - name: guard
+              image: IMAGE
+              command: [.venv/bin/python, -m, app.guard]
+              envFrom: [{secretRef: {name: shoutout-secrets}}]
+              env:
+                - {name: YANDEX_REDIRECT_URI, value: https://shoutout.katlex.com/auth/yandex/callback}
+              resources:
+                requests: {cpu: 20m, memory: 96Mi}
+                limits: {memory: 256Mi}
