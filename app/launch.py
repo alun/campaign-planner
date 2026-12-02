@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
-from app import adjust, direct, forecast, keywords, telegram, yandex
+from app import adjust, direct, forecast, keywords, marking, telegram, yandex
 from app.business import read_form
 from app.config import settings
 from app.crypto import decrypt
@@ -59,6 +59,8 @@ def today():
 async def moderate(token: str, cid: int, s: dict) -> str:
     if s["start"] <= today().isoformat():
         raise UserError("Дата начала прошла или сегодня, поэтому показы могли бы пойти сразу после модерации. Создайте новый план.")
+    if not await marking.read(token):
+        raise UserError(marking.MISSING)
     await _same(token, cid, s)
     drafts = await direct.draft_ads(token, cid)
     if drafts:
@@ -143,7 +145,7 @@ async def show(request: Request, plan_id: str):
     try:
         c = await direct.status(token, d.campaign_id)
         ctx = {"c": c, "label": yandex.campaign_label(c), "ads": await direct.ad_statuses(token, d.campaign_id),
-               "wrong": await direct.check(token, d.campaign_id, d.spec),
+               "wrong": await direct.check(token, d.campaign_id, d.spec), "unmarked": not await marking.read(token),
                "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
     except UserError as e:
         ctx["problem"] = str(e)

@@ -8,10 +8,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, launch, plan, stats, telegram, yandex
+from app import adjust, business, launch, marking, plan, stats, telegram, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, User, get_session, init_db, utcnow
+from app.errors import UserError
 from app.web import allowed, current_business, current_user, error_page, render
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -31,6 +32,7 @@ app.include_router(launch.router)
 app.include_router(adjust.router)
 app.include_router(telegram.router)
 app.include_router(stats.router)
+app.include_router(marking.router)
 
 
 @app.on_event("startup")
@@ -192,7 +194,11 @@ async def account(request: Request):
             ctx["counters"] = await yandex.metrika_counters(token)
         except (yandex.YandexError, httpx.HTTPError, ValueError) as e:
             ctx["metrika_error"] = str(e) if isinstance(e, yandex.YandexError) else "Метрика не ответила. Обновите страницу."
-    return render(request, "account.html", **ctx)
+        try:
+            ctx["marking"] = await marking.read(token) or {}
+        except UserError as e:
+            ctx["marking_error"] = str(e)
+    return render(request, "account.html", types=marking.TYPES, masked=marking.masked, **ctx)
 
 
 @app.post("/account/disconnect")

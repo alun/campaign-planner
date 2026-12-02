@@ -28,6 +28,7 @@ class Fake:
     def __init__(self, fail=None):
         self.db = {"campaigns": [], "adgroups": [], "keywords": [], "ads": [], "adextensions": [], "sitelinks": []}
         self.next, self.fail, self.calls = itertools.count(100), fail, []
+        self.tin = {"TinType": "PHYSICAL", "Tin": "500100732259"}  # данные для маркировки
 
     KEYS = {"campaigns": "Campaigns", "adgroups": "AdGroups", "keywords": "Keywords", "ads": "Ads",
             "adextensions": "AdExtensions", "sitelinks": "SitelinksSets"}
@@ -55,12 +56,17 @@ class Fake:
         return {"AddResults": out}
 
     def update(self, service, params):
+        if service == "clients":
+            self.tin = params["Clients"][0]["TinInfo"]
+            return {"UpdateResults": [{"ClientId": 1}]}
         for new in params[self.KEYS[service]]:
             old = next(x for x in self.db[service] if x["Id"] == new["Id"])
             old.update(new)
         return {"UpdateResults": [{"Id": n["Id"]} for n in params[self.KEYS[service]]]}
 
     def get(self, service, params):
+        if service == "clients":
+            return {"Clients": [{"ClientId": 1, **({"TinInfo": self.tin} if self.tin else {})}]}
         crit = params.get("SelectionCriteria", {})
         rows = self.db[service]
         if "AdGroupIds" in crit:
@@ -363,6 +369,29 @@ def test_moderation_launch_pause(monkeypatch):
         assert camp["State"] == "SUSPENDED"
         camp["State"] = "ON"  # включили в кабинете
         assert "не подтверждали" in c.get(url).text
+
+
+def test_no_moderation_without_marking_data(monkeypatch):
+    from app import marking
+    fake, uid, url = _saved(monkeypatch, "launch-mark")
+    _allow(monkeypatch)
+    fake.tin = None
+    with TestClient(app) as c:
+        _login(c, uid)
+        assert "Заполнить в настройках" in c.get(url).text
+        page = c.post(f"{url}/moderate", data={"sure": "yes"})
+        assert page.status_code == 400 and "маркировки" in page.text
+        assert ("ads", "moderate") not in fake.calls
+        assert "Не заполнено" in c.get("/account").text
+        for kind, tin in (("LEGAL", "123"), ("PHYSICAL", "500100732258"), ("NOPE", "500100732259")):
+            assert c.post("/account/marking", data={"type": kind, "tin": tin}).status_code == 400
+        assert fake.tin is None
+        c.post("/account/marking", data={"type": "INDIVIDUAL", "tin": "5001 0073 2259"})
+        assert fake.tin == {"TinType": "INDIVIDUAL", "Tin": "500100732259"}
+        assert "••••••••2259" in c.get("/account").text
+        c.post(f"{url}/moderate", data={"sure": "yes"})
+        assert fake.db["campaigns"][0]["Status"] == "MODERATION"
+    assert marking.problem("LEGAL", "7707083893") is None and marking.problem("FOREIGN_LEGAL", "DE123") is None
 
 
 def test_failed_pause_after_moderation_is_visible(monkeypatch):

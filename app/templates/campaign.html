@@ -24,6 +24,7 @@
   <h2>Действия</h2>
   {% if c and c.Status == "DRAFT" or ads and ads|selectattr("label", "equalto", "Черновик")|list %}
   <h3>Модерация</h3>
+  {% if unmarked %}<p class="warn">Не заполнены данные рекламодателя для маркировки. <a href="/account">Заполнить в настройках</a></p>{% endif %}
   <p>Директ проверит объявления. Сразу после отправки сервис поставит кампанию на паузу: <b>показы начнутся только после отдельного запуска</b>.</p>
   {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/moderate">
     <label class="check"><input type="checkbox" name="sure" value="yes"> Отправить объявления на модерацию</label>

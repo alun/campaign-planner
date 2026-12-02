@@ -50,6 +50,20 @@
       Метрика → Настройки счётчика → Доступы → Добавить пользователя → укажите логин <b>{{ account.login }}</b>.</p>
   {% endif %}
 </div>
+<div class="card">
+  <h2>{{ icon("key") }}Данные для маркировки рекламы</h2>
+  <p class="muted">По закону интернет-реклама маркируется. Пометку «Реклама» и регистрацию в ЕРИР делает Яндекс Директ, ему нужны
+    данные рекламодателя. Пока их нет, сервис не отправит кампанию на модерацию.</p>
+  {% if marking_error %}<p class="warn">Не удалось прочитать данные: {{ marking_error }}</p>
+  {% elif marking %}<p class="ok">✓ Заполнено: {{ types[marking.type] or marking.type }}, ИНН {{ masked(marking.tin) }}</p>
+  {% else %}<p class="warn">Не заполнено.</p>{% endif %}
+  {% if not marking_error %}<details{% if not marking %} open{% endif %}><summary>{{ "Изменить" if marking else "Заполнить" }}</summary>
+  <form method="post" action="/account/marking">
+    <label>Рекламодатель<select name="type">{% for k, v in types.items() %}<option value="{{ k }}"{% if marking and marking.type == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+    <label>ИНН<input name="tin" inputmode="numeric" autocomplete="off"></label>
+    <p class="muted">Данные запишем в ваш кабинет Директа. Договоры и данные организации, если они нужны, Директ попросит в кабинете.</p>
+    <button class="btn btn-secondary" type="submit">Сохранить в Директе</button></form></details>{% endif %}
+</div>
 {% endif %}
 
 <div class="card">
