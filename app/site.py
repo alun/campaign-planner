@@ -37,12 +37,34 @@ def normalize_url(raw: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
 
 
+# Запасной DNS по HTTPS: DNS хостинга иногда не может достучаться до DNS-серверов российских зон (так было с 2-berega.ru)
+DOH = ("https://dns.google/resolve", "https://cloudflare-dns.com/dns-query")
+
+
+async def _doh(host: str) -> list[str]:
+    for url in DOH:
+        try:
+            async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+                resp = await client.get(url, params={"name": host, "type": "A"}, headers={"Accept": "application/dns-json"})
+            ips = [a["data"] for a in resp.json().get("Answer", []) if a.get("type") == 1]
+        except (httpx.HTTPError, ValueError, KeyError):
+            continue
+        if ips:
+            log.info("site %s: адрес получен через DNS по HTTPS", host)
+            return ips
+    return []
+
+
 async def _public_ip(host: str) -> str:
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError):
+        ips = [i[4][0] for i in infos]
+    except UnicodeError:
+        ips = []
+    except socket.gaierror:
+        ips = await _doh(host)
+    if not ips:
         raise UserError("Сайт не найден. Проверьте адрес или заполните описание вручную.")
-    ips = [i[4][0] for i in infos]
     if not ips or not all(ipaddress.ip_address(ip).is_global for ip in ips):
         raise UserError("Этот адрес недоступен из интернета. Укажите публичный адрес сайта.")
     return next((ip for ip in ips if ":" not in ip), ips[0])

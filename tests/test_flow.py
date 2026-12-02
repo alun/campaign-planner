@@ -811,3 +811,33 @@ def test_site_proxy_fallback(monkeypatch):
     assert calls == [("missing.ru", None)]
     with pytest.raises(httpx.ConnectTimeout):  # прокси не помог — показываем исходную ошибку
         asyncio.run(site._get("https://dead.ru/"))
+
+
+def test_dns_fallback_over_https(monkeypatch):
+    async def doh(host):
+        return {"shop.invalid": ["178.248.235.113"], "inner.invalid": ["10.0.0.5"]}.get(host, [])
+    monkeypatch.setattr(site, "_doh", doh)
+    assert asyncio.run(site._public_ip("shop.invalid")) == "178.248.235.113"  # обычный DNS не ответил
+    for host, why in (("inner.invalid", "недоступен из интернета"), ("none.invalid", "не найден")):
+        with pytest.raises(UserError, match=why):
+            asyncio.run(site._public_ip(host))
+
+
+def test_doh_answer_parsing(monkeypatch):
+    import httpx
+
+    class Resp:
+        def __init__(self, data):
+            self.data = data
+
+        def json(self):
+            return self.data
+    answers = iter([httpx.ConnectError("down"), {"Answer": [{"type": 5, "data": "x.ru."}, {"type": 1, "data": "1.2.3.4"}]}])
+
+    async def get(self, url, **kw):
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return Resp(a)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    assert asyncio.run(site._doh("x.ru")) == ["1.2.3.4"]  # первый сервис не ответил, взяли второй
