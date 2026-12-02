@@ -72,7 +72,10 @@ def test_invent_choose_and_save_with_images(monkeypatch):
         pics = images.of_plan(pid)
         assert {i.state for i in pics} == {"ready"}
         page = c.get(url).text
-        assert "Использовать" in page and c.get(f"{url}/images/{pics[0].id}.jpg").headers["content-type"] == "image/jpeg"
+        assert "Использовать" in page and "kind=square" in page and "kind=wide" in page
+        from PIL import Image as P
+        sizes = {k: P.open(io.BytesIO(c.get(f"{url}/images/{pics[0].id}.jpg?kind={k}").content)).size for k in ("square", "wide")}
+        assert sizes == {"square": (1024, 1024), "wide": (1536, 864)}
         c.post(f"{url}/images/choose", data={"image": [str(i.id) for i in pics]})
         assert all(i.chosen for i in images.of_plan(pid)) and "Так объявление может выглядеть" in c.get(url).text
         fake = Fake()

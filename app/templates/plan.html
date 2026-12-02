@@ -93,7 +93,9 @@
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">
   {% for im in pics %}
     <div style="border:1px solid #e5e5ea;border-radius:10px;padding:8px">
-      {% if im.state == "ready" %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg" alt="{{ im.idea }}" style="width:100%;border-radius:6px" loading="lazy">
+      {% if im.state == "ready" %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" alt="{{ im.idea }}, формат 16:9" style="width:100%;border-radius:6px" loading="lazy">
+      <div style="display:flex;gap:6px;align-items:flex-end"><img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" alt="{{ im.idea }}, квадрат" style="width:45%;border-radius:6px" loading="lazy">
+        <span class="muted" style="font-size:12px">Сверху 16:9, слева квадрат: так картинка будет обрезана в Директе</span></div>
       <label class="check"><input type="checkbox" name="image" value="{{ im.id }}"{% if im.chosen %} checked{% endif %}> Использовать</label>
       {% elif im.state == "running" %}<p class="muted">Рисуем…</p>
       {% else %}<p class="warn">{{ im.error }}</p>{% endif %}
@@ -107,7 +109,7 @@
   <button class="btn btn-secondary" type="submit">Сохранить выбор</button>{% endif %}
   </form>
   {% elif d and d.spec.images %}<p>В черновик ушло картинок: {{ d.spec.images|length }}.</p>
-  <div style="display:flex;gap:8px;flex-wrap:wrap">{% for im in pics if im.id in d.spec.images %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg" alt="{{ im.idea }}" style="width:200px;border-radius:6px">{% endfor %}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">{% for im in pics if im.id in d.spec.images %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" alt="{{ im.idea }}, 16:9" style="width:200px;border-radius:6px"><img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" alt="{{ im.idea }}, квадрат" style="width:112px;border-radius:6px">{% endfor %}</div>
   {% elif d %}<p class="muted">Черновик сохранён без картинок.</p>{% endif %}
   {% set chosen = pics|selectattr("chosen")|list %}
   {% if chosen and p.ads.groups and variants(p.ads.groups[0]) %}{% set a = variants(p.ads.groups[0])[0] %}
