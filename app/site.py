@@ -2,13 +2,17 @@
 
 import asyncio
 import ipaddress
+import logging
 import socket
 from html.parser import HTMLParser
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from app.config import settings
 from app.errors import UserError
+
+log = logging.getLogger("shoutout.site")
 
 MAX_BYTES = 2_000_000
 MAX_PAGES = 6
@@ -44,8 +48,38 @@ async def _public_ip(host: str) -> str:
     return next((ip for ip in ips if ":" not in ip), ips[0])
 
 
+class Refused(UserError):
+    """Сайт ответил кодом, похожим на блокировку по адресу: через прокси может открыться."""
+
+
+BLOCKED = {401, 403, 407, 429, 451}
+_via_proxy: set[str] = set()  # сайты, которые напрямую не открылись, а через прокси открылись
+
+
 async def _get(url: str) -> tuple[str, str]:
-    """Возвращает итоговый адрес и HTML. Соединяется с проверенным IP, каждый редирект проверяется заново."""
+    """Сначала напрямую; если сайт не ответил или похоже закрыл доступ, через SITE_PROXY (например, прокси в России)."""
+    host = urlsplit(normalize_url(url)).hostname
+    proxy = settings.site_proxy
+    if proxy and host in _via_proxy:
+        return await _fetch(url, proxy)
+    try:
+        return await _fetch(url, None)
+    except (Refused, httpx.HTTPError) as e:
+        if not proxy:
+            raise
+        log.info("site %s: напрямую не открылся (%s), пробуем через прокси", host, type(e).__name__)
+        try:
+            result = await _fetch(url, proxy)
+        except (UserError, httpx.HTTPError) as again:
+            log.info("site %s: через прокси тоже нет (%s)", host, type(again).__name__)
+            raise e
+        _via_proxy.add(host)
+        return result
+
+
+async def _fetch(url: str, proxy: str | None) -> tuple[str, str]:
+    """Итоговый адрес и HTML. Напрямую соединяемся с проверенным IP; через прокси адрес разрешает прокси,
+    но имя всё равно проверяем: внутренние адреса не открываем. Каждый редирект проверяется заново."""
     for _ in range(5):
         url = normalize_url(url)
         parts = urlsplit(url)
@@ -54,16 +88,19 @@ async def _get(url: str) -> tuple[str, str]:
         netloc = f"[{ip}]" if ":" in ip else ip
         if parts.port:
             netloc += f":{parts.port}"
-        async with httpx.AsyncClient(timeout=15, trust_env=False) as client:
+        target, extra = urlunsplit((parts.scheme, netloc, parts.path, parts.query, "")), {"sni_hostname": host}
+        if proxy:
+            target, extra = url, {}
+        async with httpx.AsyncClient(timeout=20 if proxy else 15, trust_env=False, proxy=proxy) as client:
             async with client.stream(
-                "GET",
-                urlunsplit((parts.scheme, netloc, parts.path, parts.query, "")),
-                headers={"Host": host, "User-Agent": "Mozilla/5.0 (compatible; SiteReader/1.0)"},
-                extensions={"sni_hostname": host},
+                "GET", target, headers={"Host": host, "User-Agent": "Mozilla/5.0 (compatible; SiteReader/1.0)"},
+                extensions=extra,
             ) as resp:
                 if resp.is_redirect:
                     url = urljoin(url, resp.headers.get("location", ""))
                     continue
+                if resp.status_code in BLOCKED or resp.status_code >= 500:
+                    raise Refused(f"Сайт не пустил нас (код {resp.status_code}). Проверьте адрес или заполните описание вручную.")
                 if resp.status_code != 200 or "html" not in resp.headers.get("content-type", "html"):
                     raise UserError(f"Сайт ответил кодом {resp.status_code} или не отдал страницу. "
                                     "Проверьте адрес или заполните описание вручную.")

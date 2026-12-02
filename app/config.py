@@ -32,6 +32,7 @@ class Settings:
     wordstat_folder_id: str | None
     launch_enabled: bool = False
     image_model: str | None = None
+    site_proxy: str | None = None
     telegram_bot_token: str | None = None
 
 
@@ -54,6 +55,7 @@ def load() -> Settings:
         wordstat_folder_id=os.environ.get("WORDSTAT_FOLDER_ID") or None,
         launch_enabled=os.environ.get("LAUNCH_ENABLED") == "1",
         image_model=os.environ.get("IMAGE_MODEL") or None,
+        site_proxy=os.environ.get("SITE_PROXY") or None,
         telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
     )
 

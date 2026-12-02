@@ -774,3 +774,40 @@ def test_failed_plan_can_be_retried(monkeypatch):
         assert "Закажите" in page and "не отвечает" not in page and "Попробовать ещё раз" not in page
         c.post(url + "/retry")  # готовое не переписываем
         assert len(runs) == 3
+
+
+def test_site_proxy_fallback(monkeypatch):
+    import dataclasses
+    calls = []
+
+    async def fetch(url, proxy):
+        calls.append((urlsplit(url).hostname, proxy))
+        host = urlsplit(url).hostname
+        if host == "missing.ru":
+            raise UserError("Сайт ответил кодом 404")
+        if proxy is None and host != "open.ru":
+            raise site.Refused("код 403") if host == "blocked.ru" else httpx.ConnectTimeout("timeout")
+        if proxy and host == "dead.ru":
+            raise httpx.ProxyError("нет")
+        return url, "<html>ok</html>"
+    from urllib.parse import urlsplit
+
+    import httpx
+    monkeypatch.setattr(site, "_fetch", fetch)
+    monkeypatch.setattr(site, "_via_proxy", set())
+    monkeypatch.setattr(site, "settings", dataclasses.replace(site.settings, site_proxy=None))
+    with pytest.raises(site.Refused):  # без прокси — прежняя ошибка
+        asyncio.run(site._get("https://blocked.ru/"))
+    monkeypatch.setattr(site, "settings", dataclasses.replace(site.settings, site_proxy="socks5://u:p@proxy:1080"))
+    calls.clear()
+    assert asyncio.run(site._get("https://open.ru/"))[1] == "<html>ok</html>" and calls == [("open.ru", None)]
+    assert asyncio.run(site._get("https://blocked.ru/"))[1] == "<html>ok</html>"
+    asyncio.run(site._get("https://blocked.ru/menu"))  # дальше сразу через прокси
+    assert calls[1:] == [("blocked.ru", None), ("blocked.ru", "socks5://u:p@proxy:1080"), ("blocked.ru", "socks5://u:p@proxy:1080")]
+    assert asyncio.run(site._get("https://slow.ru/"))[1] == "<html>ok</html>"
+    calls.clear()
+    with pytest.raises(UserError, match="404"):  # «нет страницы» — не блокировка, прокси не пробуем
+        asyncio.run(site._get("https://missing.ru/"))
+    assert calls == [("missing.ru", None)]
+    with pytest.raises(httpx.ConnectTimeout):  # прокси не помог — показываем исходную ошибку
+        asyncio.run(site._get("https://dead.ru/"))

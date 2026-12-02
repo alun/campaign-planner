@@ -5,7 +5,7 @@
 |---|---|---|---|
 | fastapi, starlette | 0.165 / 1.10 | MIT / BSD-3-Clause | Веб-приложение |
 | uvicorn[standard] (uvloop, httptools, websockets, watchfiles) | 0.54 | BSD-3-Clause, MIT | HTTP-сервер |
-| httpx (httpcore, h11, anyio, certifi, idna) | 0.28 | BSD-3-Clause, MIT, MPL-2.0 (certifi) | Запросы к API Яндекса и модели |
+| httpx[socks] (httpcore, h11, anyio, certifi, idna, socksio) | 0.28 | BSD-3-Clause, MIT, MPL-2.0 (certifi) | Запросы к API Яндекса, модели и сайтам, SOCKS-прокси |
 | sqlalchemy | 2.1 | MIT | База данных |
 | alembic (mako) | 1.20 | MIT | Миграции |
 | psycopg[binary] | 3.3 | LGPL-3.0 | Драйвер PostgreSQL (используется как библиотека без изменений) |

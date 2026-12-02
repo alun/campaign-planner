@@ -37,6 +37,7 @@ uv run pytest -q                          # тесты, без внешних с
 | `WORDSTAT_API_KEY`, `WORDSTAT_FOLDER_ID` | Вордстат и поиск по открытым источникам (Yandex Cloud Search API) | `docs/wordstat-key.md` |
 | `OPENAI_API_KEY`, `LLM_MODEL`, `LLM_REASONING`, `LLM_BASE_URL` | Языковая модель; меняется без правки кода | `docs/prompts.md` |
 | `IMAGE_MODEL` | Необязательно: модель для картинок; пусто — `LLM_MODEL` | — |
+| `SITE_PROXY` | Необязательно: прокси для сайтов, которые не открываются напрямую | `http://` или `socks5://` с логином и паролем |
 | `ALLOWED_LOGINS` | Кто может войти; пусто — все | — |
 | `LAUNCH_ENABLED` | `1` — разрешить модерацию и запуск. По умолчанию выключено | — |
 | `TELEGRAM_BOT_TOKEN` | Необязательно: уведомления владельцу | BotFather |
