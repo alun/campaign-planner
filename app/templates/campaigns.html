@@ -18,7 +18,7 @@
     Ничего не запустится и не спишется.</p>
   <form method="post" action="/business/{{ b.public_id }}/plan">
     <div class="cols row">
-      <label class="field">Всего, ₽<input name="budget" inputmode="numeric" required value="10000"></label>
+      <label class="field">Бюджет, ₽<input name="budget" inputmode="numeric" required value="10000"></label>
       <label class="field">Дней<input name="days" type="number" min="7" max="90" required value="14"></label>
       <button class="btn btn-ya-plain" type="submit">Составить план</button>
     </div>
