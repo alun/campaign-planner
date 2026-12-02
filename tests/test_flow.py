@@ -273,6 +273,56 @@ def test_forecast_deletes_report(monkeypatch):
     assert calls[-1] == "DeleteForecastReport"
 
 
+def test_login_connects_own_cabinet(monkeypatch):
+    """Прав login:* нет: вход по id и логину из /info, кабинет того же логина подключается сам."""
+    from urllib.parse import parse_qs, urlparse
+
+    from app import yandex
+    from app.db import AdAccount
+    cabinets = {"tok-own": {"ClientId": 950501, "Login": "own-login", "Currency": "RUB"}}
+
+    async def exchange(code):
+        return {"access_token": code, "refresh_token": "r", "expires_in": 3600, "scope": "direct:api audience:use"}
+
+    async def info(token):
+        return {"id": "9001", "login": "own-login", "client_id": "x", "psuid": "p"}
+
+    async def client(token):
+        if token not in cabinets:
+            raise yandex.YandexError("нет кабинета")
+        return cabinets[token]
+
+    monkeypatch.setattr(yandex, "exchange_code", exchange)
+    monkeypatch.setattr(yandex, "user_info", info)
+    monkeypatch.setattr(yandex, "direct_client", client)
+
+    def sign_in(c, code):
+        query = parse_qs(urlparse(c.get("/auth/yandex/login", follow_redirects=False).headers["location"]).query)
+        assert "scope" not in query and "force_confirm" not in query  # все права приложения, без выбора аккаунта
+        return c.get("/auth/yandex/callback", params={"code": code, "state": query["state"][0]}, follow_redirects=False)
+
+    with TestClient(app) as c:
+        assert sign_in(c, "tok-none").headers["location"] == "/dashboard"  # кабинета нет — вход всё равно проходит
+        with get_session() as s:
+            user = s.query(User).filter_by(yandex_id="9001").one()
+            assert user.login == "own-login" and s.query(AdAccount).filter_by(user_id=user.id).count() == 0
+            user.name, user.email = "Алексей", "a@example.com"
+            s.commit()
+        sign_in(c, "tok-own")
+        with get_session() as s:
+            user = s.query(User).filter_by(yandex_id="9001").one()
+            acc = s.query(AdAccount).filter_by(user_id=user.id).one()
+            assert (user.name, user.email) == ("Алексей", "a@example.com")  # без login:* не затираем
+            assert acc.login == "own-login" and acc.scope == "direct:api audience:use"
+            acc.external_id, acc.login = "950777", "other-login"  # кабинет другого логина, подключённый вручную
+            s.commit()
+        sign_in(c, "tok-own")
+        with get_session() as s:
+            assert s.query(AdAccount).filter_by(user_id=user.id).one().login == "other-login"
+        query = parse_qs(urlparse(c.get("/account/connect", follow_redirects=False).headers["location"]).query)
+        assert "scope" not in query and query["force_confirm"] == ["yes"]
+
+
 def test_allowed_logins(monkeypatch):
     from types import SimpleNamespace
     assert web.allowed("anyone")

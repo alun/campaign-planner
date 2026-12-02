@@ -12,20 +12,20 @@ USERINFO_URL = "https://login.yandex.ru/info"
 DIRECT_API = "https://api.direct.yandex.com/json/v5"
 METRIKA_API = "https://api-metrika.yandex.net"
 
-LOGIN_SCOPE = "login:info login:email"
-ACCOUNT_SCOPE = "direct:api metrika:read metrika:write metrika:offline_data"
-
-
 class YandexError(Exception):
     pass
 
 
-def authorize_url(state: str, scope: str, force_confirm: bool = False) -> str:
+def authorize_url(state: str, force_confirm: bool = False) -> str:
+    """Без scope Яндекс запрашивает все права приложения: Директ, Метрику и Аудитории.
+
+    Один набор прав и для входа, и для подключения кабинета: у приложения не бывает двух рабочих
+    токенов с разными правами, урезанный токен входа мог бы испортить сохранённый токен кабинета.
+    """
     params = {
         "response_type": "code",
         "client_id": settings.yandex_client_id,
         "redirect_uri": settings.yandex_redirect_uri,
-        "scope": scope,
         "state": state,
     }
     if force_confirm:
@@ -51,6 +51,7 @@ async def exchange_code(code: str) -> dict:
 
 
 async def user_info(access_token: str) -> dict:
+    """id и login отдаются по токену любого сервиса; имя и почта — только с правами login:*, которых нет."""
     async with httpx.AsyncClient(timeout=20) as client:
         resp = await client.get(
             USERINFO_URL, params={"format": "json"}, headers={"Authorization": f"OAuth {access_token}"}

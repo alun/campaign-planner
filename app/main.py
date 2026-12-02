@@ -57,22 +57,23 @@ def index(request: Request):
     return render(request, "index.html", user=None)
 
 
-def _start_oauth(request: Request, purpose: str, scope: str, force_confirm: bool) -> RedirectResponse:
+def _start_oauth(request: Request, purpose: str, force_confirm: bool) -> RedirectResponse:
     state = secrets.token_urlsafe(24)
     request.session["oauth"] = {"state": state, "purpose": purpose}
-    return RedirectResponse(yandex.authorize_url(state, scope, force_confirm), status_code=303)
+    return RedirectResponse(yandex.authorize_url(state, force_confirm), status_code=303)
 
 
 @app.get("/auth/yandex/login")
 def login(request: Request):
-    return _start_oauth(request, "login", yandex.LOGIN_SCOPE, force_confirm=False)
+    return _start_oauth(request, "login", force_confirm=False)
 
 
 @app.get("/account/connect")
 def connect_account(request: Request):
+    """Кабинет может принадлежать другому логину (Ф-01): force_confirm даёт выбрать аккаунт."""
     if not current_user(request):
         return RedirectResponse("/", status_code=303)
-    return _start_oauth(request, "account", yandex.ACCOUNT_SCOPE, force_confirm=True)
+    return _start_oauth(request, "account", force_confirm=True)
 
 
 @app.get("/auth/yandex/callback")
@@ -110,22 +111,67 @@ async def _finish_login(request: Request, token: dict):
             user = User(yandex_id=str(info["id"]))
             s.add(user)
         user.login = info.get("login", "")
-        user.name = info.get("display_name") or info.get("real_name")
-        user.email = info.get("default_email")
+        # Прав login:* у приложения нет: имя и почту Яндекс не отдаёт, прежние значения не затираем
+        user.name = info.get("display_name") or info.get("real_name") or user.name
+        user.email = info.get("default_email") or user.email
         user.last_login_at = utcnow()
         s.commit()
-        request.session["user_id"] = user.id
-    log.info("user %s logged in", user.id)
+        user_id = user.id
+        request.session["user_id"] = user_id
+    log.info("user %s logged in", user_id)
+    await _connect_on_login(user_id, token)
     return RedirectResponse("/dashboard", status_code=303)
+
+
+async def _connect_on_login(user_id: int, token: dict) -> None:
+    """Токен входа уже даёт доступ к Директу: если у логина есть свой кабинет, подключаем его сразу.
+
+    Кабинет другого логина не трогаем — его подключают отдельно, с выбором аккаунта.
+    Нет кабинета или он занят другим пользователем — молча пропускаем, вход от этого не зависит.
+    """
+    try:
+        client = await yandex.direct_client(token["access_token"])
+    except (yandex.YandexError, httpx.HTTPError, ValueError, KeyError, IndexError) as e:
+        log.info("no direct account on login for user %s: %s", user_id, e)
+        return
+    with get_session() as s:
+        current = s.scalar(select(AdAccount).where(AdAccount.user_id == user_id))
+        if current and current.external_id != str(client["ClientId"]):
+            return
+        if _store_account(s, user_id, client, token) is None:
+            log.info("user %s connected direct account %s on login", user_id, client["ClientId"])
+
+
+def _store_account(s, user_id: int, client: dict, token: dict) -> str | None:
+    """Сохраняет кабинет за пользователем; возвращает логин кабинета, если тот уже занят другим пользователем."""
+    external_id = str(client["ClientId"])
+    acc = s.scalar(select(AdAccount).where(AdAccount.external_id == external_id))
+    if acc and acc.user_id != user_id:
+        return client["Login"]
+    # В первой версии — один активный кабинет: подключение нового заменяет прежний
+    for old in s.scalars(select(AdAccount).where(AdAccount.user_id == user_id)):
+        if old.external_id != external_id:
+            s.delete(old)
+    if acc is None:
+        acc = AdAccount(user_id=user_id, external_id=external_id)
+        s.add(acc)
+    acc.login = client["Login"]
+    acc.currency = client.get("Currency")
+    acc.access_token_enc = encrypt(token["access_token"])
+    acc.refresh_token_enc = encrypt(token["refresh_token"]) if token.get("refresh_token") else None
+    acc.token_expires_at = utcnow() + timedelta(seconds=int(token.get("expires_in", 0))) if token.get("expires_in") else None
+    acc.scope = token.get("scope")
+    acc.connected_at = utcnow()
+    s.commit()
+    return None
 
 
 async def _finish_account(request: Request, token: dict):
     user = current_user(request)
     if not user:
         return RedirectResponse("/", status_code=303)
-    access = token["access_token"]
     try:
-        client = await yandex.direct_client(access)
+        client = await yandex.direct_client(token["access_token"])
     except yandex.YandexError as e:
         log.warning("direct clients.get failed for user %s: %s", user.id, e)
         return error_page(
@@ -135,33 +181,17 @@ async def _finish_account(request: Request, token: dict):
             "условия использования API (Директ → Инструменты → API). Затем подключите кабинет ещё раз. "
             f"Подробности: {e}",
         )
-    external_id = str(client["ClientId"])
     with get_session() as s:
-        acc = s.scalar(select(AdAccount).where(AdAccount.external_id == external_id))
-        if acc and acc.user_id != user.id:
-            return error_page(
-                request,
-                f"Кабинет {client['Login']} уже подключён другим пользователем сервиса",
-                "Один кабинет может управляться только из одной учётной записи, иначе бюджеты будут конфликтовать. "
-                "Войдите под той учётной записью или попросите её владельца отключить кабинет.",
-                status=409,
-            )
-        # В первой версии — один активный кабинет: подключение нового заменяет прежний
-        for old in s.scalars(select(AdAccount).where(AdAccount.user_id == user.id)):
-            if old.external_id != external_id:
-                s.delete(old)
-        if acc is None:
-            acc = AdAccount(user_id=user.id, external_id=external_id)
-            s.add(acc)
-        acc.login = client["Login"]
-        acc.currency = client.get("Currency")
-        acc.access_token_enc = encrypt(access)
-        acc.refresh_token_enc = encrypt(token["refresh_token"]) if token.get("refresh_token") else None
-        acc.token_expires_at = utcnow() + timedelta(seconds=int(token.get("expires_in", 0))) if token.get("expires_in") else None
-        acc.scope = token.get("scope")
-        acc.connected_at = utcnow()
-        s.commit()
-    log.info("user %s connected direct account %s", user.id, external_id)
+        taken = _store_account(s, user.id, client, token)
+    if taken:
+        return error_page(
+            request,
+            f"Кабинет {taken} уже подключён другим пользователем сервиса",
+            "Один кабинет может управляться только из одной учётной записи, иначе бюджеты будут конфликтовать. "
+            "Войдите под той учётной записью или попросите её владельца отключить кабинет.",
+            status=409,
+        )
+    log.info("user %s connected direct account %s", user.id, client["ClientId"])
     return RedirectResponse("/account", status_code=303)
 
 
