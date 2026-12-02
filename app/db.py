@@ -194,6 +194,7 @@ class Image(Base):
     error: Mapped[str | None] = mapped_column(Text)
     data: Mapped[bytes | None] = mapped_column(LargeBinary)
     chosen: Mapped[bool] = mapped_column(default=False)
+    ad_group: Mapped[int | None]  # номер группы объявлений в плане; пусто — подходит ко всем
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

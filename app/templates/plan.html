@@ -88,6 +88,7 @@
   {% set ready = pics|selectattr("state", "equalto", "ready")|list %}
   <p class="muted">На сайтах-партнёрах объявление с картинкой заметнее. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата Директа: квадрат и 16:9.</p>
   {% if busy %}<p>Рисуем… Одна картинка — около минуты. Страница обновится сама.</p><script>poll(6000)</script>{% endif %}
+  {% macro where(im) %}{% set g = p.ads.groups[im.ad_group] if im.ad_group is not none and im.ad_group < p.ads.groups|length else none %}<span class="tag tag-plain">{{ "к группе «%s»"|format(g.name) if g else "ко всем объявлениям" }}</span>{% endmacro %}
   {% if pics and not d %}
   <form method="post" action="/plan/{{ p.public_id }}/images/choose">
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">
@@ -99,13 +100,13 @@
       <label class="check"><input type="checkbox" name="image" value="{{ im.id }}"{% if im.chosen %} checked{% endif %}> Использовать</label>
       {% elif im.state == "running" %}<p class="muted">Рисуем…</p>
       {% else %}<p class="warn">{{ im.error }}</p>{% endif %}
-      {% if im.angle %}<p class="muted" style="margin:4px 0">{{ pic_angles.get(im.angle, "") }}</p>{% endif %}
+      {% if im.angle %}<p class="muted" style="margin:4px 0">{{ pic_angles.get(im.angle, "") }} {{ where(im) }}</p>{% endif %}
       <p style="margin:0;font-size:14px">{{ im.idea }}</p>
       {% if im.prompt and not busy %}<button class="btn btn-link" type="submit" formaction="/plan/{{ p.public_id }}/images/redraw" name="redraw" value="{{ im.id }}">Нарисовать заново</button>{% endif %}
     </div>
   {% endfor %}
   </div>
-  {% if ready and not busy %}<p class="muted">Выберите до {{ max_pics }}. Директ сам решает, какую картинку показать с каким объявлением.</p>
+  {% if ready and not busy %}<p class="muted">Картинка покажется только рядом с объявлениями своей группы, общая — со всеми. К каждой группе — до {{ max_pics }} картинок вместе с общими.</p>
   <button class="btn btn-secondary" type="submit">Сохранить выбор</button>{% endif %}
   </form>
   {% elif d and d.spec.images %}<p>В черновик ушло картинок: {{ d.spec.images|length }}.</p>
@@ -116,9 +117,11 @@
   {% if shown and flat %}
   <div id="previews"{% if not d and not shown|selectattr("chosen")|list %} hidden{% endif %}>
   <h3>Так объявление может выглядеть на сайте-партнёре</h3>
-  <p class="muted">По примеру на каждую выбранную картинку. Какую картинку показать с каким объявлением, решает Директ.</p>
+  <p class="muted">По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает Директ.</p>
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;align-items:start">
-  {% for im in shown %}{% set a, url = flat[loop.index0 % flat|length] %}
+  {% for im in shown %}
+    {% set g = p.ads.groups[im.ad_group] if im.ad_group is not none and im.ad_group < p.ads.groups|length else none %}
+    {% set a, url = (variants(g)[0], g.url or b.url) if g and variants(g) else flat[loop.index0 % flat|length] %}
     <div data-preview="{{ im.id }}" style="border:1px solid #e5e5ea;border-radius:10px;overflow:hidden"{% if not d and not im.chosen %} hidden{% endif %}>
       <img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" alt="" style="width:100%;display:block" loading="lazy">
       <div style="padding:10px"><div style="font-weight:600">{{ a.title }}</div><div style="font-size:14px">{{ a.text }}</div>

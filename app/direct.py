@@ -26,6 +26,7 @@ AUTOTARGETING = {"Categories": {"Exact": "YES", "Narrow": "YES", "Alternative": 
 OFF = ("ALTERNATIVE_TEXTS_ENABLED", "AUTO_ASSETS_ENABLED")
 # Организации Яндекс Бизнеса мы не привязываем, товарного фида нет: без них эти места бесполезны. По умолчанию всё включено
 PLACES = {"SearchResults": "YES", "DynamicPlaces": "YES", "ProductGallery": "NO", "Maps": "NO", "SearchOrganizationList": "NO"}
+MAX_FILES = 5  # картинок у одного объявления
 AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
 
 
@@ -194,8 +195,8 @@ async def _group(token: str, cid: int, gid: int, g: dict, s: dict, callouts: lis
     href, extra = g.get("url") or s["url"], {"AdExtensionIds": callouts} if callouts else {}
     if links:
         extra["SitelinkSetId"] = links
-    if s.get("image_hashes"):
-        extra["AdImageHashes"] = s["image_hashes"]
+    if hashes := group_hashes(s, g):
+        extra["AdImageHashes"] = hashes
     # один заголовок и один текст: Директу нечего комбинировать, показывается то, что утвердил владелец
     missing = [{"AdGroupId": gid, "ResponsiveAd": {"Titles": [a["title"]], "Texts": [a["text"]], "Href": href, **extra}}
                for a in variants(g) if (a["title"], a["text"], href.rstrip("/")) not in have_ads]
@@ -235,22 +236,31 @@ async def upload(token: str, images: list[tuple[str, bytes]]) -> list[str]:
     return hashes
 
 
+def group_hashes(s: dict, g: dict) -> list[str]:
+    """Картинки группы. В черновиках до привязки к группам был один список на всю кампанию."""
+    return g["image_hashes"] if "image_hashes" in g else s.get("image_hashes") or []
+
+
 def image_hashes(ad: dict) -> set[str]:
     return {x["AdImageHash"] if isinstance(x, dict) else x for x in ad["ResponsiveAd"].get("AdImages") or []}
 
 
-async def save(token: str, s: dict, on_campaign, images: list[tuple[str, bytes]] = (), on_images=None) -> list[str]:
-    """Создаёт недостающее и возвращает расхождения с утверждённой версией. on_campaign сохраняет номер сразу,
-    on_images — номера загруженных картинок: по ним потом сверяем объявления."""
+async def save(token: str, s: dict, on_campaign, images: dict[int, list[tuple[str, bytes]]] | None = None,
+               on_images=None) -> list[str]:
+    """Создаёт недостающее и возвращает расхождения с утверждённой версией. on_campaign сохраняет номер сразу.
+    images — файлы картинок по их номерам, а в группах spec["groups"][i]["images"] — какие из них к этой группе.
+    on_images получает загруженные картинки каждой группы: по ним потом сверяем объявления."""
     old = await find(token, s["name"])
     if old and old["Status"] != "DRAFT":
         raise UserError("Кампанию уже отправили на модерацию в кабинете Директа. Сервис её больше не меняет.")
     cid = old["Id"] if old else ids(await call(token, "campaigns", "add", {"Campaigns": [campaign(s)]}))[0]
     on_campaign(cid)
     if images:
-        s = {**s, "image_hashes": await upload(token, list(images))}
+        uploaded = {i: await upload(token, f) for i, f in images.items()}
+        s = {**s, "groups": [{**g, "image_hashes": [h for i in g.get("images") or [] for h in uploaded.get(i, [])][:MAX_FILES]}
+                             for g in s["groups"]]}
         if on_images:
-            on_images(s["image_hashes"])
+            on_images([g["image_hashes"] for g in s["groups"]])
     have = {g["Name"]: g["Id"] for g in await items(token, "adgroups", "AdGroups", {
         "SelectionCriteria": {"CampaignIds": [cid]}, "FieldNames": ["Id", "Name"]})}
     callouts = await _callouts(token, s["callouts"])
@@ -372,8 +382,10 @@ async def _check_ads(token: str, crit: dict, groups: list[dict], s: dict) -> lis
     sets = await _sitelinks(token, links) if links else [None]
     if any(a["ResponsiveAd"].get("SitelinkSetId") not in sets for a in found):
         out.append("быстрые ссылки")
-    if "image_hashes" in s and any(image_hashes(a) != set(s["image_hashes"]) for a in found):
-        out.append("картинки")
+    if "image_hashes" in s or any("image_hashes" in g for g in s["groups"]):
+        want = {g["name"]: set(group_hashes(s, g)) for g in s["groups"]}
+        if any(image_hashes(a) != want.get(names.get(a["AdGroupId"], ""), set()) for a in found):
+            out.append("картинки")
     return out
 
 

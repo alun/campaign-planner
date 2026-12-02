@@ -21,8 +21,10 @@ from app.web import error_page
 log = logging.getLogger("shoutout.images")
 router = APIRouter()
 ANGLES = {"result": "Результат", "offer": "Предложение", "convenience": "Удобство", "atmosphere": "Атмосфера"}
-CONCEPTS = llm.obj(images=llm.arr(llm.obj(angle={"type": "string", "enum": list(ANGLES)}, idea=llm.STR, prompt=llm.STR)))
+# group — номер группы объявлений с 1, 0 — картинка подходит к любому объявлению кампании
+CONCEPTS = llm.obj(images=llm.arr(llm.obj(group=llm.INT, angle={"type": "string", "enum": list(ANGLES)}, idea=llm.STR, prompt=llm.STR)))
 MAX_CHOSEN = 3  # у объявления до 5 картинок: по два формата на каждую выбранную, последняя только широкая
+MAX_IDEAS = 6
 SIZE = "1536x1024"
 PARALLEL = 2
 
@@ -52,13 +54,32 @@ def crops(data: bytes) -> dict[str, bytes]:
     return out
 
 
-def files(images: list[Image]) -> list[tuple[str, bytes]]:
-    """Файлы для Директа в порядке важности, не больше пяти: широкая и квадрат каждой выбранной."""
-    out = []
-    for im in images:
-        c = crops(im.data)
-        out += [(f"shoutout-{im.plan_id}-{im.id}-wide", c["wide"]), (f"shoutout-{im.plan_id}-{im.id}-square", c["square"])]
-    return out[:5]
+def files(im: Image) -> list[tuple[str, bytes]]:
+    """Файлы одной картинки для Директа: сначала широкая, потом квадрат."""
+    c = crops(im.data)
+    return [(f"shoutout-{im.plan_id}-{im.id}-wide", c["wide"]), (f"shoutout-{im.plan_id}-{im.id}-square", c["square"])]
+
+
+def fits(im: Image, group: int) -> bool:
+    return im.ad_group is None or im.ad_group == group
+
+
+def for_group(chosen: list[Image], group: int) -> list[Image]:
+    """Картинки к объявлениям группы: сначала нарисованные именно для неё, потом общие."""
+    return sorted((i for i in chosen if fits(i, group)), key=lambda i: (i.ad_group is None, i.n))
+
+
+def ordered(pics: list[Image]) -> list[Image]:
+    """Для показа владельцу: по группам, общие в конце."""
+    return sorted(pics, key=lambda i: (i.ad_group is None, i.ad_group or 0, i.n))
+
+
+def _groups_text(plan_ads: dict) -> str:
+    rows = []
+    for n, g in enumerate(plan_ads["groups"], 1):
+        titles = "; ".join(a["title"] for a in direct.variants(g))
+        rows.append(f"{n}. {g['name']}" + (f" — заголовки: {titles}" if titles else ""))
+    return "\n".join(rows)
 
 
 def problem(c: dict) -> str | None:
@@ -95,10 +116,10 @@ async def _draw_all(ids_prompts: list[tuple[int, str]]) -> None:
 
 async def invent(plan_id: int, prof: dict, plan_ads: dict) -> None:
     """Придумать сюжеты и нарисовать. Ошибка сюжетов записывается одной строкой-заглушкой."""
-    titles = "\n".join(a["title"] for g in plan_ads["groups"] for a in direct.variants(g))
+    count = len(plan_ads["groups"])
     try:
-        concepts = (await llm.ask("images", f"Факты:\n{ads.facts(prof)}\n\nЗаголовки объявлений:\n{titles}", CONCEPTS)).data["images"]
-        concepts = [c for c in concepts if not problem(c)][:5]
+        concepts = (await llm.ask("images", f"Факты:\n{ads.facts(prof)}\n\nГруппы объявлений:\n{_groups_text(plan_ads)}", CONCEPTS)).data["images"]
+        concepts = [c for c in concepts if not problem(c)][:MAX_IDEAS]
         if not concepts:
             raise UserError("Модель не придумала подходящих сюжетов. Попробуйте ещё раз.")
     except UserError as e:
@@ -108,7 +129,8 @@ async def invent(plan_id: int, prof: dict, plan_ads: dict) -> None:
         return
     with get_session() as s:
         s.execute(delete(Image).where(Image.plan_id == plan_id))
-        rows = [Image(plan_id=plan_id, n=n, angle=c["angle"], idea=c["idea"], prompt=c["prompt"], state="running")
+        rows = [Image(plan_id=plan_id, n=n, angle=c["angle"], idea=c["idea"], prompt=c["prompt"], state="running",
+                      ad_group=c["group"] - 1 if 1 <= (c.get("group") or 0) <= count else None)
                 for n, c in enumerate(concepts)]
         s.add_all(rows)
         s.commit()
@@ -156,8 +178,11 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
             tasks.add_task(_draw, im.id, im.prompt)
     elif action == "choose":
         chosen = {int(x) for x in form.get("image", []) if x.isdigit()} & {i.id for i in have if i.state == "ready"}
-        if len(chosen) > MAX_CHOSEN:
-            return error_page(request, "Слишком много картинок", f"Выберите не больше {MAX_CHOSEN}: у объявления в Директе до пяти файлов.")
+        picked = [i for i in have if i.id in chosen]
+        crowded = [g["name"] for n, g in enumerate(p.ads["groups"]) if len(for_group(picked, n)) > MAX_CHOSEN]
+        if crowded:
+            return error_page(request, "Слишком много картинок", f"У объявления в Директе до пяти файлов, поэтому к каждой группе — "
+                              f"не больше {MAX_CHOSEN} картинок вместе с общими. Многовато для: " + ", ".join(crowded) + ".")
         with get_session() as s:
             for i in have:
                 s.execute(update(Image).where(Image.id == i.id).values(chosen=i.id in chosen))
