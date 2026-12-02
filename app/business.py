@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 
-from app import keywords, profile, regions, site, topics
+from app import keywords, profile, regions, site, topics, websearch
 from app.crypto import decrypt
 from app.db import AdAccount, Business, get_session
 from app.errors import UserError
@@ -75,7 +75,8 @@ async def _run(business_id: int, fallback: str, work) -> None:
 
 async def _profile_task(business_id: int, url: str) -> None:
     async def work():
-        result = await profile.build(*await site.read_site(url))
+        text, pages = await site.read_site(url)
+        result = await profile.build(text, pages, web=await websearch.find(url, text))
         return {"state": "profile_ready", "profile": result.data, "error": None}
     await _run(business_id, "profile_ready", work)
 
