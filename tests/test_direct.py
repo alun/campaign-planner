@@ -78,7 +78,7 @@ class Fake:
         if "Ids" in crit:
             rows = [x for x in rows if x["Id"] in crit["Ids"]]
         if service == "ads":  # в ответе уточнения приходят объектами AdExtensions, картинки — в AdImages
-            rows = [{**x, "ResponsiveAd": {**x["ResponsiveAd"], "AdImages": [{"AdImageHash": h} for h in x["ResponsiveAd"].get("AdImageHashes", [])] or None, "AdExtensions": [
+            rows = [{**x, "ResponsiveAd": {**x["ResponsiveAd"], "AdImages": {"Items": [{"ImageHash": h, "Status": "ACCEPTED"} for h in x["ResponsiveAd"].get("AdImageHashes", [])]} if x["ResponsiveAd"].get("AdImageHashes") else None, "AdExtensions": [
                 {"AdExtensionId": i, "Type": "CALLOUT"} for i in x["ResponsiveAd"].get("AdExtensionIds", [])]}} for x in rows]
         return {self.KEYS[service]: list(rows)}
 
@@ -546,3 +546,28 @@ def test_merged_groups_reach_the_draft(monkeypatch):
         assert "совпали с планом" in c.post(url + "/draft").text
     assert [g["Name"] for g in fake.db["adgroups"]] == ["1. Маникюр", "2. Педикюр + Цены"]
     assert len([k for k in fake.db["keywords"] if k["Keyword"] != direct.AUTO]) == 3
+
+
+def test_direct_collapses_word_forms_and_repeated_phrases(monkeypatch):
+    """Как в кабинете 2026-12-02: «овощи»/«овощей» — одно минус-слово, «доставка воков» не создаётся рядом с «вок доставка»."""
+    kw = {**KW, "minus_words": ["овощи", "овощей", "корпусный", "корпусных", "курсы"]}
+    s = direct.spec(PLAN, "https://example.com/", kw, "x", None)
+    s["groups"][0]["phrases"] = s["groups"][0]["phrases"] + ["вок доставка", "доставка воков"]
+    fake = Fake()
+    monkeypatch.setattr(direct, "call", fake)
+    assert asyncio.run(direct.save("t", s, lambda c: None)) == []
+    camp = fake.db["campaigns"][0]
+    camp["NegativeKeywords"] = {"Items": ["овощей", "корпусных", "курсы"]}
+    fake.db["keywords"] = [k for k in fake.db["keywords"] if k["Keyword"] != "доставка воков"]
+    assert asyncio.run(direct.check("t", camp["Id"], s)) == []
+    fake.db["keywords"] = [k for k in fake.db["keywords"] if k["Keyword"] != "вок доставка"]
+    assert "фразы" in asyncio.run(direct.check("t", camp["Id"], s))
+    camp["NegativeKeywords"] = {"Items": ["овощей", "курсы"]}
+    assert "минус-слова" in asyncio.run(direct.check("t", camp["Id"], s))
+
+
+def test_same_word():
+    from app import keywords
+    assert keywords.same_word("вок", "воков") and keywords.same_word("овощи", "овощей")
+    assert keywords.same_word("ингредиенты", "ингредиентов")
+    assert not keywords.same_word("пицца", "пиццерия") and not keywords.same_word("суп", "сушеный")

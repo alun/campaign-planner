@@ -242,7 +242,11 @@ def group_hashes(s: dict, g: dict) -> list[str]:
 
 
 def image_hashes(ad: dict) -> set[str]:
-    return {x["AdImageHash"] if isinstance(x, dict) else x for x in ad["ResponsiveAd"].get("AdImages") or []}
+    """Хеши картинок объявления. Директ отдаёт их как {"Items": [{"ImageHash": …}]}."""
+    found = ad["ResponsiveAd"].get("AdImages") or []
+    if isinstance(found, dict):
+        found = found.get("Items") or []
+    return {x.get("ImageHash") or x.get("AdImageHash") if isinstance(x, dict) else x for x in found}
 
 
 async def save(token: str, s: dict, on_campaign, images: dict[int, list[tuple[str, bytes]]] | None = None,
@@ -300,7 +304,7 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
         out.append("счётчик Метрики")
     # Директ сам оставляет одну форму слова («бесплатный» и «бесплатно»), это не расхождение
     minus = set((c.get("NegativeKeywords") or {}).get("Items") or [])
-    if minus - set(s["minus"]) or {keywords.stem(w) for w in minus} != {keywords.stem(w) for w in s["minus"]}:
+    if minus - set(s["minus"]) or any(not any(keywords.same_word(w, m) for m in minus) for w in s["minus"]):
         out.append("минус-слова")
     settings = {x["Option"]: x["Value"] for x in u.get("Settings") or []}
     if settings.get(OFF[0]) != "NO":
@@ -313,7 +317,9 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
     if any(set(g["RegionIds"]) != set(s["regions"]) for g in groups):
         out.append("регионы показа")
     phrases = await items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]})
-    if {k["Keyword"] for k in phrases} - {AUTO} != {p for g in s["groups"] for p in g["phrases"]}:
+    # повтор с теми же словами в другой форме или порядке («доставка воков» при «вок доставка») Директ не создаёт
+    have, want = {k["Keyword"] for k in phrases} - {AUTO}, {p for g in s["groups"] for p in g["phrases"]}
+    if have - want or any(not any(keywords.same_phrase(p, h) for h in have) for p in want - have):
         out.append("фразы")
     # черновик уже создан: если содержание не прочиталось, говорим об этом, а не считаем сохранение сорванным
     for verify, unread in ((_check_ads, "тексты объявлений прочитать не удалось"),

@@ -33,6 +33,32 @@ def stem(word: str) -> str:
     return word[:5]
 
 
+def same_word(a: str, b: str) -> bool:
+    """Формы одного слова, как их склеивает Директ: «вок» и «воков», «овощи» и «овощей», «корпусный» и «корпусных».
+
+    Грубое правило по окончаниям: «роллы» и «ролики» оно тоже сочтёт одним словом. Годится только для сверки,
+    где слово пропало в Директе, а похожее осталось; лишнее слово в Директе сверка ловит отдельно."""
+    if a == b:
+        return True
+    n = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    short, long = sorted((len(a), len(b)))
+    return n >= 3 and short - n <= 2 and long - n <= 3  # окончания, а не другое слово («пицца» и «пиццерия»)
+
+
+def same_phrase(a: str, b: str) -> bool:
+    """Одна фраза для Директа: те же слова с точностью до формы и порядка («доставка воков» = «вок доставка»)."""
+    x, y = a.split(), b.split()
+    if len(x) != len(y):
+        return False
+    rest = list(y)
+    for w in x:
+        k = next((i for i, v in enumerate(rest) if same_word(w, v)), None)
+        if k is None:
+            return False
+        rest.pop(k)
+    return True
+
+
 def stems(text: str) -> set[str]:
     return {stem(w) for w in WORD.findall(text.lower()) if len(w) > 3}
 
