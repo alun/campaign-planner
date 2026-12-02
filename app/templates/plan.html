@@ -39,6 +39,7 @@
   {% endif %}
 </div>
 {% endif %}
+{% macro go(url, text) %}<a href="{{ url }}" target="_blank" rel="noopener">{{ text }}</a>{% endmacro %}
 {% if p.ads %}
 <div class="card">
   <h2>Объявления</h2>
@@ -53,10 +54,10 @@
   {% for a in variants(g) %}
   <p class="muted" style="margin:0">{{ loop.index }}. {{ angles.get(a.angle, "Объявление") }}</p>
   <div class="ad"><div class="ad-title">{{ a.title }}</div>
-    <div class="muted ad-small">Реклама · {{ g.url or b.url }}</div>
+    <div class="muted ad-small">Реклама · {{ go(g.url or b.url, g.url or b.url) }}</div>
     <div>{{ a.text }}</div>
     {% if p.ads.callouts %}<div class="muted ad-small">{{ p.ads.callouts|join(" · ") }}</div>{% endif %}
-    {% if p.ads.sitelinks %}<div class="ad-links">{{ p.ads.sitelinks|map(attribute="title")|join(" · ") }}</div>{% endif %}
+    {% if p.ads.sitelinks %}<div class="ad-links">{% for x in p.ads.sitelinks %}{{ " · " if not loop.first }}{{ go(x.url, x.title) }}{% endfor %}</div>{% endif %}
   </div>
   {% endfor %}
   {% endfor %}
@@ -73,10 +74,10 @@
       <button class="x" type="button" data-remove aria-label="Убрать объявление" title="Убрать объявление">×</button></p>
     <div class="ad">
       <input class="cell ad-title" name="t{{ n }}_{{ k }}" value="{{ a.title if a else "" }}" placeholder="Заголовок" data-max="56" aria-label="Заголовок" autocomplete="off">
-      <div class="muted ad-small">Реклама · <span data-url>{{ g.url or b.url }}</span></div>
+      <div class="muted ad-small">Реклама · <a data-url href="{{ g.url or b.url }}" target="_blank" rel="noopener">{{ g.url or b.url }}</a></div>
       <input class="cell" name="x{{ n }}_{{ k }}" value="{{ a.text if a else "" }}" placeholder="Текст объявления" data-max="81" aria-label="Текст" autocomplete="off">
       <div class="muted ad-small" data-callouts>{{ p.ads.callouts|join(" · ") }}</div>
-      <div class="ad-links" data-links>{{ (p.ads.sitelinks or [])|map(attribute="title")|join(" · ") }}</div>
+      <div class="ad-links" data-links>{% for x in p.ads.sitelinks or [] %}{{ " · " if not loop.first }}{{ go(x.url, x.title) }}{% endfor %}</div>
     </div>
   </div>
   {% endfor %}
@@ -118,12 +119,15 @@
     };
     const live = () => {
       const callouts = [...chips.querySelectorAll("input[type=hidden]")].map(i => i.value).join(" · ");
-      const links = [...table.querySelectorAll("input[name=st]")].map(i => i.value.trim()).filter(Boolean).join(" · ");
+      const web = u => /^https?:\/\//i.test(u) ? u : "";  // в ссылку только адреса сайтов
+      const link = (url, text) => { const a = document.createElement(url ? "a" : "span"); a.textContent = text; if (url) Object.assign(a, { href: url, target: "_blank", rel: "noopener" }); return a; };
+      const rows = [...table.querySelectorAll("tr")].map(tr => [tr.querySelector("[name=st]")?.value.trim(), tr.querySelector("[name=su]")?.value.trim()]).filter(([t]) => t);
       form.querySelectorAll("[data-callouts]").forEach(e => { e.textContent = callouts; });
-      form.querySelectorAll("[data-links]").forEach(e => { e.textContent = links; });
+      form.querySelectorAll("[data-links]").forEach(e => { e.replaceChildren(...rows.flatMap(([t, u], i) => [...(i ? [" · "] : []), link(web(u), t)])); });
       form.querySelectorAll("[data-group]").forEach(g => {
         const u = g.querySelector("input[name^=u]");
-        g.querySelectorAll("[data-url]").forEach(e => { e.textContent = u.value.trim() || u.dataset.default; });
+        const to = u.value.trim() || u.dataset.default;
+        g.querySelectorAll("[data-url]").forEach(e => { e.textContent = to; web(to) ? e.href = to : e.removeAttribute("href"); });
         g.querySelector("[data-add-ad]").hidden = !g.querySelector("[data-ad][hidden]");
         g.querySelectorAll("[data-ad]:not([hidden]) [data-num]").forEach((e, i) => { e.textContent = i + 1; });
       });
