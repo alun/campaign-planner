@@ -33,6 +33,7 @@ class Settings:
     launch_enabled: bool = False
     image_model: str | None = None
     site_proxy: str | None = None
+    resume: bool = True
     telegram_bot_token: str | None = None
 
 
@@ -56,6 +57,7 @@ def load() -> Settings:
         launch_enabled=os.environ.get("LAUNCH_ENABLED") == "1",
         image_model=os.environ.get("IMAGE_MODEL") or None,
         site_proxy=os.environ.get("SITE_PROXY") or None,
+        resume=os.environ.get("RESUME_ON_START", "1") != "0",
         telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
     )
 
