@@ -9,7 +9,7 @@
 <div class="card"><h2>Цели Метрики</h2>
   {% if problem %}<p class="warn">{{ problem }}</p>
   {% elif not d.spec.counter %}<p class="warn">У кампании нет счётчика Метрики, поэтому обращения посчитать нельзя.</p>
-  {% elif not goals %}<p class="warn">В счётчике № {{ d.spec.counter }} нет целей. Добавьте их в Метрике: звонок, заявка, переход в мессенджер.</p>
+  {% elif not goals %}<p class="warn">В счётчике № {{ d.spec.counter }} нет целей. Добавьте их в Метрике: звонок, заявка, переход в мессенджер.</p>{% include "_metrika_help.html" %}
   {% else %}<p class="muted">Что считать обращением. Это действия на сайте, а не подтверждённые продажи: клик по телефону не значит, что позвонили.</p>
   <form method="post" action="/plan/{{ p.public_id }}/stats/goals">
     {% for g in goals %}<label class="check"><input type="checkbox" name="goal" value="{{ g.id }}"{% if g.id in stat.goals %} checked{% endif %}> {{ g.name }}</label>{% endfor %}

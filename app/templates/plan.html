@@ -89,7 +89,7 @@
   {% if d.mismatches %}<p class="warn">В кабинете отличается от вашего плана: {{ d.mismatches|join("; ") }}. Проверьте это в Директе до запуска.</p>
   {% else %}<p>Бюджет, срок, регион, места показа, запросы и объявления в кабинете совпали с планом.</p>{% endif %}
   <p>Где показываем: {{ "Поиск и сайты-партнёры Яндекса" if d.spec.networks is not defined or d.spec.networks else "только Поиск" }}{{ ", без Карт и товарной галереи" if d.spec.places else ". Карты и товарная галерея включены Директом по умолчанию" }}.</p>
-  {% if not d.spec.counter %}<p class="warn">Не нашли ровно один счётчик Метрики для этого сайта, поэтому кампания без счётчика.</p>{% endif %}
+  {% if not d.spec.counter %}<p class="warn">Не нашли ровно один счётчик Метрики для этого сайта, поэтому кампания без счётчика.</p>{% include "_metrika_help.html" %}{% endif %}
   <p><a class="btn btn-ya-plain" href="/plan/{{ p.public_id }}/campaign">Запуск и статус</a></p>
   <p><a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Открыть Директ</a></p>
   {% elif d and d.state == "running" %}
