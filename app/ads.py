@@ -209,7 +209,7 @@ def from_form(form: dict[str, list[str]], old: dict, base: str,
               own: set[str] = frozenset()) -> tuple[dict, list[str]]:
     """Правки владельца. Числа и названия он подтверждает сам, поэтому проверяются только правила площадки."""
     def lines(name: str) -> list[str]:
-        raw = (form.get(name) or [""])[0].splitlines()
+        raw = "\n".join(form.get(name) or []).splitlines()
         return list(dict.fromkeys(" ".join(x.split()) for x in raw if x.strip()))
 
     def page(raw: str, where: str, section: bool = False) -> str:
@@ -245,7 +245,9 @@ def from_form(form: dict[str, list[str]], old: dict, base: str,
     callouts = lines("callouts")
     errors += [f"«{x}»: {why}" for x in callouts if (why := problem(x, CALLOUT, x, [], own))]
     links: list[dict] = []
-    for line in lines("sitelinks"):
+    # ссылки приходят тремя полями на строку (правка в карточке) или строкой «заголовок | описание | адрес»
+    rows = [" | ".join(x) for x in zip(*(form.get(k) or [] for k in ("st", "sx", "su"))) if any(v.strip() for v in x)]
+    for line in rows or lines("sitelinks"):
         parts = [x.strip() for x in line.split("|")]
         if len(parts) != 3:
             errors.append(f"«{line}»: нужно «заголовок | описание | адрес страницы»")

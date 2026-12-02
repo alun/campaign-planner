@@ -504,6 +504,17 @@ def test_sitelinks_from_owner():
         assert ads.from_form({"sitelinks": [text]}, old, "https://a.ru/")[1]
 
 
+def test_ads_edited_in_cards():
+    """Правка в карточках: ссылка — три поля в строке, уточнение — отдельное поле, пустые строки и поля пропускаются."""
+    form = {"st": ["Меню0", "Меню1", "", "Меню2", "Меню3"], "sx": ["О меню", "", "", "", ""],
+            "su": ["https://a.ru/0", "https://a.ru/1", "", "https://a.ru/2", "https://a.ru/#цены"],
+            "callouts": ["Доставка 24/7", "", "Оплата картой"]}
+    new, errors = ads.from_form(form, {"groups": []}, "https://a.ru/")
+    assert errors == [] and [x["title"] for x in new["sitelinks"]] == ["Меню0", "Меню1", "Меню2", "Меню3"]
+    assert new["sitelinks"][0]["text"] == "О меню" and new["sitelinks"][3]["url"] == "https://a.ru/#цены"
+    assert new["callouts"] == ["Доставка 24/7", "Оплата картой"]
+
+
 def test_sections_of_one_page_site(monkeypatch):
     html = ("<a href='#'>Лого</a><a href='#price'>Цены</a><a href='/#case'>Кейс</a><a href='#price'>Смотреть цены</a>"
             "<a href='#/route'>Маршрут</a><a href='#none'>Нет раздела</a><a href='/menu#price'>Другая</a>"
@@ -586,6 +597,12 @@ def test_weak_groups_are_merged():
     assert keywords.arrange({"groups": kw["groups"][:2]}, parts)["groups"] == kw["groups"][:2]  # группу с тех пор удалили
     big = _groups_kw(*((n, *(f"{n}{k}" for k in range(150))) for n in "абв"))
     assert keywords.layout(big, {}, 1) is None  # в группу Директа столько не войдёт
+    seven = _groups_kw(*((n, f"{n} цена") for n in ("пицца", "роллы", "сеты", "вок", "супы", "десерты", "напитки")))
+    lots = {"phrases": [{"phrase": f"{g['name']} цена", "clicks": 100} for g in seven["groups"]]}
+    for clicks in (10_000, None):  # переходов хватает на всех или прогноза нет — всё равно не больше пяти групп
+        parts = keywords.layout(seven, lots, clicks)
+        assert len(parts) == keywords.MAX_GROUPS and sorted(n for ids in parts for n in ids) == list(range(7))
+    assert keywords.layout(_groups_kw(("а", "а"), ("б", "б")), {}, None) is None
 
 
 def test_region_is_required(monkeypatch):

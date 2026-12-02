@@ -86,9 +86,8 @@ async def _task(plan_id: int, b: Business, budget: int, days: int) -> None:
     values: dict = {"state": "ready", "error": None}
     try:
         values["forecast"] = await _forecast(b, budget, days)
-        f, parts = values["forecast"], None
-        if f.get("clicks"):
-            parts = keywords.layout(b.keywords, f["monthly"], f["clicks"])
+        f = values["forecast"]
+        parts = keywords.layout(b.keywords, f.get("monthly") or {}, f.get("clicks") or None)
         values["ads"] = {**await ads.write(b.profile, keywords.arrange(b.keywords, parts)), "layout": parts,
                          "profile_text": profile.as_text({"city": "", **(b.profile or {})})}
     except UserError as e:

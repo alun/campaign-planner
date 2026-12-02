@@ -9,6 +9,7 @@ from app.errors import UserError
 MIN_COUNT = 6  # фразам с 0–5 показами Директ ставит «мало показов»
 MAX_CANDIDATES = 300
 MIN_CLICKS, MIN_GROUPS = 5, 2  # переходов на группу; в одну всё не сливаем: объявления перестанут отвечать на запрос
+MAX_GROUPS = 5  # больше групп владельцу трудно проверить, а картинкам и объявлениям не хватит внимания
 MAX_IN_GROUP = 199  # в группе Директа до 200 условий вместе с автотаргетингом
 SEEDS = llm.obj(seeds=llm.arr(llm.STR))
 SELECTION = llm.obj(groups=llm.arr(llm.obj(name=llm.STR, ids=llm.arr(llm.INT))), minus_words=llm.arr(llm.STR),
@@ -73,10 +74,11 @@ def _key(phrase: str) -> frozenset[str]:
     return frozenset(WORD.findall(phrase.lower()))
 
 
-def layout(kw: dict, monthly: dict, clicks: int) -> list[list[int]] | None:
-    """Какие группы объединить, чтобы каждой досталось хотя бы MIN_CLICKS переходов. None — объединять не нужно."""
+def layout(kw: dict, monthly: dict, clicks: int | None) -> list[list[int]] | None:
+    """Какие группы объединить, чтобы каждой досталось хотя бы MIN_CLICKS переходов и групп было не больше MAX_GROUPS.
+    Без прогноза переходов (clicks — None) только ограничиваем число групп. None — объединять не нужно."""
     groups = kw["groups"]
-    want = max(MIN_GROUPS, clicks // MIN_CLICKS)
+    want = MAX_GROUPS if clicks is None else min(MAX_GROUPS, max(MIN_GROUPS, clicks // MIN_CLICKS))
     by_phrase = {_key(p["phrase"]): p["clicks"] for p in monthly.get("phrases") or []}
     parts = [{"ids": [n], "size": len(g["phrases"]), "clicks": sum(by_phrase.get(_key(p["phrase"]), 0) for p in g["phrases"]),
               "stems": stems(" ".join(p["phrase"] for p in g["phrases"]))} for n, g in enumerate(groups)]

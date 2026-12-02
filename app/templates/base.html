@@ -57,6 +57,14 @@
   .chip { display:inline-flex; align-items:center; gap:2px; padding:2px 4px 2px 10px; border-radius:16px; background:var(--bg); font-size:14px; }
   .chip .x { width:22px; height:22px; font-size:15px; }
   .chips input.add { flex:1; min-width:160px; margin:0; padding:6px 10px; }
+  .ad { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:8px; }
+  .ad-title { color:#0044bb; font-size:18px; } .ad-small { font-size:13px; } .ad-links { font-size:14px; color:#0044bb; }
+  .ad-head { display:flex; justify-content:space-between; align-items:center; margin:0; }
+  .adsedit .ad input.cell { display:block; margin:0 0 0 -8px; width:calc(100% + 16px); }
+  .adsedit .count { display:block; text-align:right; font-size:12px; color:var(--muted); } .adsedit .count.warn { color:var(--warn); }
+  .adsedit .ad-page { font-weight:400; font-size:14px; margin-bottom:14px; } .adsedit .ad-page input { border-color:var(--line); margin-top:4px; }
+  .adsedit .sticky .warn { margin:0 0 8px; }
+  table.links input.cell { min-width:120px; }
   .suggest { position:relative; } .suggest input { margin-bottom:12px; }
   .suggest ul { position:absolute; left:0; right:0; top:calc(100% - 10px); z-index:5; margin:0; padding:4px; list-style:none; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 20px rgba(0,0,0,.1); font-weight:400; }
   .suggest li { padding:7px 10px; border-radius:7px; cursor:pointer; } .suggest li[aria-selected=true] { background:var(--bg); }

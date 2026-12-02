@@ -539,7 +539,7 @@ def test_merged_groups_reach_the_draft(monkeypatch):
         _login(c, u.id)
         page = c.post(f"/business/{b.public_id}/plan", data={"budget": "10000", "days": "14"})
         url = page.url.path
-        assert "Часть групп объединена" in page.text and "2000 ₽" in page.text and "Цены: длинно" in page.text
+        assert "Часть похожих групп объединена" in page.text and "2000 ₽" in page.text and "Цены: длинно" in page.text
         assert page.text.index("педикюр цена</td>") < page.text.index("маникюр цена</td>")
         c.post(url + "/ads", data={"t0_0": "Маникюр", "x0_0": "Ждём", "t1_0": "Педикюр", "x1_0": "Запись"})
         assert f'href="{url}/demo"' in c.get(url).text and c.get(url + "/demo").status_code == 200
