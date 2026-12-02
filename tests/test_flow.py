@@ -431,6 +431,15 @@ def test_forbidden_phrases_are_not_saved():
         keywords.from_form({"g0": ["ужин\nпиво с доставкой"]}, old)
 
 
+def test_keywords_from_inline_fields():
+    """Правка прямо в таблице: каждый запрос и минус-слово отдельным полем, пустые поля — удалённые."""
+    old = {"groups": [{"name": "g", "phrases": [{"phrase": "ужин", "count": 9}, {"phrase": "обед", "count": 5}]},
+                      {"name": "h", "phrases": [{"phrase": "завтрак", "count": 3}]}], "minus_words": ["рецепт"]}
+    new = keywords.from_form({"g0": ["Ужин", "", "ужин на дом"], "g1": [""], "minus": ["рецепт", "бесплатно", "ужин"]}, old)
+    assert new["groups"] == [{"name": "g", "phrases": [{"phrase": "ужин", "count": 9}, {"phrase": "ужин на дом", "count": None}]}]
+    assert new["minus_words"] == ["бесплатно", "рецепт"]
+
+
 def test_stopped_topic_gets_no_keywords(monkeypatch):
     async def ask(*a, **kw):
         raise AssertionError("модель не нужна")

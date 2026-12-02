@@ -5,7 +5,7 @@
 {% set tab = "stats" %}{% include "_campaign_head.html" %}
 {% if stat.error %}<div class="card"><p class="warn">{{ stat.error }}</p></div>{% endif %}
 {% if stat.state != "ready" %}<div class="card"><p>{{ "Запрашиваем отчёты в Директе, это может занять несколько минут." if stat.state == "running" else "Вносим правку в кабинет." }} Страница обновится сама.</p></div>
-<script>setTimeout(() => location.reload(), 5000)</script>{% endif %}
+<script>poll(5000)</script>{% endif %}
 <div class="card"><h2>Цели Метрики</h2>
   {% if problem %}<p class="warn">{{ problem }}</p>
   {% elif not d.spec.counter %}<p class="warn">У кампании нет счётчика Метрики, поэтому обращения посчитать нельзя.</p>

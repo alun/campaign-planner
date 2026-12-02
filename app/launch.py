@@ -167,7 +167,7 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
     token = decrypt(acc.access_token_enc)
 
     def tell(result: str) -> None:
-        tasks.add_task(telegram.send, acc.user_id, f"Кампания № {d.campaign_id}. {NAMES[action]}: {result}")
+        tasks.add_task(telegram.send, acc.user_id, f"Кампания{f' «{p.name}»' if p.name else ''} № {d.campaign_id}. {NAMES[action]}: {result}")
     if action == "launch":  # решение записываем до запроса: ответ может потеряться
         _event(d.id, action, "запрошен")
     try:

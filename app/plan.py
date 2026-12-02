@@ -16,6 +16,7 @@ from app.errors import UserError
 from app.web import current_user, error_page, render
 
 log = logging.getLogger("shoutout.plan")
+NAME_MAX = 100
 router = APIRouter()
 
 
@@ -194,6 +195,34 @@ def show(request: Request, plan_id: str):
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
+@router.post("/plan/{plan_id}/name")
+async def rename(request: Request, plan_id: str):
+    """Своё название. Если черновик уже в Директе, переименовываем и там, чтобы владелец узнал кампанию в кабинете."""
+    found = _find(request, plan_id)
+    if not found:
+        return RedirectResponse("/", status_code=303)
+    p, b = found
+    name = " ".join((await read_form(request)).get("name", [""])[0].split())[:NAME_MAX] or None
+    d = _draft(p.id)
+    if d and d.state != "saved":
+        return error_page(request, "Название не изменено", "Черновик сейчас сохраняется в Директ. Переименуйте, когда он сохранится.")
+    if d and name != p.name:
+        acc = _account(b)
+        if not acc or acc.external_id != d.account_id:
+            return error_page(request, "Название не изменено", "Кампания в другом кабинете Директа. Подключите его, чтобы переименовать.")
+        marker = d.spec.get("marker") or d.spec["name"].rsplit(" · ", 1)[-1]
+        new = direct.campaign_name(b.url, marker, name)
+        try:
+            await direct.rename(decrypt(acc.access_token_enc), d.campaign_id, new)
+        except UserError as e:
+            return error_page(request, "Название не изменено", str(e))
+        _set_draft(d.id, spec={**d.spec, "name": new})
+    with get_session() as s:
+        s.execute(update(Plan).where(Plan.id == p.id).values(name=name))
+        s.commit()
+    return RedirectResponse(f"/plan/{p.public_id}", status_code=303)
+
+
 @router.post("/plan/{plan_id}/ads")
 async def save_ads(request: Request, plan_id: str):
     found = _find(request, plan_id)
@@ -272,7 +301,7 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
             counter = await _counter(token, b.url)
         except UserError as e:
             return error_page(request, "Черновик не сохранён", str(e))
-        plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days}
+        plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days, "name": p.name}
         pics = [i for i in images.of_plan(p.id) if i.chosen and i.state == "ready"]
         if any(i.state == "running" for i in images.of_plan(p.id)):
             return error_page(request, "Картинки ещё рисуются", "Дождитесь картинок или сохраните черновик, когда они будут готовы.")

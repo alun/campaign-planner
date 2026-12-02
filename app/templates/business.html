@@ -8,7 +8,7 @@
   <h2>Читаем сайт и составляем описание…</h2>
   <p class="muted">Обычно это занимает около минуты. Страница обновится сама.</p>
 </div>
-<script>setTimeout(() => location.reload(), 4000)</script>
+<script>poll(4000)</script>
 {% elif b.state == "keywords_running" %}
 <div class="card">
   <h2>Подбираем запросы по этому описанию…</h2>
@@ -24,7 +24,8 @@
 <form method="post" action="/business/{{ b.public_id }}/profile">
   <div class="card">
     <h2>{{ icon("pin") }}Где показывать рекламу</h2>
-    <label class="field">Города через запятую<input name="city" value="{{ "" if everywhere else profile.city }}"></label>
+    <label class="field suggest">Города через запятую<input name="city" value="{{ "" if everywhere else profile.city }}" autocomplete="off"
+      role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cities"><ul id="cities" role="listbox" hidden></ul></label>
     <label><input type="checkbox" name="everywhere" value="yes"{% if everywhere %} checked{% endif %}> Показывать по всей России</label>
   </div>
   {% for title, keys in parts.items() %}
@@ -51,5 +52,39 @@
     {% endif %}
   </div>
 </form>
+<script>
+(() => {
+  const CITIES = "Москва, Санкт-Петербург, Новосибирск, Екатеринбург, Казань, Красноярск, Нижний Новгород, Челябинск, Уфа, Самара, Ростов-на-Дону, Краснодар, Омск, Воронеж, Пермь, Волгоград, Саратов, Тюмень, Тольятти, Махачкала, Барнаул, Ижевск, Хабаровск, Ульяновск, Иркутск, Владивосток, Ярославль, Севастополь, Ставрополь, Томск, Кемерово, Набережные Челны, Оренбург, Новокузнецк, Балашиха, Рязань, Чебоксары, Пенза, Липецк, Калининград, Астрахань, Тула, Киров, Сочи, Курск, Улан-Удэ, Тверь, Магнитогорск, Сургут, Брянск, Якутск, Иваново, Владимир, Симферополь, Белгород, Нижний Тагил, Калуга, Чита, Грозный, Волжский, Смоленск, Подольск, Саранск, Вологда, Курган, Череповец, Архангельск, Орёл, Владикавказ, Нижневартовск, Йошкар-Ола, Стерлитамак, Мурманск, Кострома, Новороссийск, Тамбов, Химки, Мытищи, Нальчик, Таганрог, Нижнекамск, Благовещенск, Комсомольск-на-Амуре, Петрозаводск, Королёв, Шахты, Энгельс, Великий Новгород, Люберцы, Братск, Старый Оскол, Ангарск, Сыктывкар, Дзержинск, Псков, Орск, Красногорск, Армавир, Абакан, Балаково, Бийск, Южно-Сахалинск, Одинцово, Уссурийск, Прокопьевск, Рыбинск, Норильск, Волгодонск, Сызрань, Петропавловск-Камчатский, Каменск-Уральский, Новочеркасск, Альметьевск, Златоуст, Северодвинск, Керчь, Домодедово, Салават, Миасс, Копейск, Пятигорск, Электросталь, Майкоп, Находка, Березники, Коломна, Серпухов, Ковров, Кисловодск, Батайск, Обнинск, Кызыл, Дербент, Назрань, Долгопрудный, Ессентуки, Невинномысск, Раменское, Пушкино, Реутов, Черкесск, Жуковский, Евпатория, Ялта, Новый Уренгой, Сергиев Посад, Элиста, Горно-Алтайск, Магадан, Ханты-Мансийск, Салехард, Биробиджан, Анадырь, Нарьян-Мар".split(", ");
+  const box = document.querySelector(".suggest"), input = box.querySelector("input"), list = box.querySelector("ul");
+  const norm = s => s.trim().toLowerCase().replaceAll("ё", "е");
+  let shown = [], at = -1;
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); shown = []; at = -1; };
+  const mark = () => list.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", i === at));
+  const parts = () => input.value.split(",");
+  const show = () => {
+    const all = parts(), q = norm(all[all.length - 1]), taken = new Set(all.slice(0, -1).map(norm));
+    if (!q) return close();
+    const hit = c => norm(c).startsWith(q) || norm(c).split(/[\s-]+/).some(w => w.startsWith(q));
+    shown = CITIES.filter(c => !taken.has(norm(c)) && norm(c) !== q && hit(c))
+      .sort((a, b) => norm(b).startsWith(q) - norm(a).startsWith(q)).slice(0, 8);
+    if (!shown.length) return close();
+    list.replaceChildren(...shown.map((c, i) => { const li = document.createElement("li"); li.role = "option"; li.textContent = c; li.dataset.i = i; return li; }));
+    at = -1; mark(); list.hidden = false; input.setAttribute("aria-expanded", "true");
+  };
+  const pick = c => {
+    const all = parts(); all[all.length - 1] = (all.length > 1 ? " " : "") + c;
+    input.value = all.join(",") + ", "; close(); input.focus();
+  };
+  input.addEventListener("input", show);
+  input.addEventListener("keydown", e => {
+    if (list.hidden) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length; mark(); }
+    else if ((e.key === "Enter" || e.key === "Tab") && at >= 0) { e.preventDefault(); pick(shown[at]); }
+    else if (e.key === "Escape") { e.preventDefault(); close(); }
+  });
+  list.addEventListener("mousedown", e => { const li = e.target.closest("li"); if (li) { e.preventDefault(); pick(shown[li.dataset.i]); } });
+  input.addEventListener("blur", () => { close(); input.value = input.value.replace(/[,\s]+$/, ""); });
+})();
+</script>
 {% endif %}
 {% endblock %}

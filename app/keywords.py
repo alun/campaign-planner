@@ -140,12 +140,12 @@ async def collect(prof: dict, previous: dict | None = None, model: str | None = 
 
 
 def from_form(form: dict[str, list[str]], old: dict) -> dict:
-    """Владелец правит фразы: по одной в строке. Удалённая строка — удалённая фраза."""
+    """Владелец правит фразы: по одной в поле или в строке. Удалённая строка — удалённая фраза."""
     counts = {p["phrase"]: p["count"] for g in old["groups"] for p in g["phrases"]}
     groups, seen = [], set()
     for n, g in enumerate(old["groups"]):
         phrases = []
-        for line in (form.get(f"g{n}") or [""])[0].splitlines()[:100]:
+        for line in "\n".join(form.get(f"g{n}") or []).splitlines()[:100]:
             phrase = " ".join(WORD.findall(line.lower()))
             if phrase and len(phrase.split()) <= 7 and phrase not in seen:
                 seen.add(phrase)
@@ -157,5 +157,5 @@ def from_form(form: dict[str, list[str]], old: dict) -> dict:
     if not groups:
         raise UserError("Оставьте хотя бы одну фразу.")
     used = {w for p in seen for w in p.split()}
-    minus = sorted(set(WORD.findall((form.get("minus") or [""])[0].lower())) - used)
+    minus = sorted(set(WORD.findall(" ".join(form.get("minus") or []).lower())) - used)
     return {**old, "groups": groups, "minus_words": minus}

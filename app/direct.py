@@ -88,6 +88,11 @@ def limit(budget: int) -> int:
     return int(budget * RESERVE / VAT)
 
 
+def campaign_name(url: str, marker: str, name: str | None = None) -> str:
+    """Метка в конце — чтобы при повторе найти уже созданную кампанию, а не создать вторую."""
+    return f"{name} · {marker}"[:255] if name else f"Shoutout · {host(url)} · {marker}"[:255]
+
+
 def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today: date | None = None,
          networks: bool = True) -> dict:
     """Утверждённая версия кампании: сохраняется у нас и больше не меняется."""
@@ -98,7 +103,7 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
                "ads": variants(a), "url": a.get("url") or url}
               for n, (g, a) in enumerate(zip(kw["groups"], plan["ads"]["groups"]))]
     cpc = (plan["forecast"] or {}).get("cpc")
-    return {"name": f"Shoutout · {host(url)} · {marker}"[:255], "url": url, "limit": limit(plan["budget"]),
+    return {"name": campaign_name(url, marker, plan.get("name")), "marker": marker, "url": url, "limit": limit(plan["budget"]),
             "ceiling": round(cpc * 1.5) if cpc else None, "start": start.isoformat(),
             "end": (start + timedelta(days=plan["days"] - 1)).isoformat(), "regions": [int(r) for r in kw["region_ids"]],
             "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"],
@@ -428,6 +433,10 @@ async def switch(token: str, cid: int, method: str) -> None:
     ids(await call(token, "campaigns", method, {"SelectionCriteria": {"Ids": [cid]}}), key)
     if ((await status(token, cid))["State"] == "SUSPENDED") != (method == "suspend"):
         raise UserError("Директ принял команду, но состояние кампании не изменилось. Проверьте её в кабинете.")
+
+
+async def rename(token: str, cid: int, name: str) -> None:
+    ids(await call(token, "campaigns", "update", {"Campaigns": [{"Id": cid, "Name": name}]}), "UpdateResults")
 
 
 async def set_limit(token: str, cid: int, s: dict) -> None:

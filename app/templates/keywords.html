@@ -9,7 +9,7 @@
   <h2>{{ "Сначала читаем сайт…" if b.state == "profile_running" else "Подбираем запросы в Вордстате…" }}</h2>
   <p class="muted">Обычно это занимает около минуты. Страница обновится сама.</p>
 </div>
-<script>setTimeout(() => location.reload(), 4000)</script>
+<script>poll(4000)</script>
 {% else %}
 {% if b.error and b.state != "profile_ready" %}<div class="card"><p class="warn">{{ b.error }}</p>
   <form method="post" action="/business/{{ b.public_id }}/collect" class="actions"><button class="btn btn-ya-plain" type="submit">Попробовать ещё раз</button>
@@ -30,37 +30,109 @@
 </div>
 {% endif %}
 {% if kw %}
+{% set edit = b.state == "keywords_ready" %}
+<form method="post" action="/business/{{ b.public_id }}/keywords" id="kw"{% if edit %} class="edit"{% endif %}>
 <div class="card">
   <p class="muted">Проверено запросов: {{ kw.collected }}. Регион:
     {{ kw.city if kw.region_ids else "не указан" }}</p>
   {% if not kw.region_ids %}<p class="warn">Город не указан, поэтому план составить нельзя. Укажите города в <a href="/business/{{ b.public_id }}">описании</a> и подберите запросы заново.</p>{% endif %}
   {% if kw.stat_ids and kw.stat_ids != kw.region_ids %}<p class="muted">В Вордстате нет части этих городов, поэтому «Ищут в месяц» посчитано по ближайшей территории, которая там есть. Рекламу покажем только в указанных городах.</p>{% endif %}
-  {% for g in kw.groups %}
-  <h3>{{ g.name }} <span class="muted">{{ g.phrases|length }}</span></h3>
-  <table><tr><th>Запрос</th><th>Ищут в месяц</th></tr>
-    {% for p in g.phrases %}<tr><td>{{ p.phrase }}</td><td>{{ p.count if p.count is not none else "добавлен вами" }}</td></tr>{% endfor %}</table>
+  {% if edit %}<p class="muted">Нажмите на запрос, чтобы изменить его. Enter — новый запрос ниже, × — убрать.</p>{% endif %}
+  {% for g in kw.groups %}{% set n = loop.index0 %}
+  <h3>{{ g.name }} <span class="muted" data-count>{{ g.phrases|length }}</span></h3>
+  <table data-group="{{ n }}"><tr><th>Запрос</th><th>Ищут в месяц</th>{% if edit %}<th></th>{% endif %}</tr>
+    {% for p in g.phrases %}<tr>{% if edit %}<td><input class="cell" name="g{{ n }}" value="{{ p.phrase }}" aria-label="Запрос" autocomplete="off"></td>{% else %}<td>{{ p.phrase }}</td>{% endif %}<td>{{ p.count if p.count is not none else "добавлен вами" }}</td>{% if edit %}<td><button class="x" type="button" aria-label="Убрать запрос" title="Убрать">×</button></td>{% endif %}</tr>{% endfor %}</table>
+  {% if edit %}<button class="btn btn-link" type="button" data-add>+ Добавить запрос</button>{% endif %}
   {% endfor %}
 </div>
 <div class="card">
   <h2>{{ icon("minus") }}Минус-слова</h2>
   <p class="muted">Не показываем рекламу, если в запросе есть:</p>
-  <p>{{ kw.minus_words|join(", ") or "минус-слов нет" }}</p>
+  {% if edit %}
+  <div class="chips">{% for w in kw.minus_words %}<span class="chip"><input type="hidden" name="minus" value="{{ w }}">{{ w }}<button class="x" type="button" aria-label="Убрать {{ w }}" title="Убрать">×</button></span>{% endfor %}
+    <input class="add" name="minus" placeholder="добавить слово и Enter" aria-label="Новое минус-слово" autocomplete="off"></div>
+  {% else %}<p>{{ kw.minus_words|join(", ") or "минус-слов нет" }}</p>{% endif %}
 </div>
-{% if b.state == "keywords_ready" %}
-<div class="card">
-  <details><summary>{{ icon("edit") }} <b>Изменить запросы</b></summary>
-  <form method="post" action="/business/{{ b.public_id }}/keywords">
-    {% for g in kw.groups %}<label class="field">{{ g.name }}, каждый запрос с новой строки
-      <textarea name="g{{ loop.index0 }}" rows="{{ g.phrases|length + 1 }}">{% for p in g.phrases %}{{ p.phrase }}
-{% endfor %}</textarea></label>{% endfor %}
-    <label class="field">Минус-слова<textarea name="minus" rows="4">{{ kw.minus_words|join(", ") }}</textarea></label>
-    <button class="btn btn-ya-plain" type="submit">Сохранить запросы</button>
-  </form></details>
-</div>
+{% if edit %}<div class="actions sticky" data-save hidden>
+  <button class="btn btn-ya-plain" type="submit">Сохранить изменения</button>
+  <a class="btn btn-secondary" href="/business/{{ b.public_id }}/keywords">Отменить</a></div>{% endif %}
+</form>
+{% if edit %}
 <div class="actions">
   <a class="btn btn-ya-plain" href="/business/{{ b.public_id }}/campaigns#new">Дальше: кампания</a>
   <form method="post" action="/business/{{ b.public_id }}/collect" onsubmit="return confirm('Подобрать запросы заново? Ваши правки заменятся.')"><button class="btn btn-secondary" type="submit">Подобрать заново</button></form>
 </div>
+<script>
+(() => {
+  const form = document.getElementById("kw"), bar = form.querySelector("[data-save]"), chips = form.querySelector(".chips"), add = chips.querySelector("input.add");
+  const start = new URLSearchParams(new FormData(form)).toString();
+  let saving = false;
+  const dirty = () => new URLSearchParams(new FormData(form)).toString() !== start;
+  const sync = () => {
+    form.querySelectorAll("table[data-group]").forEach(t => { t.previousElementSibling.querySelector("[data-count]").textContent = t.querySelectorAll("input.cell").length; });
+    bar.hidden = !dirty();
+  };
+  const row = (table, after, value = "") => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input class="cell" name="g${table.dataset.group}" aria-label="Запрос" autocomplete="off"></td><td class="muted">добавлен вами</td><td><button class="x" type="button" aria-label="Убрать запрос" title="Убрать">×</button></td>`;
+    tr.querySelector("input").value = value;
+    after ? after.after(tr) : table.tBodies[0].append(tr);
+    return tr.querySelector("input");
+  };
+  const chip = word => {
+    const span = document.createElement("span"); span.className = "chip";
+    span.innerHTML = `<input type="hidden" name="minus"><span></span><button class="x" type="button" title="Убрать">×</button>`;
+    span.querySelector("input").value = span.querySelector("span").textContent = word;
+    span.querySelector("button").setAttribute("aria-label", "Убрать " + word);
+    add.before(span);
+  };
+  const have = () => [...chips.querySelectorAll("input[type=hidden]")].map(i => i.value);
+  const commit = () => {
+    for (const w of add.value.toLowerCase().split(/[^а-яёa-z0-9-]+/)) if (w && !have().includes(w)) chip(w);
+    add.value = "";
+  };
+  form.addEventListener("click", e => {
+    if (e.target.matches("[data-add]")) { row(e.target.previousElementSibling).focus(); sync(); }
+    else if (e.target.matches(".x")) {
+      const tr = e.target.closest("tr");
+      if (tr) { const next = tr.nextElementSibling || tr.previousElementSibling; tr.remove(); next?.querySelector("input")?.focus(); }
+      else { e.target.closest(".chip").remove(); add.focus(); }
+      sync();
+    }
+  });
+  form.addEventListener("keydown", e => {
+    const t = e.target;
+    if (t.matches("input.cell")) {
+      const tr = t.closest("tr");
+      if (e.key === "Enter") { e.preventDefault(); row(t.closest("table"), tr).focus(); sync(); }
+      else if (e.key === "Backspace" && !t.value) {
+        const prev = tr.previousElementSibling?.querySelector("input.cell");
+        if (prev) { e.preventDefault(); tr.remove(); prev.focus(); sync(); }
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const to = (e.key === "ArrowDown" ? tr.nextElementSibling : tr.previousElementSibling)?.querySelector("input.cell");
+        if (to) { e.preventDefault(); to.focus(); }
+      }
+    } else if (t === add) {
+      if (e.key === "Enter" || e.key === ",") { e.preventDefault(); commit(); sync(); }
+      else if (e.key === "Backspace" && !add.value) { add.previousElementSibling?.classList.contains("chip") && add.previousElementSibling.remove(); sync(); }
+    }
+  });
+  form.addEventListener("paste", e => {
+    const t = e.target, lines = e.clipboardData.getData("text").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!t.matches("input.cell") || lines.length < 2) return;
+    e.preventDefault();
+    t.value = lines[0];
+    let last = t;
+    for (const l of lines.slice(1)) last = row(t.closest("table"), last.closest("tr"), l);
+    last.focus(); sync();
+  });
+  add.addEventListener("blur", () => { commit(); sync(); });
+  form.addEventListener("input", sync);
+  form.addEventListener("submit", () => { commit(); saving = true; });
+  bar.querySelector("a").addEventListener("click", () => { saving = true; });
+  addEventListener("beforeunload", e => { if (!saving && dirty()) e.preventDefault(); });
+})();
+</script>
 {% endif %}
 {% endif %}
 {% endif %}

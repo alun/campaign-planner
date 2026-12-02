@@ -10,7 +10,7 @@
 {% if running %}
 <div class="card"><h2>Считаем прогноз и пишем объявления…</h2>
   <p class="muted">Обычно это занимает одну-две минуты. Страница обновится сама.</p></div>
-<script>setTimeout(() => location.reload(), 5000)</script>
+<script>poll(5000)</script>
 {% else %}
 {% if f %}
 <div class="card">
@@ -87,7 +87,7 @@
   {% set busy = pics|selectattr("state", "equalto", "running")|list %}
   {% set ready = pics|selectattr("state", "equalto", "ready")|list %}
   <p class="muted">На сайтах-партнёрах объявление с картинкой заметнее. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата Директа: квадрат и 16:9.</p>
-  {% if busy %}<p>Рисуем… Одна картинка — около минуты. Страница обновится сама.</p><script>setTimeout(() => location.reload(), 6000)</script>{% endif %}
+  {% if busy %}<p>Рисуем… Одна картинка — около минуты. Страница обновится сама.</p><script>poll(6000)</script>{% endif %}
   {% if pics and not d %}
   <form method="post" action="/plan/{{ p.public_id }}/images/choose">
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">
@@ -134,7 +134,7 @@
   <p><a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Открыть Директ</a></p>
   {% elif d and d.state == "running" %}
   <p>Сохраняем… Обычно это меньше минуты. Страница обновится сама.</p>
-  <script>setTimeout(() => location.reload(), 4000)</script>
+  <script>poll(4000)</script>
   {% else %}
   {% if d %}<p class="warn">{{ d.error }}</p>{% endif %}
   <p>Сейчас план хранится только у нас. Сервис создаст в вашем кабинете отдельную кампанию-черновик. <b>Реклама не запустится и на модерацию не уйдёт</b>: это отдельные шаги.</p>

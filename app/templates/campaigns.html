@@ -28,8 +28,8 @@
 {% for p, d in rows %}
 {% set saved = d and d.state == "saved" %}
 <a class="card item" href="/plan/{{ p.public_id }}{{ "/campaign" if saved and account and account.external_id == d.account_id }}">
-  <span><b>{{ p.budget|money }} ₽ на {{ p.days }} дн.</b><br>
-    <span class="muted">создана {{ p.created_at.strftime("%d.%m.%Y") }}{% if saved %} · № {{ d.campaign_id }}{% if d.spec.start and d.spec.end %} · показы {{ d.spec.start|day }}–{{ d.spec.end|day }}{% endif %}{% if d.spec.approved and d.spec.approved != p.budget %} · снижена до {{ d.spec.approved|money }} ₽{% endif %}{% endif %}</span></span>
+  <span><b>{{ p.name or "%s ₽ на %d дн."|format(p.budget|money, p.days) }}</b><br>
+    <span class="muted">{% if p.name %}{{ p.budget|money }} ₽ на {{ p.days }} дн. · {% endif %}создана {{ p.created_at.strftime("%d.%m.%Y") }}{% if saved %} · № {{ d.campaign_id }}{% if d.spec.start and d.spec.end %} · показы {{ d.spec.start|day }}–{{ d.spec.end|day }}{% endif %}{% if d.spec.approved and d.spec.approved != p.budget %} · снижена до {{ d.spec.approved|money }} ₽{% endif %}{% endif %}</span></span>
   {% if p.state == "running" %}<span class="tag tag-plain">готовится</span>
   {% elif not d and not p.ads %}<span class="tag">не получилась</span>
   {% elif not d %}<span class="tag tag-plain">не сохранён в Директе</span>
@@ -42,5 +42,5 @@
 </a>
 {% else %}<div class="card"><p class="muted">Кампаний пока нет.</p></div>
 {% endfor %}
-{% if running %}<script>setTimeout(() => { if (!document.activeElement || document.activeElement.tagName !== "INPUT") location.reload() }, 5000)</script>{% endif %}
+{% if running %}<script>poll(5000)</script>{% endif %}
 {% endblock %}

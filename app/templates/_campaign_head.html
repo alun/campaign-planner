@@ -1,5 +1,44 @@
 <p><a href="/business/{{ b.public_id }}/campaigns">← Все кампании</a></p>
-<h1>{{ p.budget|money }} ₽ на {{ p.days }} дн.</h1>
+{% from "_icons.html" import icon %}
+{% set plain = "%s ₽ на %d дн."|format(p.budget|money, p.days) %}
+<form class="rename" method="post" action="/plan/{{ p.public_id }}/name">
+  <h1><span>{{ p.name or plain }}</span><button class="x" type="button" aria-label="Переименовать кампанию" title="Переименовать">{{ icon("edit") }}</button></h1>
+  <input name="name" value="{{ p.name or "" }}" placeholder="{{ plain }}" maxlength="100" aria-label="Название кампании" autocomplete="off" hidden>
+  <p class="muted" hidden>Enter — сохранить, Esc — отменить. Пустое название — снова «{{ plain }}».{% if d and d.state == "saved" %} В Директе кампания тоже переименуется.{% endif %}</p>
+  <p class="warn" hidden></p>
+</form>
+<p class="lead"{% if not p.name %} hidden{% endif %}>{{ plain }}</p>
+<script>
+(() => {
+  const form = document.querySelector(".rename"), lead = form.nextElementSibling;
+  const h1 = form.querySelector("h1"), title = h1.querySelector("span"), input = form.querySelector("input"), hint = form.querySelector(".muted"), err = form.querySelector(".warn");
+  let saved = input.value, busy = false;
+  const fail = text => { err.textContent = text; err.hidden = false; };
+  const edit = on => { h1.hidden = on; input.hidden = hint.hidden = !on; if (on) { err.hidden = true; input.focus(); input.select(); } };
+  const save = async () => {
+    if (busy || input.hidden) return;
+    input.value = input.value.trim().replace(/\s+/g, " ");
+    if (input.value === saved) return edit(false);
+    busy = true;
+    try {
+      const res = await fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)) });
+      if (!res.ok) return fail(new DOMParser().parseFromString(await res.text(), "text/html").querySelector("main .card p")?.textContent
+                               || "Не получилось сохранить название. Попробуйте ещё раз.");
+      saved = input.value;
+      title.textContent = saved || input.placeholder;
+      lead.hidden = !saved;
+      edit(false);
+    } catch { fail("Нет связи с сервисом. Попробуйте ещё раз."); }
+    finally { busy = false; }
+  };
+  h1.addEventListener("click", () => edit(true));
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); save(); }
+    else if (e.key === "Escape") { input.value = saved; edit(false); }
+  });
+  input.addEventListener("blur", () => { if (err.hidden) save(); });
+})();
+</script>
 <nav class="tabs" aria-label="Кампания">
   <a href="/plan/{{ p.public_id }}"{% if tab == "plan" %} aria-current="page"{% endif %}>План и объявления</a>
   {% if d and d.state == "saved" %}<a href="/plan/{{ p.public_id }}/campaign"{% if tab == "campaign" %} aria-current="page"{% endif %}>Запуск и статус</a>

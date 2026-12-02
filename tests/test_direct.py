@@ -4,6 +4,7 @@ from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app import ads, direct, forecast, yandex
 from app.crypto import encrypt
@@ -305,6 +306,8 @@ class Live(Fake):
             self.db["campaigns"][0]["UnifiedCampaign"].update(new.get("UnifiedCampaign", {}))
             if "NegativeKeywords" in new:
                 self.db["campaigns"][0]["NegativeKeywords"] = new["NegativeKeywords"]
+            if "Name" in new:
+                self.db["campaigns"][0]["Name"] = new["Name"]
             return {"UpdateResults": [{"Id": params["Campaigns"][0]["Id"]}]}
         return super().update(service, params)
 
@@ -338,6 +341,34 @@ def _allow(monkeypatch):
 
     from app import launch
     monkeypatch.setattr(launch, "settings", dataclasses.replace(launch.settings, launch_enabled=True))
+
+
+def test_campaign_name(monkeypatch):
+    """Своё название видно в списке, уходит в новый черновик и переименовывает уже сохранённую кампанию."""
+    assert direct.spec({**PLAN, "name": "Маникюр зима"}, "https://example.com/", KW, "ab12", None)["name"] == "Маникюр зима · ab12"
+    assert direct.spec(PLAN, "https://example.com/", KW, "ab12", None)["name"] == "Shoutout · example.com · ab12"
+    fake, uid, url = _saved(monkeypatch, "rename")
+    plan_url = url.removesuffix("/campaign")
+    with TestClient(app) as c:
+        _login(c, uid)
+        page = c.post(plan_url + "/name", data={"name": "  Маникюр   к Новому году "})
+        assert "Маникюр к Новому году" in page.text and "10\u00a0000 ₽ на 14 дн." in page.text
+        assert fake.db["campaigns"][0]["Name"] == "Маникюр к Новому году · rename"
+        with get_session() as db:
+            p = db.scalar(select(Plan).where(Plan.public_id == plan_url.split("/")[-1]))
+            assert db.scalar(select(Draft).where(Draft.plan_id == p.id)).spec["name"] == "Маникюр к Новому году · rename"
+            b = db.get(Business, p.business_id)
+        assert "Маникюр к Новому году" in c.get(f"/business/{b.public_id}/campaigns").text
+        c.post(plan_url + "/name", data={"name": ""})
+        assert fake.db["campaigns"][0]["Name"] == "Shoutout · example.com · rename"
+        monkeypatch.setattr(direct, "rename", _refuse)
+        page = c.post(plan_url + "/name", data={"name": "Другое"})
+        assert page.status_code == 400 and "Директ не ответил" in page.text
+        assert "Другое" not in c.get(plan_url).text
+
+
+async def _refuse(*a):
+    raise UserError("Директ не ответил")
 
 
 def test_launch_is_closed_by_default(monkeypatch):
