@@ -67,7 +67,8 @@ ws.onmessage = ev => {
   } else if (m.t === 'done') {
     finished = true;
     qrbox.style.display = 'none';
-    statusEl.innerHTML = '<span class="ok">Сессия подключена.</span> Окно можно закрыть.';
+    statusEl.innerHTML = '<span class="ok">Сессия подключена.</span> '
+      + '<a href="/poc/settings?key=' + encodeURIComponent(key) + '">Вернуться в настройки</a>';
   }
 };
 </script>

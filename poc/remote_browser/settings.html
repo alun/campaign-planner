@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Расширенные настройки — сессия Яндекса</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+         background: #f3f4f6; font: 15px/1.5 system-ui, sans-serif; color: #1a1a1a; padding: 20px; box-sizing: border-box; }
+  .card { background: #fff; border-radius: 16px; box-shadow: 0 6px 30px rgba(0,0,0,.08); padding: 28px;
+          width: 400px; max-width: 100%; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 20px; color: #666; font-size: 13px; }
+  .status { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-radius: 12px;
+            background: #f7f8fa; margin-bottom: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #bbb; flex: none; }
+  .dot.on { background: #1a7f37; } .dot.off { background: #d12; } .dot.warn { background: #d98300; }
+  .status .txt { font-weight: 600; } .status .meta { color: #888; font-weight: 400; font-size: 13px; }
+  .check { font-size: 13px; color: #555; margin: 0 0 18px; min-height: 18px; }
+  button { width: 100%; padding: 12px; border-radius: 10px; border: 0; font-size: 15px; cursor: pointer;
+           margin-top: 10px; font-family: inherit; }
+  button:disabled { opacity: .5; cursor: default; }
+  .primary { background: #ffdb4d; color: #1a1a1a; }
+  .ghost { background: #eef0f3; color: #1a1a1a; }
+  .danger { background: #fff; color: #d12; border: 1px solid #f0c8c8; }
+  a.full { display: block; text-align: center; margin-top: 16px; font-size: 13px; color: #3b6ef5; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Вход в Яндекс для расширенных настроек</h1>
+  <p class="sub">Сессия нужна для действий, которых нет в API Директа (например, регион на карте). Она хранится
+    зашифрованной на сервере.</p>
+
+  <div class="status">
+    <span class="dot" id="dot"></span>
+    <span><span class="txt" id="txt">Проверяем…</span> <span class="meta" id="meta"></span></span>
+  </div>
+  <p class="check" id="checkres"></p>
+
+  <button class="ghost" id="btnCheck" onclick="doCheck()">Проверить сессию</button>
+  <button class="primary" id="btnLogin" onclick="doLogin()">Войти по QR-коду</button>
+  <button class="danger" id="btnLogout" onclick="doLogout()">Выйти и удалить сессию</button>
+</div>
+<script>
+const key = new URLSearchParams(location.search).get('key') || '';
+const q = s => document.getElementById(s);
+const api = (p, m) => fetch(p + '?key=' + encodeURIComponent(key), {method: m || 'GET'});
+
+function setStatus(cls, txt, meta) {
+  q('dot').className = 'dot ' + cls;
+  q('txt').textContent = txt;
+  q('meta').textContent = meta || '';
+}
+function busyAll(on) { ['btnCheck', 'btnLogin', 'btnLogout'].forEach(b => q(b).disabled = on); }
+
+async function refresh() {
+  try {
+    const s = await (await api('/poc/status')).json();
+    if (s.saved) {
+      setStatus('on', 'Сессия сохранена', 'от ' + s.saved_at);
+      q('btnLogout').style.display = '';
+      q('btnCheck').style.display = '';
+      q('btnLogin').textContent = 'Войти заново по QR-коду';
+    } else {
+      setStatus('off', 'Сессия не подключена', '');
+      q('btnLogout').style.display = 'none';
+      q('btnCheck').style.display = 'none';
+      q('btnLogin').textContent = 'Войти по QR-коду';
+    }
+  } catch { setStatus('warn', 'Сервис недоступен', ''); }
+}
+
+function doLogin() { location.href = '/poc/login?key=' + encodeURIComponent(key); }
+
+async function doCheck() {
+  busyAll(true); q('checkres').textContent = 'Проверяем через браузер, это пара секунд…';
+  try {
+    const r = await api('/poc/check', 'POST');
+    const d = await r.json();
+    if (r.status === 409) q('checkres').textContent = 'Браузер сейчас занят, попробуйте позже.';
+    else q('checkres').textContent = 'Результат: ' + d.result + (d.checked_at ? ' (' + d.checked_at + ')' : '');
+  } catch { q('checkres').textContent = 'Не удалось проверить.'; }
+  busyAll(false);
+}
+
+async function doLogout() {
+  if (!confirm('Выйти из Яндекса и удалить сохранённую сессию?')) return;
+  busyAll(true); q('checkres').textContent = 'Выходим…';
+  try {
+    const r = await api('/poc/logout', 'POST');
+    if (r.status === 409) q('checkres').textContent = 'Браузер сейчас занят, попробуйте позже.';
+    else q('checkres').textContent = 'Сессия удалена.';
+  } catch { q('checkres').textContent = 'Не удалось выйти.'; }
+  busyAll(false);
+  refresh();
+}
+
+refresh();
+</script>
+</body>
+</html>
