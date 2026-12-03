@@ -219,6 +219,8 @@ async def account(request: Request):
     with get_session() as s:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
     ctx: dict = {"user": user, "account": acc, "telegram": await telegram.view(request, user.id)}
+    if settings.remote_browser and settings.remote_browser_key:
+        ctx["remote_browser_url"] = f"/poc/settings?key={settings.remote_browser_key}"
     if acc:
         token = decrypt(acc.access_token_enc)
         try:

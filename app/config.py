@@ -31,6 +31,9 @@ class Settings:
     wordstat_api_key: str | None
     wordstat_folder_id: str | None
     launch_enabled: bool = False
+    # Удалённый браузер (вход в Яндекс по QR для действий вне API) — прототип, по умолчанию выключен (specs/remote-browser-poc.md)
+    remote_browser: bool = False
+    remote_browser_key: str | None = None
     image_model: str | None = None
     site_proxy: str | None = None
     resume: bool = True
@@ -55,6 +58,8 @@ def load() -> Settings:
         wordstat_api_key=os.environ.get("WORDSTAT_API_KEY") or None,
         wordstat_folder_id=os.environ.get("WORDSTAT_FOLDER_ID") or None,
         launch_enabled=os.environ.get("LAUNCH_ENABLED") == "1",
+        remote_browser=os.environ.get("REMOTE_BROWSER") == "1",
+        remote_browser_key=os.environ.get("POC_KEY") or None,
         image_model=os.environ.get("IMAGE_MODEL") or None,
         site_proxy=os.environ.get("SITE_PROXY") or None,
         resume=os.environ.get("RESUME_ON_START", "1") != "0",

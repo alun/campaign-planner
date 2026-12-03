@@ -35,6 +35,14 @@
 </div>
 
 {% if account %}
+{% if remote_browser_url %}
+<div class="card">
+  <h2>{{ icon("campaigns") }}Регион на карте и другие настройки Директа</h2>
+  <p class="muted">Нужны для действий, которых нет в API Директа, например показ по радиусу от точки на карте. Вход в Яндекс
+    по QR-коду, сессия хранится зашифрованной на сервере.</p>
+  <p><a class="btn btn-secondary" href="{{ remote_browser_url }}" target="_blank" rel="noopener">Открыть настройки входа</a></p>
+</div>
+{% endif %}
 <div class="card">
   <h2>{{ icon("metrika") }}Яндекс Метрика</h2>
   {% if metrika_error %}
