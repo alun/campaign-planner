@@ -1,0 +1,15 @@
+[project]
+name = "remote-browser-poc"
+version = "0.1.0"
+description = "Проверка концепции: вход в Яндекс через трансляцию браузера (specs/remote-browser-poc.md)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "playwright==1.65.3",
+    "cryptography>=44",
+    "psutil>=6",
+]
+
+[tool.uv]
+package = false

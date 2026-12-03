@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+<title>Вход в Яндекс — проверка концепции</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #222; font: 14px system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  #bar { flex: none; display: flex; gap: 12px; align-items: center; padding: 4px 10px; background: #111; color: #ddd;
+         white-space: nowrap; overflow: hidden; }
+  #status { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  #stats { color: #888; font-variant-numeric: tabular-nums; }
+  #wrap { flex: 1; position: relative; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; cursor: default; }
+  /* Скрытое поле: держит фокус клавиатуры, на телефоне вызывает экранную клавиатуру */
+  #input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0;
+           resize: none; font-size: 16px; }
+  #overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+             background: rgba(0,0,0,.75); color: #fff; font-size: 22px; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<div id="bar"><span id="status">Подключаемся…</span><span id="stats"></span></div>
+<div id="wrap">
+  <canvas id="screen" tabindex="-1"></canvas>
+  <textarea id="input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+  <div id="overlay"></div>
+</div>
+<script>
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const input = document.getElementById('input');
+const wrap = document.getElementById('wrap');
+const statusEl = document.getElementById('status');
+const statsEl = document.getElementById('stats');
+const overlay = document.getElementById('overlay');
+
+const key = new URLSearchParams(location.search).get('key') || '';
+const wsUrl = new URL('ws?key=' + encodeURIComponent(key), location.href);
+wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const ws = new WebSocket(wsUrl);
+
+let frameW = 1280, frameH = 800;          // размер окна браузера в CSS-пикселях по последнему кадру
+let inputAt = null, latency = null;       // время последнего ввода без ответа и задержка до кадра
+let frameTimes = [], rss = null, host = '';
+let finished = false;
+
+function send(m) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (m.t !== 'resize' && inputAt === null) inputAt = performance.now();
+  ws.send(JSON.stringify(m));
+}
+function size() { return {t: 'resize', w: wrap.clientWidth, h: wrap.clientHeight}; }
+function showOverlay(text) { overlay.textContent = text; overlay.style.display = 'flex'; }
+function renderStats() {
+  const now = performance.now();
+  frameTimes = frameTimes.filter(t => now - t < 1000);
+  const parts = [];
+  if (latency !== null) parts.push(`задержка ${Math.round(latency)} мс`);
+  parts.push(`${frameTimes.length} к/с`);
+  if (rss !== null) parts.push(`браузер ${rss} МБ`);
+  if (host) parts.push(host);
+  statsEl.textContent = parts.join(' · ');
+}
+setInterval(renderStats, 500);
+
+ws.onopen = () => send(size());
+ws.onclose = () => { if (!finished) { statusEl.textContent = 'Соединение закрыто'; } };
+ws.onmessage = ev => {
+  const m = JSON.parse(ev.data);
+  if (m.t === 'frame') {
+    const img = new Image();
+    img.onload = () => {
+      if (canvas.width !== img.width || canvas.height !== img.height) {
+        canvas.width = img.width; canvas.height = img.height;
+      }
+      ctx.drawImage(img, 0, 0);
+      frameW = m.w; frameH = m.h;
+      const now = performance.now();
+      frameTimes.push(now);
+      if (inputAt !== null) { latency = now - inputAt; inputAt = null; }
+    };
+    img.src = 'data:image/jpeg;base64,' + m.data;
+  } else if (m.t === 'status') {
+    statusEl.textContent = m.text;
+    if (m.final) { finished = true; showOverlay(m.text); }
+  } else if (m.t === 'stats') {
+    rss = m.rss_mb; host = m.host;
+  } else if (m.t === 'done') {
+    finished = true;
+    statusEl.textContent = 'Сессия сохранена';
+    showOverlay('Сессия сохранена. Окно можно закрыть.');
+  }
+};
+
+let resizeTimer;
+new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => send(size()), 300); }).observe(wrap);
+
+// --- мышь и касания ---
+function point(e) {
+  const r = canvas.getBoundingClientRect();
+  return {x: (e.clientX - r.left) * frameW / r.width, y: (e.clientY - r.top) * frameH / r.height};
+}
+function modifiers(e) {
+  // Mac Cmd → Ctrl: в браузере на Linux сочетания с Ctrl
+  return (e.altKey ? 1 : 0) | ((e.ctrlKey || e.metaKey) ? 2 : 0) | (e.shiftKey ? 8 : 0);
+}
+const BUTTONS = ['left', 'middle', 'right'];
+let lastDown = {t: 0, x: 0, y: 0, count: 0};
+let touch = null;  // {x, y, cx, cy, scrolled}
+let moveQueued = null;
+
+function focusInput() { input.focus({preventScroll: true}); }
+
+canvas.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  // Набор с подсказками на телефоне держит слово «в работе»: потеря фокуса отдаёт его до клика
+  if (composing) input.blur();
+  focusInput();
+  const p = point(e);
+  if (e.pointerType === 'touch') {
+    touch = {x: p.x, y: p.y, cx: e.clientX, cy: e.clientY, scrolled: false};
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  const now = performance.now();
+  const near = Math.abs(p.x - lastDown.x) < 5 && Math.abs(p.y - lastDown.y) < 5;
+  lastDown = {t: now, x: p.x, y: p.y, count: (now - lastDown.t < 400 && near) ? lastDown.count + 1 : 1};
+  send({t: 'mouse', type: 'mousePressed', x: p.x, y: p.y, button: BUTTONS[e.button] || 'left',
+        buttons: e.buttons, clickCount: lastDown.count, modifiers: modifiers(e)});
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') {
+    if (!touch) return;
+    const dx = e.clientX - touch.cx, dy = e.clientY - touch.cy;
+    if (!touch.scrolled && Math.hypot(dx, dy) < 8) return;
+    touch.scrolled = true;
+    const p = point(e);
+    const s = frameW / canvas.getBoundingClientRect().width;
+    send({t: 'mouse', type: 'mouseWheel', x: p.x, y: p.y, deltaX: -dx * s, deltaY: -dy * s});
+    touch.cx = e.clientX; touch.cy = e.clientY;
+    return;
+  }
+  // Не больше одного движения на кадр анимации
+  const first = moveQueued === null;
+  moveQueued = e;
+  if (first) requestAnimationFrame(() => {
+    const ev = moveQueued; moveQueued = null;
+    const p = point(ev);
+    const button = ev.buttons & 1 ? 'left' : ev.buttons & 4 ? 'middle' : ev.buttons & 2 ? 'right' : 'none';
+    send({t: 'mouse', type: 'mouseMoved', x: p.x, y: p.y, button, buttons: ev.buttons, modifiers: modifiers(ev)});
+  });
+});
+canvas.addEventListener('pointerup', e => {
+  const p = point(e);
+  if (e.pointerType === 'touch') {
+    if (touch && !touch.scrolled) {
+      send({t: 'mouse', type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1});
+      send({t: 'mouse', type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1});
+    }
+    touch = null;
+    return;
+  }
+  send({t: 'mouse', type: 'mouseReleased', x: p.x, y: p.y, button: BUTTONS[e.button] || 'left',
+        buttons: e.buttons, clickCount: lastDown.count, modifiers: modifiers(e)});
+});
+canvas.addEventListener('pointercancel', () => { touch = null; });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
+  const p = point(e);
+  send({t: 'mouse', type: 'mouseWheel', x: p.x, y: p.y, deltaX: e.deltaX * k, deltaY: e.deltaY * k,
+        modifiers: modifiers(e)});
+}, {passive: false});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// --- клавиатура ---
+// Печатный текст (и русская раскладка, и экранная клавиатура) приходит событием input скрытого поля → insertText.
+// Служебные клавиши и сочетания — keydown/keyup → dispatchKeyEvent.
+// В поле всегда один пробел: так на телефоне «стереть» в пустом поле тоже даёт событие.
+const SENTINEL = ' ';
+function resetInput() { input.value = SENTINEL; input.setSelectionRange(1, 1); }
+resetInput();
+
+const EDIT_COMMANDS = {a: 'selectAll', c: 'copy', x: 'cut', z: 'undo', y: 'redo'};
+const KEY_TEXT = {Enter: '\r'};
+const pressed = new Set();
+
+function keyEvent(type, e, extra = {}) {
+  const text = KEY_TEXT[e.key];
+  send(Object.assign({
+    t: 'key', type: type === 'down' ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp',
+    key: e.key, code: e.code, windowsVirtualKeyCode: e.keyCode, modifiers: modifiers(e),
+  }, type === 'down' && text ? {text, unmodifiedText: text} : {}, extra));
+}
+
+input.addEventListener('keydown', e => {
+  if (e.isComposing || e.key === 'Unidentified' || e.key === 'Process') return;
+  const combo = e.ctrlKey || e.metaKey;
+  if (combo && (e.key === 'v' || e.key === 'м')) return;  // вставку отдаёт событие paste
+  if (combo) {
+    e.preventDefault();
+    const cmd = EDIT_COMMANDS[(e.code.startsWith('Key') ? e.code.slice(3) : '').toLowerCase()];
+    keyEvent('down', e, cmd ? {commands: [cmd]} : {});
+    pressed.add(e.code);
+    return;
+  }
+  if (e.key.length === 1) return;  // печатный символ — через input
+  if (e.key === 'Backspace' && input.value !== SENTINEL) return;
+  e.preventDefault();
+  keyEvent('down', e);
+  pressed.add(e.code);
+});
+input.addEventListener('keyup', e => {
+  if (!pressed.delete(e.code)) return;
+  e.preventDefault();
+  keyEvent('up', e);
+});
+let composing = false, justComposed = null;
+input.addEventListener('compositionstart', () => { composing = true; });
+input.addEventListener('input', e => {
+  if (e.isComposing) return;
+  if (justComposed !== null && e.data === justComposed) { justComposed = null; resetInput(); return; }
+  justComposed = null;
+  if (e.inputType === 'deleteContentBackward') {
+    const b = {key: 'Backspace', code: 'Backspace', keyCode: 8};
+    keyEvent('down', b); keyEvent('up', b);
+  } else if (e.data) {
+    send({t: 'text', text: e.data});
+  }
+  resetInput();
+});
+input.addEventListener('compositionend', e => {
+  composing = false;
+  justComposed = e.data || null;  // Safari после compositionend шлёт ещё и input с тем же текстом
+  if (e.data) send({t: 'text', text: e.data});
+  resetInput();
+});
+input.addEventListener('paste', e => {
+  e.preventDefault();
+  const text = e.clipboardData.getData('text/plain');
+  if (text) send({t: 'text', text});
+});
+window.addEventListener('focus', focusInput);
+focusInput();
+</script>
+</body>
+</html>
