@@ -3,13 +3,20 @@
 Chromium без экрана на сервере, кадры через CDP Page.startScreencast по WebSocket в <canvas>, ввод обратно
 через Input.dispatch*. После входа storage_state шифруется TOKEN_ENCRYPTION_KEY и пишется в POC_SESSION_DIR.
 Куки, адреса страниц и содержимое сессии в журнал не пишутся.
+
+Режим по умолчанию — QR (mode=qr): сервер сам открывает экран входа по QR-коду, владелец сканирует его приложением
+Яндекса, трансляция и ввод не нужны. Полный интерактивный вход (мышь и клавиатура) — mode=full, запасной вариант.
+После входа — разведка «только чтение» (Т-5): открываем страницу группы и показываем, где задаётся «регион на карте»
+(город с радиусом), которого нет в API. Ничего не сохраняем и не меняем в кабинете.
 """
 
 import asyncio
+import base64
 import hmac
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -27,7 +34,10 @@ START_URL = "https://passport.yandex.ru/auth?retpath=https://direct.yandex.ru/"
 LOGIN_TIMEOUT = 600  # секунд без входа — браузер закрывается
 MAX_FPS = 15
 JPEG_QUALITY = 60
-SETTLE_AFTER_LOGIN = 15  # секунд ждём перехода в Директ после появления Session_id
+SETTLE_AFTER_LOGIN = 15  # секунд ждём перехода в Директ после появления Директа
+# Разведка «регион на карте» (Т-5, только чтение): id тестовой кампании и группы, если известны
+RECON_CAMPAIGN = os.environ.get("POC_RECON_CAMPAIGN", "")
+RECON_GROUP = os.environ.get("POC_RECON_GROUP", "")
 
 MOUSE_FIELDS = {"type", "x", "y", "button", "buttons", "clickCount", "deltaX", "deltaY", "modifiers"}
 KEY_FIELDS = {"type", "key", "code", "windowsVirtualKeyCode", "modifiers", "text", "unmodifiedText", "commands"}
@@ -65,6 +75,7 @@ class LoginSession:
         self.context: BrowserContext | None = None
         self.page: Page | None = None
         self.cdp: CDPSession | None = None
+        self.mode = "full"
         self.size = (1280, 800)
         self.last_frame = 0.0
         self.frames = 0
@@ -180,10 +191,60 @@ class LoginSession:
         log.info("сессия сохранена: %s, кук %d", path.name, len(state["cookies"]))
         return path.name
 
+    # --- QR-вход и разведка ---
+
+    async def goto_qr(self):
+        """Открыть экран входа по QR-коду. Если не вышло — остаётся обычный экран, вход через mode=full."""
+        await self.status("Открываем вход по QR-коду…")
+        try:
+            await self.page.wait_for_load_state("domcontentloaded")
+        except Exception:
+            pass
+        for _ in range(6):
+            try:
+                qr = self.page.get_by_role("button", name=re.compile("QR", re.I))
+                if not await qr.count():
+                    qr = self.page.get_by_text(re.compile("QR", re.I))
+                await qr.first.click(timeout=4000)
+            except Exception:
+                await self.page.wait_for_timeout(1000)
+                continue
+            # Клик срабатывает вхолостую, пока SPA не навесила обработчик: ждём реального перехода на экран кода
+            try:
+                await self.page.wait_for_url(re.compile(r"/magic"), timeout=4000)
+                await self.status("Отсканируйте QR-код приложением Яндекса")
+                return
+            except Exception:
+                await self.page.wait_for_timeout(1000)
+        await self.status("Нажмите «QR-код» на странице и отсканируйте его")
+
+    async def recon(self):
+        """Т-5, только чтение: показать, где в группе задаётся «регион на карте» (город с радиусом). Без сохранения."""
+        try:
+            if RECON_CAMPAIGN and RECON_GROUP:
+                await self.status("Открываем настройки группы…")
+                await self.page.goto(
+                    f"https://direct.yandex.ru/dna/groups-edit/?campaigns-ids={RECON_CAMPAIGN}&groups-ids={RECON_GROUP}",
+                    wait_until="domcontentloaded")
+                caption = ("Настройки группы. «Указать регион на карте» (город с радиусом) задаётся здесь — "
+                           "в API этого нет. Это только показ, ничего не сохранялось.")
+            else:
+                await self.status("Открываем список кампаний…")
+                await self.page.goto("https://direct.yandex.ru/dna/grid/campaigns/", wait_until="domcontentloaded")
+                caption = ("Вы в Директе (список кампаний). Следующий шаг разведки — открыть в группе «Указать регион "
+                           "на карте» (город с радиусом), которого нет в API. Ничего не сохранялось.")
+            await self.page.wait_for_timeout(5000)
+            png = await self.page.screenshot()
+            await self.send({"t": "recon", "data": base64.b64encode(png).decode(), "caption": caption})
+            log.info("разведка: показан экран %s", "группы" if RECON_GROUP else "кампаний")
+        except Exception:
+            log.warning("разведка не удалась")
+
     async def run(self):
         first = json.loads(await self.ws.receive_text())
         if first.get("t") == "resize":
             self.size = (clamp(first.get("w", 1280), 320, 1920), clamp(first.get("h", 800), 300, 1200))
+        self.mode = "qr" if first.get("mode") == "qr" else "full"
         started = time.monotonic()
         log.info("RSS сервера до запуска браузера: %.0f МБ", psutil.Process().memory_info().rss / 2**20)
         await self.status("Запускаем браузер…")
@@ -201,7 +262,10 @@ class LoginSession:
             page = await self.context.new_page()
             await self.attach(page)
             await page.goto(START_URL, wait_until="commit")
-            await self.status("Войдите в Яндекс")
+            if self.mode == "qr":
+                await self.goto_qr()
+            else:
+                await self.status("Войдите в Яндекс")
             reader = asyncio.create_task(self.read_input())
             watcher = asyncio.create_task(self.watch(started))
             try:
@@ -209,6 +273,7 @@ class LoginSession:
                 if watcher in done:
                     result = watcher.result()
                     if result == "logged_in":
+                        await self.recon()
                         name = await self.save()
                         await self.send({"t": "done", "file": name})
                     else:

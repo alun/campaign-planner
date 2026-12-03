@@ -10,6 +10,7 @@
   #bar { flex: none; display: flex; gap: 12px; align-items: center; padding: 4px 10px; background: #111; color: #ddd;
          white-space: nowrap; overflow: hidden; }
   #status { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  #toggle { flex: none; color: #8ab4ff; text-decoration: none; cursor: pointer; }
   #stats { color: #888; font-variant-numeric: tabular-nums; }
   #wrap { flex: 1; position: relative; min-height: 0; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; cursor: default; }
@@ -21,7 +22,7 @@
 </style>
 </head>
 <body>
-<div id="bar"><span id="status">Подключаемся…</span><span id="stats"></span></div>
+<div id="bar"><span id="status">Подключаемся…</span><a id="toggle"></a><span id="stats"></span></div>
 <div id="wrap">
   <canvas id="screen" tabindex="-1"></canvas>
   <textarea id="input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
@@ -36,7 +37,9 @@ const statusEl = document.getElementById('status');
 const statsEl = document.getElementById('stats');
 const overlay = document.getElementById('overlay');
 
-const key = new URLSearchParams(location.search).get('key') || '';
+const params = new URLSearchParams(location.search);
+const key = params.get('key') || '';
+const mode = params.get('mode') === 'full' ? 'full' : 'qr';  // по умолчанию вход по QR-коду
 const wsUrl = new URL('ws?key=' + encodeURIComponent(key), location.href);
 wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const ws = new WebSocket(wsUrl);
@@ -51,7 +54,7 @@ function send(m) {
   if (m.t !== 'resize' && inputAt === null) inputAt = performance.now();
   ws.send(JSON.stringify(m));
 }
-function size() { return {t: 'resize', w: wrap.clientWidth, h: wrap.clientHeight}; }
+function size() { return {t: 'resize', w: wrap.clientWidth, h: wrap.clientHeight, mode}; }
 function showOverlay(text) { overlay.textContent = text; overlay.style.display = 'flex'; }
 function renderStats() {
   const now = performance.now();
@@ -64,6 +67,10 @@ function renderStats() {
   statsEl.textContent = parts.join(' · ');
 }
 setInterval(renderStats, 500);
+
+const toggle = document.getElementById('toggle');
+toggle.textContent = mode === 'qr' ? 'Войти вручную' : 'Войти по QR';
+toggle.href = '?key=' + encodeURIComponent(key) + (mode === 'qr' ? '&mode=full' : '');
 
 ws.onopen = () => send(size());
 ws.onclose = () => { if (!finished) { statusEl.textContent = 'Соединение закрыто'; } };
@@ -87,10 +94,18 @@ ws.onmessage = ev => {
     if (m.final) { finished = true; showOverlay(m.text); }
   } else if (m.t === 'stats') {
     rss = m.rss_mb; host = m.host;
+  } else if (m.t === 'recon') {
+    // Разведка: показываем снимок экрана Директа во всё окно и подпись
+    const img = new Image();
+    img.onload = () => {
+      canvas.width = img.width; canvas.height = img.height;
+      ctx.drawImage(img, 0, 0);
+    };
+    img.src = 'data:image/png;base64,' + m.data;
+    statusEl.textContent = m.caption;
   } else if (m.t === 'done') {
     finished = true;
-    statusEl.textContent = 'Сессия сохранена';
-    showOverlay('Сессия сохранена. Окно можно закрыть.');
+    statusEl.textContent = 'Сессия сохранена. ' + statusEl.textContent;
   }
 };
 
