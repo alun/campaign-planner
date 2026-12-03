@@ -72,7 +72,16 @@ async function refresh() {
   } catch { setStatus('warn', 'Сервис недоступен', ''); }
 }
 
-function doLogin() { location.href = '/poc/login?key=' + encodeURIComponent(key); }
+let loginWin = null, loginTimer = null;
+function doLogin() {
+  const url = '/poc/login?key=' + encodeURIComponent(key);
+  loginWin = window.open(url, 'poc-login', 'width=460,height=760');
+  if (!loginWin) { location.href = url; return; }  // попапы заблокированы — открываем в этой же вкладке
+  clearInterval(loginTimer);
+  loginTimer = setInterval(() => { if (loginWin.closed) { clearInterval(loginTimer); refresh(); } }, 800);
+}
+// Вернулись на вкладку настроек (например, после входа) — обновим статус
+window.addEventListener('focus', refresh);
 
 async function doCheck() {
   busyAll(true); q('checkres').textContent = 'Проверяем через браузер, это пара секунд…';

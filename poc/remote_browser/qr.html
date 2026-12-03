@@ -67,8 +67,13 @@ ws.onmessage = ev => {
   } else if (m.t === 'done') {
     finished = true;
     qrbox.style.display = 'none';
-    statusEl.innerHTML = '<span class="ok">Сессия подключена.</span> '
-      + '<a href="/poc/settings?key=' + encodeURIComponent(key) + '">Вернуться в настройки</a>';
+    statusEl.innerHTML = '<span class="ok">Сессия подключена.</span>';
+    try { ws.close(); } catch {}
+    setTimeout(() => {
+      window.close();  // сработает, если окно открыто из настроек; иначе остаётся ссылка ниже
+      statusEl.innerHTML = '<span class="ok">Сессия подключена.</span> '
+        + '<a href="/poc/settings?key=' + encodeURIComponent(key) + '">Вернуться в настройки</a>';
+    }, 1500);
   }
 };
 </script>
