@@ -35,13 +35,70 @@
 </div>
 
 {% if account %}
-{% if remote_browser_url %}
-<div class="card">
+{% if remote_browser_key %}
+<div class="card" id="rb-card" data-key="{{ remote_browser_key }}">
   <h2>{{ icon("campaigns") }}Регион на карте и другие настройки Директа</h2>
   <p class="muted">Нужны для действий, которых нет в API Директа, например показ по радиусу от точки на карте. Вход в Яндекс
     по QR-коду, сессия хранится зашифрованной на сервере.</p>
-  <p><a class="btn btn-secondary" href="{{ remote_browser_url }}" target="_blank" rel="noopener">Открыть настройки входа</a></p>
+  <p id="rb-status">Проверяем статус…</p>
+  <p class="muted" id="rb-msg" style="min-height:18px"></p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="btn btn-secondary" id="rb-check" type="button">Проверить сессию</button>
+    <button class="btn btn-ya-plain" id="rb-login" type="button">Войти по QR-коду</button>
+    <button class="btn btn-link" id="rb-logout" type="button">Выйти и удалить сессию</button>
+  </div>
 </div>
+<script>
+(function () {
+  const card = document.getElementById('rb-card');
+  const key = card.dataset.key;
+  const api = (p, m) => fetch('/poc' + p + '?key=' + encodeURIComponent(key), {method: m || 'GET'});
+  const S = document.getElementById('rb-status'), M = document.getElementById('rb-msg');
+  const bCheck = document.getElementById('rb-check'), bLogin = document.getElementById('rb-login'),
+        bLogout = document.getElementById('rb-logout');
+  const busy = on => [bCheck, bLogin, bLogout].forEach(b => b.disabled = on);
+  async function refresh() {
+    try {
+      const s = await (await api('/status')).json();
+      if (s.saved) {
+        S.innerHTML = '<span class="ok">✓ Сессия сохранена</span> <span class="muted">от ' + s.saved_at + '</span>';
+        bLogin.textContent = 'Войти заново по QR-коду'; bCheck.style.display = ''; bLogout.style.display = '';
+      } else {
+        S.innerHTML = '<span class="warn">Сессия не подключена</span>';
+        bLogin.textContent = 'Войти по QR-коду'; bCheck.style.display = 'none'; bLogout.style.display = 'none';
+      }
+    } catch { S.innerHTML = '<span class="warn">Сервис входа недоступен</span>'; }
+  }
+  let win = null, timer = null;
+  bLogin.onclick = () => {
+    const url = '/poc/login?key=' + encodeURIComponent(key);
+    win = window.open(url, 'poc-login', 'width=460,height=760');
+    if (!win) { location.href = url; return; }
+    clearInterval(timer);
+    timer = setInterval(() => { if (win.closed) { clearInterval(timer); refresh(); } }, 800);
+  };
+  bCheck.onclick = async () => {
+    busy(true); M.textContent = 'Проверяем через браузер, пара секунд…';
+    try {
+      const r = await api('/check', 'POST'); const d = await r.json();
+      M.textContent = r.status === 409 ? 'Браузер занят, попробуйте позже.'
+        : 'Результат: ' + d.result + (d.checked_at ? ' (' + d.checked_at + ')' : '');
+    } catch { M.textContent = 'Не удалось проверить.'; }
+    busy(false); refresh();
+  };
+  bLogout.onclick = async () => {
+    if (!confirm('Выйти из Яндекса и удалить сохранённую сессию?')) return;
+    busy(true); M.textContent = 'Выходим…';
+    try {
+      const r = await api('/logout', 'POST');
+      M.textContent = r.status === 409 ? 'Браузер занят, попробуйте позже.' : 'Сессия удалена.';
+    } catch { M.textContent = 'Не удалось выйти.'; }
+    busy(false); refresh();
+  };
+  window.addEventListener('focus', refresh);
+  refresh();
+})();
+</script>
 {% endif %}
 <div class="card">
   <h2>{{ icon("metrika") }}Яндекс Метрика</h2>
