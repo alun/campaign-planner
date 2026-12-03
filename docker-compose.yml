@@ -18,7 +18,7 @@ services:
     ports: ["${PORT:-18743}:8000"]
     depends_on:
       db: {condition: service_healthy}
-  # Автопауза раз в час (в Kubernetes вместо неё CronJob deploy/k8s/guard.yaml)
+  # Автопауза раз в час (в Kubernetes вместо неё CronJob, см. docs/install.md)
   guard:
     build: .
     env_file: .env

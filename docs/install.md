@@ -21,13 +21,13 @@ docker compose up --build -d
 Сервисы: `db` (PostgreSQL 17), `app` (веб, миграции при старте), `guard` (автопауза раз в час).
 
 ## Вариант 2: Kubernetes
-Манифесты лежат в `deploy/k8s/`:
-- `postgres.yaml` — StatefulSet с томом;
-- `app.yaml` — Deployment, Service, Ingress;
-- `guard.yaml` — CronJob автопаузы, в 07 минут каждого часа.
+Образ собирается из `Dockerfile`. Что нужно развернуть:
+- PostgreSQL 17 с постоянным томом; адрес — в `DATABASE_URL`;
+- веб-приложение: Deployment из образа, переменные из `.env` (секретом), порт 8000, проверка готовности `GET /healthz`,
+  перед ним Ingress с HTTPS. Миграции применяются при старте, поэтому реплика одна;
+- автопауза: CronJob раз в час (`7 * * * *`) из того же образа, команда `.venv/bin/python -m app.guard`, те же переменные.
 
-`deploy/deploy.sh` собирает образ, создаёт секрет из `.env` и применяет манифесты. Он написан для кластера разработчика: перед
-использованием замените контекст (`KUBE_CONTEXT`), реестр образов, домен в `app.yaml` и `guard.yaml`, а также источник `regcred`.
+Манифесты под конкретный кластер (реестр образов, тома, домен, выпуск сертификата) готовятся при установке.
 
 ## Без Docker
 Python 3.12+ и uv:
@@ -42,7 +42,7 @@ uv run --env-file .env uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-h
 
 ## Обновление
 - Docker: `git pull && docker compose up --build -d`.
-- Kubernetes: `./deploy/deploy.sh`.
+- Kubernetes: собрать новый образ и обновить его в Deployment и CronJob.
 
 Миграции (Alembic, `app/migrations/`) применяются при старте приложения. Перед обновлением сделайте резервную копию базы.
 

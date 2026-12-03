@@ -34,6 +34,7 @@ ClientID и Client secret хранятся только в `.env` (`YANDEX_CLIEN
 - отладка (ручное получение токена): `https://oauth.yandex.ru/verification_code`
 - разработка: `http://localhost:18743/auth/yandex/callback`
 - продакшен: `https://shoutout.katlex.com/auth/yandex/callback`
+- тестовая среда: `https://qa.shoutout.katlex.com/auth/yandex/callback`
 
 (значение задаётся через `YANDEX_REDIRECT_URI`)
 
