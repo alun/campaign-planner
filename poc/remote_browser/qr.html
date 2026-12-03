@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход в Яндекс для расширенных настроек</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+         background: #f3f4f6; font: 15px/1.5 system-ui, sans-serif; color: #1a1a1a; padding: 20px; box-sizing: border-box; }
+  .card { background: #fff; border-radius: 16px; box-shadow: 0 6px 30px rgba(0,0,0,.08); padding: 28px 28px 22px;
+          width: 360px; max-width: 100%; text-align: center; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  p.sub { margin: 0 0 18px; color: #666; font-size: 14px; }
+  .qr-box { width: 240px; height: 240px; margin: 0 auto; display: flex; align-items: center; justify-content: center;
+            border: 1px solid #eee; border-radius: 12px; background: #fafafa; overflow: hidden; }
+  .qr-box img { width: 100%; height: 100%; object-fit: contain; }
+  .spinner { width: 28px; height: 28px; border: 3px solid #ddd; border-top-color: #888; border-radius: 50%;
+             animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #status { margin: 16px 0 0; font-size: 14px; min-height: 20px; }
+  #recon { display: none; margin-top: 14px; }
+  #recon img { width: 100%; border: 1px solid #eee; border-radius: 10px; }
+  #recon .cap { font-size: 13px; color: #555; margin-top: 8px; text-align: left; }
+  .foot { margin-top: 16px; font-size: 13px; }
+  .foot a { color: #3b6ef5; text-decoration: none; }
+  .ok { color: #1a7f37; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Вход в Яндекс по QR-коду</h1>
+  <p class="sub">Откройте приложение Яндекса, «Умную камеру» и наведите на код</p>
+  <div class="qr-box" id="qrbox"><div class="spinner"></div></div>
+  <p id="status">Подключаемся…</p>
+  <div id="recon"><img id="reconimg" alt=""><div class="cap" id="reconcap"></div></div>
+  <div class="foot"><a id="toggle">Войти вручную (пароль, SMS)</a></div>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const key = params.get('key') || '';
+const statusEl = document.getElementById('status');
+const qrbox = document.getElementById('qrbox');
+const recon = document.getElementById('recon');
+
+document.getElementById('toggle').href = '?key=' + encodeURIComponent(key) + '&mode=full';
+
+const wsUrl = new URL('ws?key=' + encodeURIComponent(key), location.href);
+wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const ws = new WebSocket(wsUrl);
+let finished = false;
+
+ws.onopen = () => ws.send(JSON.stringify({t: 'resize', w: 1280, h: 900, mode: 'qr'}));
+ws.onclose = () => { if (!finished) statusEl.textContent = 'Соединение закрыто'; };
+ws.onmessage = ev => {
+  const m = JSON.parse(ev.data);
+  if (m.t === 'qr') {
+    qrbox.innerHTML = '<img alt="QR-код для входа">';
+    qrbox.firstChild.src = 'data:image/png;base64,' + m.data;
+  } else if (m.t === 'status') {
+    statusEl.textContent = m.text;
+  } else if (m.t === 'recon') {
+    qrbox.style.display = 'none';
+    recon.style.display = 'block';
+    document.getElementById('reconimg').src = 'data:image/png;base64,' + m.data;
+    document.getElementById('reconcap').textContent = m.caption;
+  } else if (m.t === 'done') {
+    finished = true;
+    qrbox.style.display = 'none';
+    statusEl.innerHTML = '<span class="ok">Сессия подключена.</span> Окно можно закрыть.';
+  }
+};
+</script>
+</body>
+</html>

@@ -46,7 +46,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("poc")
 app = FastAPI()
 busy = asyncio.Lock()  # один браузер на весь процесс
-PAGE = (Path(__file__).parent / "login.html").read_text(encoding="utf-8")
+QR_PAGE = (Path(__file__).parent / "qr.html").read_text(encoding="utf-8")        # вход по QR (по умолчанию)
+FULL_PAGE = (Path(__file__).parent / "login.html").read_text(encoding="utf-8")   # трансляция с мышью (mode=full)
 
 
 def key_ok(key: str | None) -> bool:
@@ -240,6 +241,25 @@ class LoginSession:
         except Exception:
             log.warning("разведка не удалась")
 
+    async def stream_qr(self):
+        """Снимать только картинку QR-кода на экране /magic и слать на страницу. Яндекс обновляет код — шлём раз в 2 с."""
+        while True:
+            try:
+                if "/magic" in self.page.url:
+                    imgs = self.page.locator("img")
+                    target, best = None, 0
+                    for i in range(await imgs.count()):
+                        box = await imgs.nth(i).bounding_box()
+                        area = box["width"] * box["height"] if box else 0
+                        if area > best:  # QR крупнее логотипа — берём самую большую картинку
+                            best, target = area, imgs.nth(i)
+                    if target is not None and best > 0:
+                        png = await target.screenshot(timeout=3000)
+                        await self.send({"t": "qr", "data": base64.b64encode(png).decode()})
+            except Exception:
+                pass
+            await asyncio.sleep(2)
+
     async def run(self):
         first = json.loads(await self.ws.receive_text())
         if first.get("t") == "resize":
@@ -258,16 +278,20 @@ class LoginSession:
             self.context = await browser.new_context(
                 viewport={"width": w, "height": h}, locale="ru-RU", timezone_id="Europe/Moscow", user_agent=ua,
             )
-            self.context.on("page", lambda pg: asyncio.create_task(self.attach(pg)))
             page = await self.context.new_page()
-            await self.attach(page)
-            await page.goto(START_URL, wait_until="commit")
             if self.mode == "qr":
+                # Без трансляции: отдаём только картинку QR-кода, браузер на сервере не виден владельцу
+                self.page = page
+                await page.goto(START_URL, wait_until="domcontentloaded")
                 await self.goto_qr()
             else:
+                self.context.on("page", lambda pg: asyncio.create_task(self.attach(pg)))
+                await self.attach(page)
+                await page.goto(START_URL, wait_until="commit")
                 await self.status("Войдите в Яндекс")
             reader = asyncio.create_task(self.read_input())
             watcher = asyncio.create_task(self.watch(started))
+            extra = [asyncio.create_task(self.stream_qr())] if self.mode == "qr" else []
             try:
                 done, _ = await asyncio.wait({reader, watcher}, return_when=asyncio.FIRST_COMPLETED)
                 if watcher in done:
@@ -284,6 +308,8 @@ class LoginSession:
             finally:
                 reader.cancel()
                 watcher.cancel()
+                for t in extra:
+                    t.cancel()
                 log.info("пик RSS браузера %.0f МБ, кадров %d, %.0f с",
                          self.peak_rss, self.frames, time.monotonic() - started)
                 await browser.close()
@@ -295,10 +321,10 @@ async def healthz():
 
 
 @app.get("/poc/login", response_class=HTMLResponse)
-async def login_page(key: str | None = None):
+async def login_page(key: str | None = None, mode: str | None = None):
     if not key_ok(key):
         return HTMLResponse("Not found", status_code=404)
-    return PAGE
+    return FULL_PAGE if mode == "full" else QR_PAGE
 
 
 @app.websocket("/poc/ws")
