@@ -99,7 +99,10 @@ q('apply').onclick = async () => {
     });
     const d = await r.json();
     if (r.status === 409) q('msg').innerHTML = '<span class="warn">Браузер занят, попробуйте позже.</span>';
-    else if (d.ok) q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы (' + d.results.length + ').</span>';
+    else if (d.ok) {
+      q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы (' + d.results.length + ').</span>';
+      if (window.parent !== window) setTimeout(() => window.parent.postMessage('geo-applied', '*'), 900);
+    }
     else q('msg').innerHTML = '<span class="warn">Записалось не во все: ' + JSON.stringify(d.results || d.error) + '</span>';
   } catch { q('msg').innerHTML = '<span class="warn">Ошибка запроса.</span>'; }
   q('apply').disabled = false;
