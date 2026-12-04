@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% set tab = "campaign" %}{% include "_campaign_head.html" %}
-<p class="muted">Кампания № {{ d.campaign_id }} в <a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Директе</a></p>
+<p class="muted">Кампания № {{ d.campaign_id }} в <a href="https://direct.yandex.ru/dna/grid/campaigns/?cids={{ d.campaign_id }}" target="_blank" rel="noopener">Директе</a></p>
 {% if problem %}<div class="card"><p class="warn">{{ problem }}</p><p class="muted">Состояние неизвестно. Обновите страницу.</p></div>{% else %}
 <div class="card">
   <h2>{{ label }}</h2>
