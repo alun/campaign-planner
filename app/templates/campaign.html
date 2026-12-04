@@ -13,6 +13,8 @@
   {% else %}<p class="muted">Автопауза проверила кампанию {{ guard.at.strftime("%d.%m %H:%M") }} UTC.</p>{% endif %}
   {% if guard.error %}<p class="warn">Последняя проверка автопаузы не удалась: {{ guard.error }}</p>{% endif %}
   <p>Утверждено: {{ approved|money }} ₽. Лимит в Директе: {{ d.spec.limit|money }} ₽. Показы с {{ d.spec.start|day }} по {{ d.spec.end|day }}.</p>
+  {% if geo_url %}<p><a class="btn btn-secondary" href="{{ geo_url }}" target="_blank" rel="noopener">Настроить регион на карте</a>
+    <span class="muted">— показ по радиусу от точки, которого нет в API</span></p>{% endif %}
 </div>
 <div class="card">
   <h2>Объявления</h2>

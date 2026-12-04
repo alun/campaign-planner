@@ -147,6 +147,14 @@ async def show(request: Request, plan_id: str):
         ctx = {"c": c, "label": yandex.campaign_label(c), "ads": await direct.ad_statuses(token, d.campaign_id),
                "wrong": await direct.check(token, d.campaign_id, d.spec), "unmarked": not await marking.read(token),
                "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
+        if settings.remote_browser and settings.remote_browser_key:
+            try:
+                gs = await direct.items(token, "adgroups", "AdGroups",
+                                        {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
+                ctx["geo_url"] = (f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}"
+                                  f"&groups={','.join(str(g['Id']) for g in gs)}")
+            except Exception:
+                log.warning("регион-на-карте: не удалось получить группы")
     except UserError as e:
         ctx["problem"] = str(e)
     return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=events, names=NAMES, guard=checked(d.id),
