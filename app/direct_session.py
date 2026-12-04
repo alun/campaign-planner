@@ -41,19 +41,29 @@ class FastPathUnavailable(Exception):
 
 
 async def session_valid(session_enc: str | None) -> bool:
-    """Жива ли сессия Яндекса — быстро, без браузера. Разлогиненная сессия 302-редиректит на passport."""
+    """Жива ли сессия Яндекса — быстро, без браузера: крошечный GraphQL-ping к внутреннему API.
+
+    Залогиненная сессия → 200 с `reqId`; разлогиненная → 302 на passport (страница Директа редиректит даже залогиненного,
+    поэтому проверяем именно API, а не страницу)."""
     if not session_enc:
         return False
     try:
-        cookies, _, _ = _session_parts(session_enc)
+        cookies, csrf, login = _session_parts(session_enc)
     except Exception:
         return False
+    body = {"operationName": "ping", "variables": {}, "query": "query ping{reqId:getReqId}"}
+    url = f"{_BASE}?operationName=ping&ulogin={login}"
     try:
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
-            r = await c.get("https://direct.yandex.ru/dna/grid/campaigns/", cookies=cookies)
+            r = await c.post(url, headers=_headers(csrf, "ping", "query"), cookies=cookies, content=json.dumps(body))
     except httpx.HTTPError:
         return False
-    return r.status_code < 300 and "passport." not in r.headers.get("location", "")
+    if r.status_code != 200:
+        return False
+    try:
+        return bool((r.json().get("data") or {}).get("reqId"))
+    except Exception:
+        return False
 
 
 def _session_parts(session_enc: str) -> tuple[dict, str, str]:
