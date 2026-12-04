@@ -1,7 +1,10 @@
 {# Кнопка + модальное окно с картой «регион на карте». Нужна переменная geo_url в контексте. #}
 {% if geo_url %}
-<p><button type="button" class="btn btn-secondary" onclick="document.getElementById('geo-modal').showModal()">Настроить регион на карте</button>
-  <span class="muted">— показ по радиусу от точки, которого нет в API</span></p>
+<p class="needs-ya-row">
+  <button type="button" class="btn btn-secondary" onclick="document.getElementById('geo-modal').showModal()">Настроить регион на карте</button>
+  <span class="needs-ya">нужен вход в Яндекс</span>
+  <span class="muted">— показ по радиусу от точки</span>
+</p>
 <dialog id="geo-modal" class="geo-modal">
   <button type="button" class="geo-close" aria-label="Закрыть" onclick="document.getElementById('geo-modal').close()">✕</button>
   <iframe id="geo-frame" src="{{ geo_url }}" title="Регион на карте" loading="lazy"></iframe>
@@ -13,6 +16,11 @@
   .geo-close { position: absolute; top: -14px; right: -14px; width: 34px; height: 34px; border-radius: 50%;
                background: #fff; border: 1px solid #e5e7eb; box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 16px;
                cursor: pointer; z-index: 1; }
+  .needs-ya-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  /* Метка для функций, которые работают не через API, а через вход в Яндекс (удалённый браузер) */
+  .needs-ya { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+              background: #fff4e0; color: #9a6700; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .needs-ya::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f0a500; }
 </style>
 <script>
   // Карта сообщает об успешной записи — закрываем окно и обновляем статус кампании
