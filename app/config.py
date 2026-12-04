@@ -31,7 +31,7 @@ class Settings:
     wordstat_api_key: str | None
     wordstat_folder_id: str | None
     launch_enabled: bool = False
-    # Удалённый браузер (вход в Яндекс по QR для действий вне API) — прототип, по умолчанию выключен (specs/remote-browser-poc.md)
+    # Удалённый браузер (вход в Яндекс по QR для действий вне API) — прототип, по умолчанию выключен (specs/remote-browser.md)
     remote_browser: bool = False
     remote_browser_key: str | None = None
     poc_url: str = "http://poc-browser"  # сервис пода прототипа в том же namespace

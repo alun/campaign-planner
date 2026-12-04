@@ -1,7 +1,15 @@
 {# Кнопка + модальное окно с картой «регион на карте». Нужна переменная geo_url в контексте. #}
+{# Текущий регион показываем из нашей базы (d.geo), без запроса в Директ — он туда записывается при применении. #}
+{% if d and d.geo and d.geo.segments %}
+<p class="geo-current">
+  <b>Регион на карте:</b>
+  {% for sg in d.geo.segments %}{{ sg.name or "точка" }} · {{ '%g'|format(sg.radius_m / 1000) }} км{% if not loop.last %}; {% endif %}{% endfor %}
+  <span class="muted">— применено ко всем группам</span>
+</p>
+{% endif %}
 {% if geo_url %}
 <p class="needs-ya-row">
-  <button type="button" class="btn btn-secondary" onclick="document.getElementById('geo-modal').showModal()">Настроить регион на карте</button>
+  <button type="button" class="btn btn-secondary" onclick="document.getElementById('geo-modal').showModal()">{% if d and d.geo and d.geo.segments %}Изменить регион на карте{% else %}Настроить регион на карте{% endif %}</button>
   <span class="needs-ya">нужен вход в Яндекс</span>
   <span class="muted">— показ по радиусу от точки</span>
 </p>
@@ -16,6 +24,7 @@
   .geo-close { position: absolute; top: -14px; right: -14px; width: 34px; height: 34px; border-radius: 50%;
                background: #fff; border: 1px solid #e5e7eb; box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 16px;
                cursor: pointer; z-index: 1; }
+  .geo-current { margin: 0 0 6px; }
   .needs-ya-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   /* Метка для функций, которые работают не через API, а через вход в Яндекс (удалённый браузер) */
   .needs-ya { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;

@@ -1,6 +1,6 @@
 # Прототип: вход в Яндекс через трансляцию браузера
 
-Задание — `specs/remote-browser-poc.md`, Т-1. В веб-приложение не встраивается.
+Задание — `specs/remote-browser.md`, Т-1. В веб-приложение не встраивается.
 
 Chromium без экрана под Playwright, кадры CDP `Page.startScreencast` идут по WebSocket в `<canvas>`, клики и клавиши
 возвращаются через `Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`. Когда появляется кука `Session_id`

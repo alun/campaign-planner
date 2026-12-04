@@ -1,4 +1,4 @@
-"""Проверка концепции Т-1: вход в Яндекс через трансляцию браузера (specs/remote-browser-poc.md).
+"""Проверка концепции Т-1: вход в Яндекс через трансляцию браузера (specs/remote-browser.md).
 
 Chromium без экрана на сервере, кадры через CDP Page.startScreencast по WebSocket в <canvas>, ввод обратно
 через Input.dispatch*. После входа storage_state шифруется TOKEN_ENCRYPTION_KEY и пишется в POC_SESSION_DIR.
