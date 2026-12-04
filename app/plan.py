@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, images, jobs, keywords, profile, remote, topics, yandex
+from app import ads, direct, direct_session, forecast, images, jobs, keywords, profile, remote, topics, yandex
 from app.business import outdated, own, read_form
 from app.config import settings
 from app.crypto import decrypt
@@ -235,6 +235,21 @@ async def geo_job(request: Request, job_id: int):
         return JSONResponse({"error": "no auth"}, status_code=403)
     st = jobs.status(job_id)
     return JSONResponse(st or {"error": "нет задачи"}, status_code=200 if st else 404)
+
+
+@router.get("/geo/session-status")
+async def geo_session_status(request: Request):
+    """Жива ли сессия Яндекса (быстро, без браузера) — чтобы не открывать карту, когда нужен вход. Зовёт кнопка."""
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"error": "no auth"}, status_code=403)
+    if not remote.enabled():
+        return JSONResponse({"enabled": False, "valid": False})
+    with get_session() as s:
+        acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
+        enc = acc.browser_session_enc if acc else None
+    return JSONResponse({"enabled": True, "has_session": bool(enc),
+                         "valid": await direct_session.session_valid(enc)})
 
 
 async def _geo_url(b: Business, d: Draft | None) -> str | None:

@@ -40,6 +40,22 @@ class FastPathUnavailable(Exception):
     """httpx-путь не применим к этой группе (незнакомая структура) — нужен браузерный фолбэк."""
 
 
+async def session_valid(session_enc: str | None) -> bool:
+    """Жива ли сессия Яндекса — быстро, без браузера. Разлогиненная сессия 302-редиректит на passport."""
+    if not session_enc:
+        return False
+    try:
+        cookies, _, _ = _session_parts(session_enc)
+    except Exception:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
+            r = await c.get("https://direct.yandex.ru/dna/grid/campaigns/", cookies=cookies)
+    except httpx.HTTPError:
+        return False
+    return r.status_code < 300 and "passport." not in r.headers.get("location", "")
+
+
 def _session_parts(session_enc: str) -> tuple[dict, str, str]:
     """Расшифровать сессию из БД → cookies (словарь), csrf-токен, логин кабинета."""
     state = json.loads(_fernet.decrypt(base64.b64decode(session_enc)))

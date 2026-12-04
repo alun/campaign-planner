@@ -9,9 +9,12 @@
 {% endif %}
 {% if geo_url %}
 <p class="needs-ya-row">
-  <button type="button" class="btn btn-secondary" onclick="document.getElementById('geo-modal').showModal()">{% if d and d.geo and d.geo.segments %}Изменить регион на карте{% else %}Настроить регион на карте{% endif %}</button>
+  <button type="button" class="btn btn-secondary" id="geo-open">{% if d and d.geo and d.geo.segments %}Изменить регион на карте{% else %}Настроить регион на карте{% endif %}</button>
   <span class="needs-ya">нужен вход в Яндекс</span>
   <span class="muted">— показ по радиусу от точки</span>
+</p>
+<p id="geo-login-hint" class="geo-login-hint" hidden>
+  Чтобы задать регион на карте, сначала войдите в Яндекс. <a href="/account#rb-card">Перейти в настройки →</a>
 </p>
 <dialog id="geo-modal" class="geo-modal">
   <button type="button" class="geo-close" aria-label="Закрыть" onclick="document.getElementById('geo-modal').close()">✕</button>
@@ -25,6 +28,7 @@
                background: #fff; border: 1px solid #e5e7eb; box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 16px;
                cursor: pointer; z-index: 1; }
   .geo-current { margin: 0 0 6px; }
+  .geo-login-hint { margin: 8px 0 0; color: #9a6700; font-size: 14px; }
   .needs-ya-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   /* Метка для функций, которые работают не через API, а через вход в Яндекс (удалённый браузер) */
   .needs-ya { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
@@ -32,6 +36,18 @@
   .needs-ya::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f0a500; }
 </style>
 <script>
+  // Перед открытием карты проверяем, жива ли сессия Яндекса (быстро, без браузера). Нет входа — не открываем окно,
+  // а подсказываем перейти в настройки и войти.
+  document.getElementById('geo-open').addEventListener('click', async function () {
+    const btn = this, hint = document.getElementById('geo-login-hint');
+    hint.hidden = true; btn.disabled = true;
+    try {
+      const d = await (await fetch('/geo/session-status')).json();
+      if (d.valid) { document.getElementById('geo-modal').showModal(); }
+      else { hint.hidden = false; }
+    } catch { hint.hidden = false; }
+    btn.disabled = false;
+  });
   // Карта сообщает об успешной записи — закрываем окно и обновляем статус кампании
   window.addEventListener('message', function (e) {
     if (e.data === 'geo-applied') { document.getElementById('geo-modal').close(); location.reload(); }
