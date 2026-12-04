@@ -60,6 +60,9 @@ class AdAccount(Base):
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     scope: Mapped[str | None] = mapped_column(Text)
     connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Сессия браузера Яндекса (storage_state) для действий вне API — шифрованная, как токены (specs/remote-browser-poc.md)
+    browser_session_enc: Mapped[str | None] = mapped_column(Text)
+    browser_session_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TelegramLink(Base):
