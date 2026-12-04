@@ -126,6 +126,8 @@ class Draft(Base):
     spec: Mapped[dict] = mapped_column(JSON)
     campaign_id: Mapped[int | None] = mapped_column(BigInteger)
     mismatches: Mapped[list | None] = mapped_column(JSON)
+    # «Регион на карте», заданный через сервис: {segments:[...], region_ids:[...], at}. Сверяем с ним, а не с городами плана
+    geo: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -277,8 +277,12 @@ async def save(token: str, s: dict, on_campaign, images: dict[int, list[tuple[st
     return await check(token, cid, s)
 
 
-async def check(token: str, cid: int, s: dict) -> list[str]:
-    """Читаем кампанию обратно: что в кабинете отличается от утверждённого."""
+async def check(token: str, cid: int, s: dict, geo: dict | None = None) -> list[str]:
+    """Читаем кампанию обратно: что в кабинете отличается от утверждённого.
+
+    geo — «регион на карте», заданный через сервис (`drafts.geo`): если задан, регион сверяем с ним (с регионом точки),
+    а не с городами плана. Так настройка радиуса, сделанная нами, не считается расхождением; изменение в Директе отдельно —
+    считается (RegionIds станут другими)."""
     crit = {"SelectionCriteria": {"CampaignIds": [cid]}}
     found = await items(token, "campaigns", "Campaigns", {
         "SelectionCriteria": {"Ids": [cid]}, "FieldNames": ["Id", "Status", "NegativeKeywords"],
@@ -314,7 +318,8 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
     groups = await items(token, "adgroups", "AdGroups", {**crit, "FieldNames": ["Id", "Name", "RegionIds"]})
     if {g["Name"] for g in groups} != {g["name"] for g in s["groups"]}:
         out.append("группы")
-    if any(set(g["RegionIds"]) != set(s["regions"]) for g in groups):
+    want_regions = set((geo or {}).get("region_ids") or s["regions"])
+    if any(set(g["RegionIds"]) != want_regions for g in groups):
         out.append("регионы показа")
     phrases = await items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]})
     # повтор с теми же словами в другой форме или порядке («доставка воков» при «вок доставка») Директ не создаёт.

@@ -121,6 +121,12 @@ q('apply').onclick = async () => {
     if (r.status === 409) q('msg').innerHTML = '<span class="warn">Браузер занят, попробуйте позже.</span>';
     else if (d.ok) {
       q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы (' + d.results.length + ').</span>';
+      // сообщить приложению, что регион задан через сервис — чтобы сверка не считала его расхождением
+      try {
+        await fetch('/geo/record', {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({campaign_id: campaignId, segments: [{lat, lon, radius_m: radiusM(),
+            name: (q('addr').value.trim() || 'Точка на карте')}]})});
+      } catch {}
       loadCurrent();
       if (window.parent !== window) setTimeout(() => window.parent.postMessage('geo-applied', '*'), 900);
     }

@@ -3,8 +3,10 @@
 import logging
 import secrets
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, BackgroundTasks, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -194,6 +196,38 @@ async def show(request: Request, plan_id: str):
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
                   pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, geo_url=await _geo_url(b, d),
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
+
+
+@router.post("/geo/record")
+async def geo_record(request: Request):
+    """Запомнить «регион на карте», заданный через сервис, на черновике — чтобы сверка не считала его расхождением.
+
+    Вызывает карта после успешного сохранения. Регион точки читаем из кабинета (публичный API) и храним ожидаемым."""
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"error": "no auth"}, status_code=403)
+    body = await request.json()
+    campaign_id, segments = body.get("campaign_id"), body.get("segments") or []
+    with get_session() as s:
+        d = s.scalar(select(Draft).where(Draft.campaign_id == int(campaign_id))) if campaign_id else None
+        if not d:
+            return JSONResponse({"error": "черновик не найден"}, status_code=404)
+        plan = s.get(Plan, d.plan_id)
+        biz = s.get(Business, plan.business_id) if plan else None
+        if not biz or biz.user_id != user.id:
+            return JSONResponse({"error": "no access"}, status_code=403)
+        acc = s.scalar(select(AdAccount).where(AdAccount.external_id == d.account_id))
+        did, token = d.id, decrypt(acc.access_token_enc) if acc else None
+    if not token:
+        return JSONResponse({"error": "кабинет не подключён"}, status_code=400)
+    groups = await direct.items(token, "adgroups", "AdGroups",
+                                {"SelectionCriteria": {"CampaignIds": [int(campaign_id)]}, "FieldNames": ["RegionIds"]})
+    region_ids = sorted({r for g in groups for r in (g.get("RegionIds") or [])})
+    with get_session() as s:
+        d = s.get(Draft, did)
+        d.geo = {"segments": segments, "region_ids": region_ids, "at": datetime.now(timezone.utc).isoformat()}
+        s.commit()
+    return JSONResponse({"ok": True, "region_ids": region_ids})
 
 
 async def _geo_url(b: Business, d: Draft | None) -> str | None:

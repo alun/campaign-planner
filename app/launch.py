@@ -145,7 +145,7 @@ async def show(request: Request, plan_id: str):
     try:
         c = await direct.status(token, d.campaign_id)
         ctx = {"c": c, "label": yandex.campaign_label(c), "ads": await direct.ad_statuses(token, d.campaign_id),
-               "wrong": await direct.check(token, d.campaign_id, d.spec), "unmarked": not await marking.read(token),
+               "wrong": await direct.check(token, d.campaign_id, d.spec, d.geo), "unmarked": not await marking.read(token),
                "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
         if remote.enabled():
             try:

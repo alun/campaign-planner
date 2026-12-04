@@ -27,7 +27,7 @@ async def why_stop(token: str, d: Draft, approved: int) -> str | None:
     spent = await reports.spent(token, d.campaign_id)
     if spent >= approved * STOP:
         return f"потрачено {spent:.0f} ₽ из {approved} ₽"
-    changed = MONEY & set(await direct.check(token, d.campaign_id, d.spec))
+    changed = MONEY & set(await direct.check(token, d.campaign_id, d.spec, d.geo))
     return "в кабинете изменили: " + ", ".join(sorted(changed)) if changed else None
 
 
