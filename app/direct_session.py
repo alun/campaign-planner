@@ -1,0 +1,169 @@
+"""Действия в Директе через сессию браузера по внутреннему GraphQL (httpx) — без браузера.
+
+Быстрый путь для операций, которых нет в публичном API (пока — «регион на карте»). Браузер остаётся надёжным фолбэком
+(под `poc-browser`): если httpx-запись не прошла (ошибка сети, валидация Директа, незнакомая структура группы), задача
+падает на него. Схему write-payload сверяли с реальным payload интерфейса — совпадает поле в поле (см. specs/remote-browser.md,
+«httpx-запись»). Сессия (storage_state) лежит в БД шифрованной тем же `TOKEN_ENCRYPTION_KEY`, что токены.
+
+Модуль переиспользуемый: сюда добавляются другие внутренние методы (сегмент на Поиске и т.п.) по той же паре read→write.
+"""
+
+import base64
+import json
+import logging
+from pathlib import Path
+
+import httpx
+from cryptography.fernet import Fernet
+
+from app.config import settings
+
+log = logging.getLogger("shoutout.direct_session")
+
+_fernet = Fernet(settings.token_encryption_key.encode())
+_GFE = json.loads((Path(__file__).parent / "direct_gfe_query.json").read_text(encoding="utf-8"))
+_BASE = "https://direct.yandex.ru/web-api/grid/api"
+
+# Мутация UpdateUnifiedAdGroups (снята с интерфейса Директа): принимает список полных входов групп.
+_UPDATE_QUERY = (
+    "mutation UpdateUnifiedAdGroups($unifiedUpdateInput:[GdUpdateUnifiedAdGroupItemInput!]!)"
+    "{reqId:getReqId updateUnifiedAdGroups(input:{updateItems:$unifiedUpdateInput})"
+    "{updatedAdGroupItems{adGroupId}validationResult{...ValidationResultFragment}}}"
+    "fragment ValidationResultFragment on GdValidationResult{errors{...ValidationErrorFragment}"
+    "warnings{...ValidationWarningFragment}}"
+    "fragment ValidationErrorFragment on GdDefect{code params path}"
+    "fragment ValidationWarningFragment on GdDefect{code params path}"
+)
+
+
+class FastPathUnavailable(Exception):
+    """httpx-путь не применим к этой группе (незнакомая структура) — нужен браузерный фолбэк."""
+
+
+def _session_parts(session_enc: str) -> tuple[dict, str, str]:
+    """Расшифровать сессию из БД → cookies (словарь), csrf-токен, логин кабинета."""
+    state = json.loads(_fernet.decrypt(base64.b64decode(session_enc)))
+    cookies = {c["name"]: c["value"] for c in state["cookies"] if c["domain"].endswith("yandex.ru")}
+    csrf = cookies.get("_direct_csrf_token", "")
+    login = (cookies.get("yandex_login") or "").replace(".", "-").lower()
+    if not csrf or not login:
+        raise FastPathUnavailable("в сессии нет csrf/логина")
+    return cookies, csrf, login
+
+
+def _headers(csrf: str, op: str, op_type: str) -> dict:
+    return {"content-type": "application/json", "x-csrf-token": csrf, "x-operation-name": op,
+            "x-operation-transport": "graphql", "x-direct-api": "1", "x-operation-type": op_type}
+
+
+def _phrase(k: dict) -> str:
+    """Фраза для write = базовое слово + встроенные минус-слова (как их склеивает интерфейс при сохранении)."""
+    return k.get("keyword", "") + "".join(" -" + m for m in (k.get("minusKeywords") or []))
+
+
+def _build_input(g: dict, keywords: list[dict], segs: list[dict]) -> dict:
+    """Собрать GdUpdateUnifiedAdGroupItemInput из прочитанной группы, подменив только регион на карте.
+
+    Поддерживаем только унифицированные группы без ретаргетингов (сверено поле-в-поле). Всё остальное → фолбэк на браузер,
+    чтобы не затереть незнакомые поля.
+    """
+    if g.get("__typename") != "GdUnifiedAdGroup":
+        raise FastPathUnavailable(f"тип группы {g.get('__typename')} не поддержан httpx")
+    rm = g.get("relevanceMatch") or {}
+    offer = g.get("offerRetargeting") or {}
+    return {
+        "adGroupId": str(g["id"]),
+        "adGroupName": g.get("name"),
+        "adGroupMinusKeywords": g.get("minusKeywords") or [],
+        "bidModifiers": g.get("bidModifiers") or {},
+        "libraryMinusKeywordsIds": [p["id"] for p in (g.get("libraryMinusKeywordsPacks") or [])],
+        "regionIds": None,
+        "hyperlocalGeoSegments": segs,
+        "audienceTargeting": g.get("audienceTargeting"),
+        "contentTypeShowSettings": g.get("contentTypeShowSettings"),
+        "keywords": [{"id": k["id"], "phrase": _phrase(k)} for k in keywords],
+        "retargetingCondition": None,
+        "caRetargetingCondition": None,
+        "retargetings": [],
+        "searchRetargetings": [],
+        "offerRetargeting": {"isActive": offer.get("isActive", False), "id": offer.get("id")},
+        "relevanceMatch": {"isActive": rm.get("isActive"), "id": rm.get("id"), "mode": rm.get("mode"),
+                           "relevanceMatchCategories": rm.get("relevanceMatchCategories"),
+                           "autotargetingBrandSettings": rm.get("autotargetingBrandSettings")},
+        "promoExtensionInheritancePolicy": g.get("promoExtensionInheritancePolicy"),
+        "inheritableCallouts": {"policy": (g.get("inheritableCallouts") or {}).get("policy")},
+        "inheritableSitelinkSet": {"policy": (g.get("inheritableSitelinkSet") or {}).get("policy")},
+        "generalPrice": None,
+        "trackingParams": g.get("trackingParams"),
+        "contentLanguage": g.get("contentLanguage"),
+        "useBidModifiers": True,
+    }
+
+
+def _segments(segments: list[dict]) -> list[dict]:
+    return [{
+        "segmentType": "REGULAR",
+        "points": [{"latitude": float(s["lat"]), "longitude": float(s["lon"])}],
+        "radius": str(int(s["radius_m"])),
+        "name": s.get("name") or "Точка на карте",
+    } for s in segments]
+
+
+async def _read_groups(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str,
+                       campaign_id: str, group_ids: list[str]) -> tuple[list[dict], dict[str, list[dict]]]:
+    body = json.loads(json.dumps(_GFE))
+    for k in ("adGroupsInput", "adGroupAccessInput", "interestsInput", "retargetingsInput", "showConditionsInput"):
+        body["variables"][k]["filter"]["adGroupIdIn"] = group_ids
+        body["variables"][k]["filter"]["campaignIdIn"] = [campaign_id]
+    body["variables"]["login"] = login
+    url = f"{_BASE}?operationName=GroupsForEdit&ulogin={login}"
+    r = await client.post(url, headers=_headers(csrf, "GroupsForEdit", "query"), cookies=cookies, content=json.dumps(body))
+    r.raise_for_status()
+    data = r.json()
+    if data.get("errors"):
+        raise FastPathUnavailable(f"чтение вернуло ошибки: {data['errors']}")
+    client_data = (data.get("data") or {}).get("client") or {}
+    groups = ((client_data.get("adGroups") or {}).get("rowset")) or []
+    # Непустые ретаргетинги нельзя безопасно собрать (структура не сверена) → фолбэк
+    for name in ("retargetings", "searchRetargetings"):
+        if ((client_data.get(name) or {}).get("rowset")):
+            raise FastPathUnavailable(f"в группах есть {name} — httpx-сборка не сверена")
+    kw_by_group: dict[str, list[dict]] = {}
+    for row in ((client_data.get("showConditions") or {}).get("rowset")) or []:
+        if row.get("__typename") == "GdKeyword":
+            kw_by_group.setdefault(str(row["adGroupId"]), []).append(row)
+    return groups, kw_by_group
+
+
+async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], segments: list[dict]) -> dict:
+    """Записать «регион на карте» во все группы одним запросом (httpx). Бросает исключение, если быстрый путь не прошёл —
+    вызывающий (очередь) падает на браузерный фолбэк."""
+    cookies, csrf, login = _session_parts(session_enc)
+    segs = _segments(segments)
+    async with httpx.AsyncClient(timeout=60) as client:
+        groups, kw_by_group = await _read_groups(client, cookies, csrf, login, campaign_id, group_ids)
+        if not groups:
+            raise FastPathUnavailable("группы не прочитались")
+        found = {str(g["id"]) for g in groups}
+        missing = [gid for gid in group_ids if gid not in found]
+        if missing:
+            raise FastPathUnavailable(f"не прочитались группы: {missing}")
+        inputs = [_build_input(g, kw_by_group.get(str(g["id"]), []), segs) for g in groups]
+        body = {"operationName": "UpdateUnifiedAdGroups",
+                "variables": {"unifiedUpdateInput": inputs}, "query": _UPDATE_QUERY}
+        url = f"{_BASE}?operationName=UpdateUnifiedAdGroups&ulogin={login}"
+        r = await client.post(url, headers=_headers(csrf, "UpdateUnifiedAdGroups", "mutation"),
+                              cookies=cookies, content=json.dumps(body))
+        r.raise_for_status()
+        res = r.json()
+    if res.get("errors"):
+        raise RuntimeError(f"мутация вернула ошибки: {res['errors']}")
+    upd = ((res.get("data") or {}).get("updateUnifiedAdGroups")) or {}
+    vr = upd.get("validationResult") or {}
+    if vr.get("errors"):
+        raise RuntimeError(f"Директ отклонил запись (не применено): {vr['errors']}")
+    updated = {str(x["adGroupId"]) for x in (upd.get("updatedAdGroupItems") or [])}
+    if not updated >= set(group_ids):
+        raise RuntimeError(f"записались не все группы: {sorted(updated)} из {group_ids}")
+    log.info("httpx-запись региона: %d групп за один запрос", len(group_ids))
+    return {"ok": True, "groups": len(group_ids)}

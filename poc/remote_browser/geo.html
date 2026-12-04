@@ -122,8 +122,10 @@ function poll(jobId) {
         clearInterval(timer);
         q('msg').innerHTML = '<span class="warn">Не удалось: ' + (d.error || '') + '</span>';
         q('apply').disabled = false;
+      } else if (d.result && d.result.progress) {
+        q('msg').textContent = d.result.progress;  // одно окно статуса: «сохраняю…» / «пробую другой способ…»
       }
-      // queued/running — ждём дальше
+      // queued/running без прогресса — ждём дальше
     } catch {}
   }, 2500);
 }

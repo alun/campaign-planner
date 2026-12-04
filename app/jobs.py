@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from sqlalchemy import and_, or_, select
 
-from app import direct, remote
+from app import direct, direct_session, remote
 from app.config import settings
 from app.crypto import decrypt
 from app.db import AdAccount, Draft, Job, get_session
@@ -83,31 +83,65 @@ def _requeue(job_id: int) -> None:
             s.commit()
 
 
-async def _geo_apply(p: dict) -> dict:
-    """Записать «регион на карте» во все группы через под. Свежую сессию берём из БД на момент запуска (и ретрая)."""
+def _progress(job_id: int, text: str) -> None:
+    """Промежуточный статус для интерфейса (одно окно статуса на фичу). Итог перезапишет result в _finish."""
     with get_session() as s:
-        acc = s.get(AdAccount, p["account_id"])
-        if not acc:
-            raise RuntimeError("кабинет не найден")
-        session_enc, token = acc.browser_session_enc, decrypt(acc.access_token_enc)
+        job = s.get(Job, job_id)
+        if job and job.status == "running":
+            job.result = {"progress": text}
+            s.commit()
+
+
+async def _geo_browser(session_enc: str, p: dict) -> None:
+    """Браузерный фолбэк: запись через под (надёжно, но ~минуты). Через сервис пода, не ингресс — таймаут не мешает."""
     if not await remote.push_to_poc(session_enc):
         raise RuntimeError("нет сессии")
-    async with httpx.AsyncClient(timeout=280) as c:  # через сервис пода, не через ингресс — таймаут не мешает
+    async with httpx.AsyncClient(timeout=280) as c:
         r = await c.post(f"{settings.poc_url}/poc/geo/apply", params={"key": settings.remote_browser_key},
                          json={"campaign_id": p["campaign_id"], "group_ids": p["group_ids"], "segments": p["segments"]})
         r.raise_for_status()
         data = r.json()
     if not data.get("ok"):
         raise RuntimeError(f"записалось не во все группы: {data.get('results')}")
+
+
+async def _geo_apply(p: dict, job_id: int) -> dict:
+    """Записать «регион на карте» во все группы. Быстрый путь — httpx (один запрос), фолбэк — браузер.
+
+    Свежую сессию берём из БД на момент запуска (и на каждом ретрае). Идемпотентно: повтор той же точки безопасен.
+    """
+    with get_session() as s:
+        acc = s.get(AdAccount, p["account_id"])
+        if not acc:
+            raise RuntimeError("кабинет не найден")
+        session_enc, token = acc.browser_session_enc, decrypt(acc.access_token_enc)
+    if not session_enc:
+        raise RuntimeError("нет сессии")
+    method = "httpx"
+    _progress(job_id, "Сохраняю регион во все группы…")
+    try:
+        await direct_session.write_geo(session_enc, p["campaign_id"], p["group_ids"], p["segments"])
+    except direct_session.FastPathUnavailable as e:
+        log.info("geo httpx неприменим (%s) — фолбэк на браузер", e)
+        method = "browser"
+    except Exception as e:
+        log.warning("geo httpx не удался (%s) — фолбэк на браузер", e)
+        method = "browser"
+    if method == "browser":
+        # Мониторинг: рост частоты этой строки = httpx-шаблон сломался, нужно обновить запрос (см. specs/task-queue.md)
+        log.warning("geo_fallback_to_browser job=%s campaign=%s", job_id, p["campaign_id"])
+        _progress(job_id, "Быстрый способ не прошёл, записываю через браузер — это дольше…")
+        await _geo_browser(session_enc, p)
+    _progress(job_id, "Проверяю результат…")
     groups = await direct.items(token, "adgroups", "AdGroups",
                                 {"SelectionCriteria": {"CampaignIds": [int(p["campaign_id"])]}, "FieldNames": ["RegionIds"]})
     region_ids = sorted({x for g in groups for x in (g.get("RegionIds") or [])})
     with get_session() as s:
         d = s.get(Draft, p["draft_id"])
         if d:
-            d.geo = {"segments": p["segments"], "region_ids": region_ids, "at": _now().isoformat()}
+            d.geo = {"segments": p["segments"], "region_ids": region_ids, "method": method, "at": _now().isoformat()}
             s.commit()
-    return {"groups": len(data["results"]), "region_ids": region_ids}
+    return {"groups": len(p["group_ids"]), "region_ids": region_ids, "method": method}
 
 
 HANDLERS = {"geo_apply": _geo_apply}
@@ -115,7 +149,7 @@ HANDLERS = {"geo_apply": _geo_apply}
 
 async def _run(job: dict) -> None:
     try:
-        result = await HANDLERS[job["type"]](job["params"])
+        result = await HANDLERS[job["type"]](job["params"], job["id"])
         _finish(job["id"], "done", result=result)
         log.info("задача %s #%s готова", job["type"], job["id"])
     except Exception as e:
