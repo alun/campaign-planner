@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, images, keywords, profile, topics, yandex
+from app import ads, direct, forecast, images, keywords, profile, remote, topics, yandex
 from app.business import outdated, own, read_form
 from app.config import settings
 from app.crypto import decrypt
@@ -204,6 +204,7 @@ async def _geo_url(b: Business, d: Draft | None) -> str | None:
     if not acc:
         return None
     try:
+        await remote.push_to_poc(acc.browser_session_enc)  # отдать поду свежую сессию из БД (переживает рестарт)
         groups = await direct.items(decrypt(acc.access_token_enc), "adgroups", "AdGroups",
                                     {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
         gids = ",".join(str(g["Id"]) for g in groups)

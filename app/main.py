@@ -4,11 +4,11 @@ from datetime import timedelta
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, images, launch, marking, plan, resume, stats, telegram, yandex
+from app import adjust, business, images, launch, marking, plan, remote, resume, stats, telegram, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, User, get_session, init_db, utcnow
@@ -219,8 +219,11 @@ async def account(request: Request):
     with get_session() as s:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
     ctx: dict = {"user": user, "account": acc, "telegram": await telegram.view(request, user.id)}
-    if settings.remote_browser and settings.remote_browser_key:
+    if remote.enabled():
         ctx["remote_browser_key"] = settings.remote_browser_key
+        # Сессия хранится в БД: отдаём поду свежую (переживает его перезапуск), чтобы статус и карта работали
+        if acc and acc.browser_session_enc:
+            await remote.push_to_poc(acc.browser_session_enc)
     if acc:
         token = decrypt(acc.access_token_enc)
         try:
@@ -236,6 +239,18 @@ async def account(request: Request):
         except UserError as e:
             ctx["marking_error"] = str(e)
     return render(request, "account.html", types=marking.TYPES, masked=marking.masked, **ctx)
+
+
+@app.post("/account/browser-session/sync")
+async def browser_session_sync(request: Request):
+    """После входа по QR забрать сессию из пода в БД (чтобы пережила перезапуск пода). Вызывает карточка настроек."""
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"error": "no auth"}, status_code=403)
+    with get_session() as s:
+        acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
+    saved = await remote.sync_from_poc(acc.id) if (acc and remote.enabled()) else False
+    return JSONResponse({"saved": saved})
 
 
 @app.post("/account/disconnect")

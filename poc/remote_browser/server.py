@@ -377,6 +377,32 @@ async def healthz():
     return "ok"
 
 
+@app.get("/poc/session/export")
+async def session_export(key: str | None = None):
+    """Отдать текущую сессию (зашифрованный blob) приложению — оно кладёт её в БД. Содержимое не расшифровываем."""
+    if not key_ok(key):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    f = latest_session()
+    if not f:
+        return {"enc": None}
+    return {"enc": base64.b64encode(f.read_bytes()).decode()}
+
+
+@app.post("/poc/session/import")
+async def session_import(payload: dict, key: str | None = None):
+    """Положить сессию из БД в под (на каждый запуск задачи приложение шлёт свежую). Blob уже зашифрован тем же ключом."""
+    if not key_ok(key):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    enc = payload.get("enc")
+    if not enc:
+        return JSONResponse({"error": "нет enc"}, status_code=400)
+    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    path = SESSION_DIR / "imported.enc"
+    path.write_bytes(base64.b64decode(enc))
+    path.chmod(0o600)
+    return {"ok": True}
+
+
 @app.get("/poc/login", response_class=HTMLResponse)
 async def login_page(key: str | None = None, mode: str | None = None):
     if not key_ok(key):

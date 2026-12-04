@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
-from app import adjust, direct, forecast, keywords, marking, telegram, yandex
+from app import adjust, direct, forecast, keywords, marking, remote, telegram, yandex
 from app.business import read_form
 from app.config import settings
 from app.crypto import decrypt
@@ -147,8 +147,9 @@ async def show(request: Request, plan_id: str):
         ctx = {"c": c, "label": yandex.campaign_label(c), "ads": await direct.ad_statuses(token, d.campaign_id),
                "wrong": await direct.check(token, d.campaign_id, d.spec), "unmarked": not await marking.read(token),
                "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
-        if settings.remote_browser and settings.remote_browser_key:
+        if remote.enabled():
             try:
+                await remote.push_to_poc(acc.browser_session_enc)  # свежая сессия из БД поду (переживает рестарт)
                 gs = await direct.items(token, "adgroups", "AdGroups",
                                         {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
                 ctx["geo_url"] = (f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}"

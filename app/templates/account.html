@@ -75,7 +75,13 @@
     win = window.open(url, 'poc-login', 'width=460,height=760');
     if (!win) { location.href = url; return; }
     clearInterval(timer);
-    timer = setInterval(() => { if (win.closed) { clearInterval(timer); refresh(); } }, 800);
+    timer = setInterval(async () => {
+      if (!win.closed) return;
+      clearInterval(timer);
+      // забрать сессию из пода в БД, чтобы пережила перезапуск пода
+      try { await fetch('/account/browser-session/sync', {method: 'POST'}); } catch {}
+      refresh();
+    }, 800);
   };
   bCheck.onclick = async () => {
     busy(true); M.textContent = 'Проверяем через браузер, пара секунд…';

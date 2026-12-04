@@ -34,6 +34,7 @@ class Settings:
     # Удалённый браузер (вход в Яндекс по QR для действий вне API) — прототип, по умолчанию выключен (specs/remote-browser-poc.md)
     remote_browser: bool = False
     remote_browser_key: str | None = None
+    poc_url: str = "http://poc-browser"  # сервис пода прототипа в том же namespace
     image_model: str | None = None
     site_proxy: str | None = None
     resume: bool = True
@@ -60,6 +61,7 @@ def load() -> Settings:
         launch_enabled=os.environ.get("LAUNCH_ENABLED") == "1",
         remote_browser=os.environ.get("REMOTE_BROWSER") == "1",
         remote_browser_key=os.environ.get("POC_KEY") or None,
+        poc_url=(os.environ.get("POC_URL") or "http://poc-browser").rstrip("/"),
         image_model=os.environ.get("IMAGE_MODEL") or None,
         site_proxy=os.environ.get("SITE_PROXY") or None,
         resume=os.environ.get("RESUME_ON_START", "1") != "0",
