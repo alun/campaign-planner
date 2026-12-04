@@ -50,6 +50,7 @@ busy = asyncio.Lock()  # один браузер на весь процесс
 QR_PAGE = (Path(__file__).parent / "qr.html").read_text(encoding="utf-8")        # вход по QR (по умолчанию)
 FULL_PAGE = (Path(__file__).parent / "login.html").read_text(encoding="utf-8")   # трансляция с мышью (mode=full)
 SETTINGS_PAGE = (Path(__file__).parent / "settings.html").read_text(encoding="utf-8")  # статус сессии, вход, выход
+GEO_PAGE = (Path(__file__).parent / "geo.html").read_text(encoding="utf-8")  # карта с меткой: регион на карте во все группы
 
 
 def latest_session() -> Path | None:
@@ -424,6 +425,95 @@ async def session_logout(key: str | None = None):
                 p.unlink(missing_ok=True)
         log.info("сессия удалена по кнопке «Выйти»")
     return {"ok": True}
+
+
+async def apply_geo(campaign_id: str, group_ids: list[str], segments: list[dict]) -> list[dict]:
+    """Записать точки «регион на карте» во все группы через сессию. segments: [{lat, lon, radius_m, name}].
+
+    На сохранении каждой группы перехватываем UpdateUnifiedAdGroups и подменяем hyperlocalGeoSegments на наши координаты —
+    так группа сохраняется сразу с нужными точками. Только тестовый кабинет; реальное действие, см. гейт Т-0.
+    """
+    f = latest_session()
+    if not f:
+        raise RuntimeError("нет сессии")
+    state = json.loads(FERNET.decrypt(f.read_bytes()))
+    segs = [{
+        "segmentType": "REGULAR",
+        "points": [{"latitude": float(s["lat"]), "longitude": float(s["lon"])}],
+        "radius": str(int(s["radius_m"])),
+        "name": s.get("name") or "Точка на карте",
+    } for s in segments]
+    results = []
+
+    async def route(r):
+        req = r.request
+        if req.method == "POST" and "UpdateUnifiedAdGroups" in req.url:
+            try:
+                body = json.loads(req.post_data)
+                for g in body["variables"]["unifiedUpdateInput"]:
+                    g["hyperlocalGeoSegments"] = segs
+                    g["regionIds"] = None
+                await r.continue_(post_data=json.dumps(body))
+                return
+            except Exception:
+                pass
+        await r.continue_()
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(channel="chromium", args=["--disable-dev-shm-usage"])
+        context = await browser.new_context(storage_state=state, **session_context_args(browser))
+        await context.route("**/grid/api*", route)
+        page = await context.new_page()
+        for gid in group_ids:
+            try:
+                await page.goto(f"https://direct.yandex.ru/dna/groups-edit/?campaigns-ids={campaign_id}&groups-ids={gid}",
+                                wait_until="domcontentloaded")
+                await page.wait_for_timeout(4000)
+                await page.get_by_text("Указать регион на карте", exact=False).first.click()
+                await page.wait_for_timeout(1500)
+                await page.get_by_role("button", name="Выбрать на карте").first.click()
+                await page.wait_for_timeout(3500)
+                await page.mouse.click(900, 500)
+                await page.wait_for_timeout(2000)
+                await page.get_by_role("button", name="Применить").first.click()
+                await page.wait_for_timeout(2000)
+                async with page.expect_response(lambda x: "UpdateUnifiedAdGroups" in x.url, timeout=25000) as ri:
+                    await page.get_by_role("button", name="Сохранить изменения").first.click()
+                ok = (await (await ri.value).json()).get("success", False)
+                results.append({"group": gid, "ok": bool(ok)})
+            except Exception as e:
+                results.append({"group": gid, "ok": False, "error": type(e).__name__})
+            await page.wait_for_timeout(1500)
+        await browser.close()
+    log.info("регион на карте: %d групп, успешно %d", len(results), sum(1 for r in results if r["ok"]))
+    return results
+
+
+@app.get("/poc/geo", response_class=HTMLResponse)
+async def geo_page(key: str | None = None):
+    if not key_ok(key):
+        return HTMLResponse("Not found", status_code=404)
+    return GEO_PAGE
+
+
+@app.post("/poc/geo/apply")
+async def geo_apply(payload: dict, key: str | None = None):
+    if not key_ok(key):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    campaign_id = str(payload.get("campaign_id") or "")
+    group_ids = [str(g) for g in (payload.get("group_ids") or [])]
+    segments = payload.get("segments") or []
+    if not (campaign_id and group_ids and segments):
+        return JSONResponse({"error": "нужны campaign_id, group_ids, segments"}, status_code=400)
+    if busy.locked():
+        return JSONResponse({"error": "занято"}, status_code=409)
+    async with busy:
+        try:
+            results = await apply_geo(campaign_id, group_ids, segments)
+            return {"results": results, "ok": all(r["ok"] for r in results)}
+        except Exception as e:
+            log.exception("apply_geo упал")
+            return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.websocket("/poc/ws")

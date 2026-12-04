@@ -42,6 +42,7 @@
   <button class="ghost" id="btnCheck" onclick="doCheck()">Проверить сессию</button>
   <button class="primary" id="btnLogin" onclick="doLogin()">Войти по QR-коду</button>
   <button class="danger" id="btnLogout" onclick="doLogout()">Выйти и удалить сессию</button>
+  <button class="ghost" id="btnGeo" onclick="location.href='/poc/geo?key='+encodeURIComponent(key)">Настроить регион на карте</button>
 </div>
 <script>
 const key = new URLSearchParams(location.search).get('key') || '';
@@ -62,11 +63,13 @@ async function refresh() {
       setStatus('on', 'Сессия сохранена', 'от ' + s.saved_at);
       q('btnLogout').style.display = '';
       q('btnCheck').style.display = '';
+      q('btnGeo').style.display = '';
       q('btnLogin').textContent = 'Войти заново по QR-коду';
     } else {
       setStatus('off', 'Сессия не подключена', '');
       q('btnLogout').style.display = 'none';
       q('btnCheck').style.display = 'none';
+      q('btnGeo').style.display = 'none';
       q('btnLogin').textContent = 'Войти по QR-коду';
     }
   } catch { setStatus('warn', 'Сервис недоступен', ''); }
