@@ -198,16 +198,16 @@ async def show(request: Request, plan_id: str):
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
-@router.post("/geo/apply")
-async def geo_apply(request: Request):
-    """Поставить задачу «регион на карте» и сразу ответить id. Запись идёт в фоне (очередь), карта опрашивает статус."""
+async def _enqueue_geo(request: Request, segments: list) -> JSONResponse:
+    """Поставить задачу «регион на карте» (задать или убрать) для кампании текущего пользователя и ответить id задачи.
+
+    Пустой `segments` = убрать точку (вернуть обычные регионы показа). Запись/очистка идёт в фоне (очередь)."""
     user = current_user(request)
     if not user:
         return JSONResponse({"error": "no auth"}, status_code=403)
-    body = await request.json()
-    campaign_id, segments = body.get("campaign_id"), body.get("segments") or []
-    if not (campaign_id and segments):
-        return JSONResponse({"error": "нужны campaign_id и segments"}, status_code=400)
+    campaign_id = (await request.json()).get("campaign_id")
+    if not campaign_id:
+        return JSONResponse({"error": "нужен campaign_id"}, status_code=400)
     with get_session() as s:
         d = s.scalar(select(Draft).where(Draft.campaign_id == int(campaign_id)))
         if not d:
@@ -227,6 +227,21 @@ async def geo_apply(request: Request):
     job_id = jobs.enqueue("geo_apply", {"account_id": acc_id, "draft_id": did, "campaign_id": str(campaign_id),
                                         "group_ids": group_ids, "segments": segments})
     return JSONResponse({"job_id": job_id})
+
+
+@router.post("/geo/apply")
+async def geo_apply(request: Request):
+    """Задать «регион на карте» и сразу ответить id задачи; карта опрашивает статус."""
+    body = await request.json()
+    if not body.get("segments"):
+        return JSONResponse({"error": "нужны segments"}, status_code=400)
+    return await _enqueue_geo(request, body["segments"])
+
+
+@router.post("/geo/clear")
+async def geo_clear(request: Request):
+    """Убрать «регион на карте» во всех группах (вернуть обычные регионы показа). Фоном, с опросом статуса."""
+    return await _enqueue_geo(request, [])
 
 
 @router.get("/geo/job/{job_id}")

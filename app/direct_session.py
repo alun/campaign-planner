@@ -87,11 +87,12 @@ def _phrase(k: dict) -> str:
     return k.get("keyword", "") + "".join(" -" + m for m in (k.get("minusKeywords") or []))
 
 
-def _build_input(g: dict, keywords: list[dict], segs: list[dict]) -> dict:
-    """Собрать GdUpdateUnifiedAdGroupItemInput из прочитанной группы, подменив только регион на карте.
+def _build_input(g: dict, keywords: list[dict], segs: list[dict], region_ids: list[int] | None) -> dict:
+    """Собрать GdUpdateUnifiedAdGroupItemInput из прочитанной группы, подменив только регион показа.
 
-    Поддерживаем только унифицированные группы без ретаргетингов (сверено поле-в-поле). Всё остальное → фолбэк на браузер,
-    чтобы не затереть незнакомые поля.
+    Задать точку на карте: `segs` = точки, `region_ids` = None. Убрать точку: `segs` = [], `region_ids` = обычные регионы
+    показа (вернуть таргетинг по регионам). Поддерживаем только унифицированные группы без ретаргетингов (сверено
+    поле-в-поле). Всё остальное → фолбэк на браузер, чтобы не затереть незнакомые поля.
     """
     if g.get("__typename") != "GdUnifiedAdGroup":
         raise FastPathUnavailable(f"тип группы {g.get('__typename')} не поддержан httpx")
@@ -103,7 +104,7 @@ def _build_input(g: dict, keywords: list[dict], segs: list[dict]) -> dict:
         "adGroupMinusKeywords": g.get("minusKeywords") or [],
         "bidModifiers": g.get("bidModifiers") or {},
         "libraryMinusKeywordsIds": [p["id"] for p in (g.get("libraryMinusKeywordsPacks") or [])],
-        "regionIds": None,
+        "regionIds": region_ids,
         "hyperlocalGeoSegments": segs,
         "audienceTargeting": g.get("audienceTargeting"),
         "contentTypeShowSettings": g.get("contentTypeShowSettings"),
@@ -161,11 +162,18 @@ async def _read_groups(client: httpx.AsyncClient, cookies: dict, csrf: str, logi
     return groups, kw_by_group
 
 
-async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], segments: list[dict]) -> dict:
-    """Записать «регион на карте» во все группы одним запросом (httpx). Бросает исключение, если быстрый путь не прошёл —
-    вызывающий (очередь) падает на браузерный фолбэк."""
+async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], segments: list[dict],
+                    restore_region_ids: list[int] | None = None) -> dict:
+    """Задать/убрать «регион на карте» во все группы одним запросом (httpx). Пустой `segments` = убрать точку и вернуть
+    обычные регионы показа `restore_region_ids`. Бросает исключение, если быстрый путь не прошёл — вызывающий (очередь)
+    падает на браузерный фолбэк (для записи точки; для «убрать» фолбэка нет)."""
+    clearing = not segments
+    if clearing and not restore_region_ids:
+        raise RuntimeError("убрать регион на карте нельзя без регионов показа для возврата")
     cookies, csrf, login = _session_parts(session_enc)
-    segs = _segments(segments)
+    # Директ требует hyperlocalGeoSegments = null (не пустой список) при очистке, иначе ошибка NonEmptyList.
+    segs = None if clearing else _segments(segments)
+    region_ids = [int(x) for x in restore_region_ids] if clearing else None
     async with httpx.AsyncClient(timeout=60) as client:
         groups, kw_by_group = await _read_groups(client, cookies, csrf, login, campaign_id, group_ids)
         if not groups:
@@ -174,7 +182,7 @@ async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], se
         missing = [gid for gid in group_ids if gid not in found]
         if missing:
             raise FastPathUnavailable(f"не прочитались группы: {missing}")
-        inputs = [_build_input(g, kw_by_group.get(str(g["id"]), []), segs) for g in groups]
+        inputs = [_build_input(g, kw_by_group.get(str(g["id"]), []), segs, region_ids) for g in groups]
         body = {"operationName": "UpdateUnifiedAdGroups",
                 "variables": {"unifiedUpdateInput": inputs}, "query": _UPDATE_QUERY}
         url = f"{_BASE}?operationName=UpdateUnifiedAdGroups&ulogin={login}"
@@ -191,5 +199,5 @@ async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], se
     updated = {str(x["adGroupId"]) for x in (upd.get("updatedAdGroupItems") or [])}
     if not updated >= set(group_ids):
         raise RuntimeError(f"записались не все группы: {sorted(updated)} из {group_ids}")
-    log.info("httpx-запись региона: %d групп за один запрос", len(group_ids))
-    return {"ok": True, "groups": len(group_ids)}
+    log.info("httpx-%s региона: %d групп за один запрос", "очистка" if clearing else "запись", len(group_ids))
+    return {"ok": True, "groups": len(group_ids), "cleared": clearing}

@@ -106,25 +106,35 @@ async def _geo_browser(session_enc: str, p: dict) -> None:
 
 
 async def _geo_apply(p: dict, job_id: int) -> dict:
-    """Записать «регион на карте» во все группы. Быстрый путь — httpx (один запрос), фолбэк — браузер.
+    """Задать или убрать «регион на карте» во всех группах. Быстрый путь — httpx (один запрос), фолбэк — браузер.
 
-    Свежую сессию берём из БД на момент запуска (и на каждом ретрае). Идемпотентно: повтор той же точки безопасен.
+    Пустой `segments` = убрать точку и вернуть обычные регионы показа из плана. Свежую сессию берём из БД на момент запуска
+    (и на каждом ретрае). Идемпотентно: повтор той же точки безопасен.
     """
+    clearing = not p.get("segments")
     with get_session() as s:
         acc = s.get(AdAccount, p["account_id"])
         if not acc:
             raise RuntimeError("кабинет не найден")
         session_enc, token = acc.browser_session_enc, decrypt(acc.access_token_enc)
+        d = s.get(Draft, p["draft_id"])
+        restore = [int(r) for r in ((d.spec or {}).get("regions") or [])] if (clearing and d) else None
     if not session_enc:
         raise RuntimeError("нет сессии")
+    if clearing and not restore:
+        raise RuntimeError("не нашёл регионы показа в плане, чтобы вернуть их вместо точки")
     method = "httpx"
-    _progress(job_id, "Сохраняю регион во все группы…")
+    _progress(job_id, "Убираю регион на карте…" if clearing else "Сохраняю регион во все группы…")
     try:
-        await direct_session.write_geo(session_enc, p["campaign_id"], p["group_ids"], p["segments"])
+        await direct_session.write_geo(session_enc, p["campaign_id"], p["group_ids"], p["segments"], restore)
     except direct_session.FastPathUnavailable as e:
+        if clearing:
+            raise RuntimeError(f"не удалось убрать регион на карте: {e}")  # для «убрать» браузерного фолбэка нет
         log.info("geo httpx неприменим (%s) — фолбэк на браузер", e)
         method = "browser"
     except Exception as e:
+        if clearing:
+            raise
         log.warning("geo httpx не удался (%s) — фолбэк на браузер", e)
         method = "browser"
     if method == "browser":
@@ -139,9 +149,10 @@ async def _geo_apply(p: dict, job_id: int) -> dict:
     with get_session() as s:
         d = s.get(Draft, p["draft_id"])
         if d:
-            d.geo = {"segments": p["segments"], "region_ids": region_ids, "method": method, "at": _now().isoformat()}
+            d.geo = None if clearing else {"segments": p["segments"], "region_ids": region_ids,
+                                           "method": method, "at": _now().isoformat()}
             s.commit()
-    return {"groups": len(p["group_ids"]), "region_ids": region_ids, "method": method}
+    return {"groups": len(p["group_ids"]), "region_ids": region_ids, "method": method, "cleared": clearing}
 
 
 HANDLERS = {"geo_apply": _geo_apply}

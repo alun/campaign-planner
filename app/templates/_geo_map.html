@@ -10,12 +10,14 @@
 {% if geo_url %}
 <p class="needs-ya-row">
   <button type="button" class="btn btn-secondary" id="geo-open">{% if d and d.geo and d.geo.segments %}Изменить регион на карте{% else %}Настроить регион на карте{% endif %}</button>
+  {% if d and d.geo and d.geo.segments %}<button type="button" class="btn btn-link" id="geo-clear" data-campaign="{{ d.campaign_id }}">Убрать</button>{% endif %}
   <span class="needs-ya">нужен вход в Яндекс</span>
   <span class="muted">— показ по радиусу от точки</span>
 </p>
 <p id="geo-login-hint" class="geo-login-hint" hidden>
   Чтобы задать регион на карте, сначала войдите в Яндекс. <a href="/account#rb-card">Перейти в настройки →</a>
 </p>
+<p id="geo-clear-status" class="geo-clear-status" hidden></p>
 <dialog id="geo-modal" class="geo-modal">
   <button type="button" class="geo-close" aria-label="Закрыть" onclick="document.getElementById('geo-modal').close()">✕</button>
   <iframe id="geo-frame" src="{{ geo_url }}" title="Регион на карте" loading="lazy"></iframe>
@@ -30,6 +32,8 @@
   .geo-current { margin: 0 0 6px; }
   .geo-cached { color: #9a6700; font-size: 13px; cursor: help; border-bottom: 1px dotted #c99; white-space: nowrap; }
   .geo-login-hint { margin: 8px 0 0; color: #9a6700; font-size: 14px; }
+  .geo-clear-status { margin: 8px 0 0; color: #555; font-size: 14px; }
+  .geo-clear-status.warn { color: #d12; }
   .needs-ya-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   /* Метка для функций, которые работают не через API, а через вход в Яндекс (удалённый браузер) */
   .needs-ya { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
@@ -48,6 +52,32 @@
       else { hint.hidden = false; }
     } catch { hint.hidden = false; }
     btn.disabled = false;
+  });
+  // «Убрать регион на карте»: та же проверка входа, затем фоновая задача очистки с опросом статуса.
+  const clearBtn = document.getElementById('geo-clear');
+  if (clearBtn) clearBtn.addEventListener('click', async function () {
+    const hint = document.getElementById('geo-login-hint'), st = document.getElementById('geo-clear-status');
+    hint.hidden = true; st.hidden = true; st.classList.remove('warn');
+    try {
+      const sess = await (await fetch('/geo/session-status')).json();
+      if (!sess.valid) { hint.hidden = false; return; }
+    } catch { hint.hidden = false; return; }
+    if (!confirm('Убрать регион на карте во всех группах? Вернутся обычные регионы показа из плана.')) return;
+    clearBtn.disabled = true; st.hidden = false; st.textContent = 'Убираю регион на карте…';
+    try {
+      const r = await fetch('/geo/clear', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                           body: JSON.stringify({campaign_id: clearBtn.dataset.campaign})});
+      const d = await r.json();
+      if (!d.job_id) { st.textContent = d.error || 'Не удалось поставить задачу'; st.classList.add('warn'); clearBtn.disabled = false; return; }
+      const timer = setInterval(async () => {
+        try {
+          const j = await (await fetch('/geo/job/' + d.job_id)).json();
+          if (j.status === 'done') { clearInterval(timer); st.textContent = 'Готово.'; location.reload(); }
+          else if (j.status === 'failed') { clearInterval(timer); st.textContent = 'Не удалось: ' + (j.error || ''); st.classList.add('warn'); clearBtn.disabled = false; }
+          else if (j.result && j.result.progress) { st.textContent = j.result.progress; }
+        } catch {}
+      }, 2500);
+    } catch { st.textContent = 'Ошибка запроса.'; st.classList.add('warn'); clearBtn.disabled = false; }
   });
   // Карта сообщает об успешной записи — закрываем окно и обновляем статус кампании
   window.addEventListener('message', function (e) {
