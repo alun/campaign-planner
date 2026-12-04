@@ -4,7 +4,7 @@
 <p class="geo-current">
   <b>Регион на карте:</b>
   {% for sg in d.geo.segments %}{{ sg.name or "точка" }} · {{ '%g'|format(sg.radius_m / 1000) }} км{% if not loop.last %}; {% endif %}{% endfor %}
-  <span class="muted">— применено ко всем группам</span>
+  <span class="geo-cached" title="Показано по последней записи сервиса{% if d.geo.at %} ({{ d.geo.at[8:10] }}.{{ d.geo.at[5:7] }}.{{ d.geo.at[0:4] }}){% endif %}. Это не живое чтение из Директа — если регион меняли прямо в кабинете, значение может отличаться. Откройте карту, чтобы увидеть актуальное.">по записи сервиса{% if d.geo.at %}, {{ d.geo.at[8:10] }}.{{ d.geo.at[5:7] }}{% endif %} ⓘ</span>
 </p>
 {% endif %}
 {% if geo_url %}
@@ -28,6 +28,7 @@
                background: #fff; border: 1px solid #e5e7eb; box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 16px;
                cursor: pointer; z-index: 1; }
   .geo-current { margin: 0 0 6px; }
+  .geo-cached { color: #9a6700; font-size: 13px; cursor: help; border-bottom: 1px dotted #c99; white-space: nowrap; }
   .geo-login-hint { margin: 8px 0 0; color: #9a6700; font-size: 14px; }
   .needs-ya-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   /* Метка для функций, которые работают не через API, а через вход в Яндекс (удалённый браузер) */
