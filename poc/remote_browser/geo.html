@@ -31,6 +31,7 @@
 <div class="wrap"><div class="card">
   <h1>Регион показа на карте</h1>
   <p class="sub">Перетащите метку на точку (заведение) и задайте радиус. Настройка применится ко всем группам кампании.</p>
+  <p id="current" class="muted" style="min-height:18px">Проверяем текущую настройку…</p>
   <div class="row">
     <input type="text" id="addr" placeholder="Адрес или город — например, Санкт-Петербург, Невский проспект">
     <button class="ghost" id="find">Найти</button>
@@ -72,6 +73,25 @@ marker.on('move', redraw);
 q('radius').addEventListener('input', redraw);
 redraw();
 
+async function loadCurrent() {
+  try {
+    const r = await fetch('/poc/geo/current?key=' + encodeURIComponent(key)
+      + '&campaign=' + encodeURIComponent(campaignId) + '&groups=' + encodeURIComponent(groupIds.join(',')));
+    const d = await r.json();
+    if (!d.groups) { q('current').textContent = ''; return; }
+    const withPoint = d.groups.filter(g => g.segments && g.segments.length);
+    if (!withPoint.length) { q('current').textContent = 'Сейчас точка на карте не задана ни в одной группе.'; return; }
+    const s = withPoint[0].segments[0];
+    q('current').innerHTML = 'Сейчас задано: <b>' + (s.name || 'точка') + ' · ' + Math.round(s.radius_m / 1000)
+      + ' км</b> — применено к ' + withPoint.length + ' из ' + d.groups.length + ' групп.';
+    if (s.lat && s.lon) {
+      marker.setLatLng([s.lat, s.lon]); map.setView([s.lat, s.lon], 12);
+      q('radius').value = Math.min(10, Math.max(0.5, Math.round(s.radius_m / 500) / 2)); redraw();
+    }
+  } catch { q('current').textContent = ''; }
+}
+loadCurrent();
+
 q('find').onclick = async () => {
   const addr = q('addr').value.trim();
   if (!addr) return;
@@ -88,7 +108,7 @@ q('find').onclick = async () => {
 
 q('apply').onclick = async () => {
   q('apply').disabled = true;
-  q('msg').innerHTML = 'Записываем во все группы через сессию, это займёт до минуты…';
+  q('msg').innerHTML = 'Записываем во все группы через сессию, это займёт пару минут…';
   try {
     const r = await fetch('/poc/geo/apply?key=' + encodeURIComponent(key), {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -101,6 +121,7 @@ q('apply').onclick = async () => {
     if (r.status === 409) q('msg').innerHTML = '<span class="warn">Браузер занят, попробуйте позже.</span>';
     else if (d.ok) {
       q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы (' + d.results.length + ').</span>';
+      loadCurrent();
       if (window.parent !== window) setTimeout(() => window.parent.postMessage('geo-applied', '*'), 900);
     }
     else q('msg').innerHTML = '<span class="warn">Записалось не во все: ' + JSON.stringify(d.results || d.error) + '</span>';

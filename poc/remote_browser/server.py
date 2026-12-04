@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
 import psutil
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -51,6 +52,49 @@ QR_PAGE = (Path(__file__).parent / "qr.html").read_text(encoding="utf-8")       
 FULL_PAGE = (Path(__file__).parent / "login.html").read_text(encoding="utf-8")   # трансляция с мышью (mode=full)
 SETTINGS_PAGE = (Path(__file__).parent / "settings.html").read_text(encoding="utf-8")  # статус сессии, вход, выход
 GEO_PAGE = (Path(__file__).parent / "geo.html").read_text(encoding="utf-8")  # карта с меткой: регион на карте во все группы
+GEO_QUERY = json.loads((Path(__file__).parent / "gfe_query.json").read_text(encoding="utf-8"))  # внутренний GroupsForEdit для чтения точки
+
+
+async def read_geo(campaign_id: str, group_ids: list[str]) -> list[dict]:
+    """Прочитать текущие точки «регион на карте» по группам через сессию (httpx + csrf из куки, без браузера)."""
+    f = latest_session()
+    if not f:
+        raise RuntimeError("нет сессии")
+    state = json.loads(FERNET.decrypt(f.read_bytes()))
+    cookies = {c["name"]: c["value"] for c in state["cookies"] if c["domain"].endswith("yandex.ru")}
+    csrf = cookies.get("_direct_csrf_token", "")
+    login = (cookies.get("yandex_login") or "").replace(".", "-").lower()
+    body = json.loads(json.dumps(GEO_QUERY))  # копия шаблона
+    for k in ("adGroupsInput", "adGroupAccessInput"):
+        body["variables"][k]["filter"]["adGroupIdIn"] = group_ids
+        body["variables"][k]["filter"]["campaignIdIn"] = [campaign_id]
+    body["variables"]["login"] = login
+    headers = {"content-type": "application/json", "x-csrf-token": csrf, "x-operation-name": "GroupsForEdit",
+               "x-operation-transport": "graphql", "x-direct-api": "1", "x-operation-type": "query"}
+    url = f"https://direct.yandex.ru/web-api/grid/api?operationName=GroupsForEdit&ulogin={login}"
+    async with httpx.AsyncClient(timeout=30) as client:
+        r = await client.post(url, headers=headers, cookies=cookies, content=json.dumps(body))
+    r.raise_for_status()
+
+    def rowset(o):
+        if isinstance(o, dict):
+            if isinstance(o.get("rowset"), list):
+                return o["rowset"]
+            for v in o.values():
+                found = rowset(v)
+                if found is not None:
+                    return found
+        return None
+
+    out = []
+    for g in rowset(r.json()) or []:
+        segs = []
+        for s in g.get("hyperlocalGeoSegments") or []:
+            p = (s.get("points") or [{}])[0]
+            segs.append({"name": s.get("name"), "radius_m": int(s.get("radius") or 0),
+                         "lat": p.get("latitude"), "lon": p.get("longitude")})
+        out.append({"group": str(g.get("id")), "segments": segs})
+    return out
 
 
 def latest_session() -> Path | None:
@@ -494,6 +538,20 @@ async def geo_page(key: str | None = None):
     if not key_ok(key):
         return HTMLResponse("Not found", status_code=404)
     return GEO_PAGE
+
+
+@app.get("/poc/geo/current")
+async def geo_current(key: str | None = None, campaign: str | None = None, groups: str | None = None):
+    if not key_ok(key):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    gids = [g for g in (groups or "").split(",") if g]
+    if not (campaign and gids):
+        return JSONResponse({"error": "нужны campaign и groups"}, status_code=400)
+    try:
+        return {"groups": await read_geo(campaign, gids)}
+    except Exception as e:
+        log.warning("чтение региона на карте не удалось: %s", type(e).__name__)
+        return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @app.post("/poc/geo/apply")
