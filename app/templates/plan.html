@@ -265,6 +265,8 @@
   <p>Где показываем: {{ "Поиск и сайты-партнёры Яндекса" if d.spec.networks is not defined or d.spec.networks else "только Поиск" }}{{ ", без Карт и товарной галереи" if d.spec.places else ". Карты и товарная галерея включены Директом по умолчанию" }}.</p>
   {% if not d.spec.counter %}<p class="warn">Не нашли ровно один счётчик Метрики для этого сайта, поэтому кампания без счётчика.</p>{% include "_metrika_help.html" %}{% endif %}
   <p><a class="btn btn-ya-plain" href="/plan/{{ p.public_id }}/campaign">Запуск и статус</a></p>
+  {% if geo_url %}<p><a class="btn btn-secondary" href="{{ geo_url }}" target="_blank" rel="noopener">Настроить регион на карте</a>
+    <span class="muted">— показ по радиусу от точки, которого нет в API</span></p>{% endif %}
   <p><a href="https://direct.yandex.ru/" target="_blank" rel="noopener">Открыть Директ</a></p>
   {% elif d and d.state == "running" %}
   <p>Сохраняем… Обычно это меньше минуты. Страница обновится сама.</p>

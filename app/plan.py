@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import ads, direct, forecast, images, keywords, profile, topics, yandex
 from app.business import outdated, own, read_form
+from app.config import settings
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Image, Plan, get_session
 from app.errors import UserError
@@ -181,17 +182,35 @@ def retry(request: Request, plan_id: str, tasks: BackgroundTasks):
 
 
 @router.get("/plan/{plan_id}")
-def show(request: Request, plan_id: str):
+async def show(request: Request, plan_id: str):
     found = _find(request, plan_id)
     if not found:
         return RedirectResponse("/", status_code=303)
     p, b = found
+    d = _draft(p.id)
     return render(request, "plan.html", user=current_user(request), p=p, b=b, f=forecast.view(p.forecast, direct.limit(p.budget), p.days),
                   stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
-                  d=_draft(p.id), variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
-                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN,
+                  d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
+                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, geo_url=await _geo_url(b, d),
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
+
+
+async def _geo_url(b: Business, d: Draft | None) -> str | None:
+    """Ссылка на прототип «регион на карте» для этой кампании (по флагу REMOTE_BROWSER). Группы берём из API Директа."""
+    if not (settings.remote_browser and settings.remote_browser_key and d and d.state == "saved" and d.campaign_id):
+        return None
+    acc = _account(b)
+    if not acc:
+        return None
+    try:
+        groups = await direct.items(decrypt(acc.access_token_enc), "adgroups", "AdGroups",
+                                    {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
+        gids = ",".join(str(g["Id"]) for g in groups)
+        return f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}&groups={gids}"
+    except Exception:
+        log.warning("не удалось получить группы для регион-на-карте")
+        return None
 
 
 @router.post("/plan/{plan_id}/name")
