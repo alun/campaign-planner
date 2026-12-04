@@ -106,33 +106,41 @@ q('find').onclick = async () => {
   } catch { q('msg').textContent = 'Не удалось найти адрес'; }
 };
 
+function poll(jobId) {
+  const timer = setInterval(async () => {
+    try {
+      const d = await (await fetch('/geo/job/' + jobId)).json();
+      if (d.status === 'done') {
+        clearInterval(timer);
+        q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы.</span>';
+        loadCurrent();
+        q('apply').disabled = false;
+        if (window.parent !== window) setTimeout(() => window.parent.postMessage('geo-applied', '*'), 900);
+      } else if (d.status === 'failed') {
+        clearInterval(timer);
+        q('msg').innerHTML = '<span class="warn">Не удалось: ' + (d.error || '') + '</span>';
+        q('apply').disabled = false;
+      }
+      // queued/running — ждём дальше
+    } catch {}
+  }, 2500);
+}
+
 q('apply').onclick = async () => {
   q('apply').disabled = true;
-  q('msg').innerHTML = 'Записываем во все группы через сессию, это займёт пару минут…';
+  q('msg').textContent = 'Ставим задачу…';
   try {
-    const r = await fetch('/poc/geo/apply?key=' + encodeURIComponent(key), {
+    // приложение (тот же домен) ставит задачу в очередь и сразу отвечает — запись идёт в фоне, окно не висит
+    const r = await fetch('/geo/apply', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        campaign_id: campaignId, group_ids: groupIds,
-        segments: [{lat, lon, radius_m: radiusM(), name: (q('addr').value.trim() || 'Точка на карте')}],
-      }),
+      body: JSON.stringify({campaign_id: campaignId,
+        segments: [{lat, lon, radius_m: radiusM(), name: (q('addr').value.trim() || 'Точка на карте')}]}),
     });
     const d = await r.json();
-    if (r.status === 409) q('msg').innerHTML = '<span class="warn">Браузер занят, попробуйте позже.</span>';
-    else if (d.ok) {
-      q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы (' + d.results.length + ').</span>';
-      // сообщить приложению, что регион задан через сервис — чтобы сверка не считала его расхождением
-      try {
-        await fetch('/geo/record', {method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({campaign_id: campaignId, segments: [{lat, lon, radius_m: radiusM(),
-            name: (q('addr').value.trim() || 'Точка на карте')}]})});
-      } catch {}
-      loadCurrent();
-      if (window.parent !== window) setTimeout(() => window.parent.postMessage('geo-applied', '*'), 900);
-    }
-    else q('msg').innerHTML = '<span class="warn">Записалось не во все: ' + JSON.stringify(d.results || d.error) + '</span>';
-  } catch { q('msg').innerHTML = '<span class="warn">Ошибка запроса.</span>'; }
-  q('apply').disabled = false;
+    if (!d.job_id) { q('msg').innerHTML = '<span class="warn">' + (d.error || 'Не удалось поставить задачу') + '</span>'; q('apply').disabled = false; return; }
+    q('msg').textContent = 'Записываем во все группы, это займёт пару минут…';
+    poll(d.job_id);
+  } catch { q('msg').innerHTML = '<span class="warn">Ошибка запроса.</span>'; q('apply').disabled = false; }
 };
 </script>
 </body>

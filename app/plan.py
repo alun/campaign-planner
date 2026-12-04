@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, forecast, images, keywords, profile, remote, topics, yandex
+from app import ads, direct, forecast, images, jobs, keywords, profile, remote, topics, yandex
 from app.business import outdated, own, read_form
 from app.config import settings
 from app.crypto import decrypt
@@ -198,18 +198,18 @@ async def show(request: Request, plan_id: str):
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
-@router.post("/geo/record")
-async def geo_record(request: Request):
-    """Запомнить «регион на карте», заданный через сервис, на черновике — чтобы сверка не считала его расхождением.
-
-    Вызывает карта после успешного сохранения. Регион точки читаем из кабинета (публичный API) и храним ожидаемым."""
+@router.post("/geo/apply")
+async def geo_apply(request: Request):
+    """Поставить задачу «регион на карте» и сразу ответить id. Запись идёт в фоне (очередь), карта опрашивает статус."""
     user = current_user(request)
     if not user:
         return JSONResponse({"error": "no auth"}, status_code=403)
     body = await request.json()
     campaign_id, segments = body.get("campaign_id"), body.get("segments") or []
+    if not (campaign_id and segments):
+        return JSONResponse({"error": "нужны campaign_id и segments"}, status_code=400)
     with get_session() as s:
-        d = s.scalar(select(Draft).where(Draft.campaign_id == int(campaign_id))) if campaign_id else None
+        d = s.scalar(select(Draft).where(Draft.campaign_id == int(campaign_id)))
         if not d:
             return JSONResponse({"error": "черновик не найден"}, status_code=404)
         plan = s.get(Plan, d.plan_id)
@@ -218,16 +218,23 @@ async def geo_record(request: Request):
             return JSONResponse({"error": "no access"}, status_code=403)
         acc = s.scalar(select(AdAccount).where(AdAccount.external_id == d.account_id))
         did, token = d.id, decrypt(acc.access_token_enc) if acc else None
+        acc_id = acc.id if acc else None
     if not token:
         return JSONResponse({"error": "кабинет не подключён"}, status_code=400)
     groups = await direct.items(token, "adgroups", "AdGroups",
-                                {"SelectionCriteria": {"CampaignIds": [int(campaign_id)]}, "FieldNames": ["RegionIds"]})
-    region_ids = sorted({r for g in groups for r in (g.get("RegionIds") or [])})
-    with get_session() as s:
-        d = s.get(Draft, did)
-        d.geo = {"segments": segments, "region_ids": region_ids, "at": datetime.now(timezone.utc).isoformat()}
-        s.commit()
-    return JSONResponse({"ok": True, "region_ids": region_ids})
+                                {"SelectionCriteria": {"CampaignIds": [int(campaign_id)]}, "FieldNames": ["Id"]})
+    group_ids = [str(g["Id"]) for g in groups]
+    job_id = jobs.enqueue("geo_apply", {"account_id": acc_id, "draft_id": did, "campaign_id": str(campaign_id),
+                                        "group_ids": group_ids, "segments": segments})
+    return JSONResponse({"job_id": job_id})
+
+
+@router.get("/geo/job/{job_id}")
+async def geo_job(request: Request, job_id: int):
+    if not current_user(request):
+        return JSONResponse({"error": "no auth"}, status_code=403)
+    st = jobs.status(job_id)
+    return JSONResponse(st or {"error": "нет задачи"}, status_code=200 if st else 404)
 
 
 async def _geo_url(b: Business, d: Draft | None) -> str | None:

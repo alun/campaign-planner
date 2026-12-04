@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, images, launch, marking, plan, remote, resume, stats, telegram, yandex
+from app import adjust, business, images, jobs, launch, marking, plan, remote, resume, stats, telegram, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, User, get_session, init_db, utcnow
@@ -46,6 +46,8 @@ async def _startup() -> None:
         business.recover()
         plan.recover()
         images.recover()
+    if remote.enabled():
+        jobs.start()  # раннер очереди (запись «регион на карте» и т.п.)
 
 
 @app.get("/healthz")
