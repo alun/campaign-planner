@@ -4,7 +4,7 @@
   <span class="muted">— показ по радиусу от точки, которого нет в API</span></p>
 <dialog id="geo-modal" class="geo-modal">
   <button type="button" class="geo-close" aria-label="Закрыть" onclick="document.getElementById('geo-modal').close()">✕</button>
-  <iframe src="{{ geo_url }}" title="Регион на карте" loading="lazy"></iframe>
+  <iframe id="geo-frame" src="{{ geo_url }}" title="Регион на карте" loading="lazy"></iframe>
 </dialog>
 <style>
   .geo-modal { border: 0; border-radius: 16px; padding: 0; width: min(820px, 96vw); max-width: 96vw; overflow: visible; }
@@ -18,6 +18,16 @@
   // Карта сообщает об успешной записи — закрываем окно и обновляем статус кампании
   window.addEventListener('message', function (e) {
     if (e.data === 'geo-applied') { document.getElementById('geo-modal').close(); location.reload(); }
+  });
+  // Карта на том же домене — убираем её внешнюю обёртку (серый фон и вторую карточку), чтобы не было «картинки в картинке»
+  document.getElementById('geo-frame').addEventListener('load', function () {
+    try {
+      var doc = this.contentDocument;
+      var s = doc.createElement('style');
+      s.textContent = 'body{background:#fff!important}.wrap{padding:2px!important;max-width:none!important}'
+        + '.card{box-shadow:none!important;border-radius:0!important;padding:16px!important}';
+      doc.head.appendChild(s);
+    } catch (e) {}
   });
 </script>
 {% endif %}
