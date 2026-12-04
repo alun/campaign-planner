@@ -108,6 +108,24 @@ q('find').onclick = async () => {
   } catch { q('msg').textContent = 'Не удалось найти адрес'; }
 };
 
+// Короткое человеческое имя точки по координатам (улица, дом, город) — чтобы в сервисе было видно «что за точка»,
+// а не техническое имя. Если геокодер не ответил — возвращаем пусто, подставим «Точка на карте».
+function shortAddress(a) {
+  if (!a) return '';
+  const street = [a.road, a.house_number].filter(Boolean).join(', ');
+  const city = a.city || a.town || a.village || a.municipality || a.state || '';
+  return [street, city].filter(Boolean).join(', ');
+}
+async function pointName() {
+  const typed = q('addr').value.trim();
+  if (typed) return typed;
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&lat=' + lat + '&lon=' + lon);
+    const d = await r.json();
+    return shortAddress(d.address) || (d.display_name || '').split(',').slice(0, 2).join(',').trim() || 'Точка на карте';
+  } catch { return 'Точка на карте'; }
+}
+
 function poll(jobId) {
   const timer = setInterval(async () => {
     try {
@@ -132,17 +150,18 @@ function poll(jobId) {
 
 q('apply').onclick = async () => {
   q('apply').disabled = true;
-  q('msg').textContent = 'Ставим задачу…';
+  q('msg').textContent = 'Определяем адрес точки…';
   try {
+    const name = await pointName();  // человеческий адрес места, а не техническое имя
     // приложение (тот же домен) ставит задачу в очередь и сразу отвечает — запись идёт в фоне, окно не висит
     const r = await fetch('/geo/apply', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({campaign_id: campaignId,
-        segments: [{lat, lon, radius_m: radiusM(), name: (q('addr').value.trim() || 'Точка на карте')}]}),
+        segments: [{lat, lon, radius_m: radiusM(), name}]}),
     });
     const d = await r.json();
     if (!d.job_id) { q('msg').innerHTML = '<span class="warn">' + (d.error || 'Не удалось поставить задачу') + '</span>'; q('apply').disabled = false; return; }
-    q('msg').textContent = 'Записываем во все группы, это займёт пару минут…';
+    q('msg').textContent = 'Сохраняю регион во все группы…';
     poll(d.job_id);
   } catch { q('msg').innerHTML = '<span class="warn">Ошибка запроса.</span>'; q('apply').disabled = false; }
 };
