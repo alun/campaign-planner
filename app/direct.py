@@ -317,8 +317,10 @@ async def check(token: str, cid: int, s: dict) -> list[str]:
     if any(set(g["RegionIds"]) != set(s["regions"]) for g in groups):
         out.append("регионы показа")
     phrases = await items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]})
-    # повтор с теми же словами в другой форме или порядке («доставка воков» при «вок доставка») Директ не создаёт
-    have, want = {k["Keyword"] for k in phrases} - {AUTO}, {p for g in s["groups"] for p in g["phrases"]}
+    # повтор с теми же словами в другой форме или порядке («доставка воков» при «вок доставка») Директ не создаёт.
+    # Минусы, вшитые в фразу при сейве группы (ЕПК-«исключения запросов»), для сверки отбрасываем — важна базовая фраза.
+    have = {keywords.base_phrase(k["Keyword"]) for k in phrases} - {AUTO, ""}
+    want = {p for g in s["groups"] for p in g["phrases"]}
     if have - want or any(not any(keywords.same_phrase(p, h) for h in have) for p in want - have):
         out.append("фразы")
     # черновик уже создан: если содержание не прочиталось, говорим об этом, а не считаем сохранение сорванным
