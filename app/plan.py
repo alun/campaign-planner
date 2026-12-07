@@ -3,7 +3,6 @@
 import logging
 import secrets
 
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -12,7 +11,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app import ads, direct, direct_session, forecast, images, jobs, keywords, profile, remote, telegram, topics, yandex
 from app.business import outdated, own, read_form
-from app.config import settings
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Image, Plan, get_session
 from app.errors import UserError
@@ -305,20 +303,18 @@ async def geo_button(request: Request, plan_id: str):
     return render(request, "_geo_button.html", p=found[0], d=d, tg=tg, geo_url=url and f"{url}&tg={tg}")
 
 
-
 async def _geo_url(b: Business, d: Draft | None) -> str | None:
-    """Ссылка на прототип «регион на карте» для этой кампании (по флагу REMOTE_BROWSER). Группы берём из API Директа."""
+    """Ссылка на карту «регион на карте» для этой кампании (по флагу REMOTE_BROWSER). Группы берём из API Директа."""
     if not _geo_lazy(d):
         return None
     acc = _account(b)
     if not acc:
         return None
     try:
-        await remote.push_to_poc(acc.browser_session_enc)  # отдать поду свежую сессию из БД (переживает рестарт)
         groups = await direct.items(decrypt(acc.access_token_enc), "adgroups", "AdGroups",
                                     {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
         gids = ",".join(str(g["Id"]) for g in groups)
-        url = f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}&groups={gids}"
+        url = f"/geo/map?campaign={d.campaign_id}&groups={gids}"
         seg = ((d.geo or {}).get("segments") or [None])[0]
         if seg:  # последняя записанная сервисом точка: карта откроется на ней, даже если Директ не прочитается
             url += f"&lat={seg['lat']}&lon={seg['lon']}&r={seg['radius_m']}"

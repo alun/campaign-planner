@@ -60,7 +60,6 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const params = new URLSearchParams(location.search);
-const key = params.get('key') || '';
 // Для прототипа по умолчанию — тестовая кампания и её группы; в продукте придут из приложения
 const campaignId = params.get('campaign') || '717055184';
 const groupIds = (params.get('groups') || '5836415059,5836415099,5836415607,5836415611,5836415619').split(',').filter(Boolean);

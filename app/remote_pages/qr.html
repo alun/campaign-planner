@@ -39,15 +39,13 @@
   <div class="foot"><a id="toggle">Войти вручную (пароль, SMS)</a></div>
 </div>
 <script>
-const params = new URLSearchParams(location.search);
-const key = params.get('key') || '';
 const statusEl = document.getElementById('status');
 const qrbox = document.getElementById('qrbox');
 const recon = document.getElementById('recon');
 
-document.getElementById('toggle').href = '?key=' + encodeURIComponent(key) + '&mode=full';
+document.getElementById('toggle').href = '?mode=full';
 
-const wsUrl = new URL('ws?key=' + encodeURIComponent(key), location.href);
+const wsUrl = new URL('ws', location.href);  // /yandex/ws — приложение пробрасывает в под
 wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const ws = new WebSocket(wsUrl);
 let finished = false;
@@ -74,7 +72,7 @@ ws.onmessage = ev => {
     setTimeout(() => {
       window.close();  // сработает, если окно открыто из настроек; иначе остаётся ссылка ниже
       statusEl.innerHTML = '<span class="ok">Сессия подключена.</span> '
-        + '<a href="/poc/settings?key=' + encodeURIComponent(key) + '">Вернуться в настройки</a>';
+        + '<a href="/account#rb-card">Вернуться в настройки</a>';
     }, 1500);
   }
 };

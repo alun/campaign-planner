@@ -35,8 +35,8 @@
 </div>
 
 {% if account %}
-{% if remote_browser_key %}
-<div class="card" id="rb-card" data-key="{{ remote_browser_key }}">
+{% if remote_on %}
+<div class="card" id="rb-card">
   <h2>{{ icon("campaigns") }}Регион на карте и другие настройки Директа</h2>
   <p class="muted">Нужны для действий, которых нет в API Директа, например показ по радиусу от точки на карте. Вход в Яндекс
     по QR-коду, сессия хранится зашифрованной на сервере.</p>
@@ -50,9 +50,8 @@
 </div>
 <script>
 (function () {
-  const card = document.getElementById('rb-card');
-  const key = card.dataset.key;
-  const api = (p, m) => fetch('/poc' + p + '?key=' + encodeURIComponent(key), {method: m || 'GET'});
+  // Всё через приложение: ключа пода браузер не знает
+  const api = (p, m) => fetch('/yandex' + p, {method: m || 'GET'});
   const S = document.getElementById('rb-status'), M = document.getElementById('rb-msg');
   const bCheck = document.getElementById('rb-check'), bLogin = document.getElementById('rb-login'),
         bLogout = document.getElementById('rb-logout');
@@ -72,24 +71,23 @@
   }
   let win = null, timer = null;
   bLogin.onclick = () => {
-    const url = '/poc/login?key=' + encodeURIComponent(key);
+    const url = '/yandex/login';
     win = window.open(url, 'poc-login', 'width=460,height=760');
     if (!win) { location.href = url; return; }
     clearInterval(timer);
     timer = setInterval(async () => {
       if (!win.closed) return;
       clearInterval(timer);
-      // забрать сессию из пода в БД, чтобы пережила перезапуск пода
-      try { await fetch('/account/browser-session/sync', {method: 'POST'}); } catch {}
+      // сессию в БД кладёт сам экран входа; повтор на случай, если соединение оборвалось в последний момент
+      try { await api('/sync', 'POST'); } catch {}
       refresh();
     }, 800);
   };
   bCheck.onclick = async () => {
-    busy(true); M.textContent = 'Проверяем через браузер, пара секунд…';
+    busy(true); M.textContent = 'Проверяем вход в Яндекс…';
     try {
       const r = await api('/check', 'POST'); const d = await r.json();
-      M.textContent = r.status === 409 ? 'Браузер занят, попробуйте позже.'
-        : 'Результат: ' + d.result + (d.checked_at ? ' (' + d.checked_at + ')' : '');
+      M.textContent = 'Результат: ' + d.result + (d.checked_at ? ' (' + d.checked_at + ')' : '');
     } catch { M.textContent = 'Не удалось проверить.'; }
     busy(false); refresh();
   };
@@ -98,7 +96,7 @@
     busy(true); M.textContent = 'Выходим…';
     try {
       const r = await api('/logout', 'POST');
-      M.textContent = r.status === 409 ? 'Браузер занят, попробуйте позже.' : 'Сессия удалена.';
+      M.textContent = r.ok ? 'Сессия удалена.' : 'Не удалось выйти.';
     } catch { M.textContent = 'Не удалось выйти.'; }
     busy(false); refresh();
   };

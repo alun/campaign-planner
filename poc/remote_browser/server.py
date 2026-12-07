@@ -18,14 +18,13 @@ import logging
 import os
 import re
 import time
-from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
 import psutil
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from playwright.async_api import BrowserContext, CDPSession, Page, async_playwright
 
 POC_KEY = os.environ["POC_KEY"]
@@ -47,10 +46,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("poc")
 app = FastAPI()
 busy = asyncio.Lock()  # один браузер на весь процесс
-QR_PAGE = (Path(__file__).parent / "qr.html").read_text(encoding="utf-8")        # вход по QR (по умолчанию)
-FULL_PAGE = (Path(__file__).parent / "login.html").read_text(encoding="utf-8")   # трансляция с мышью (mode=full)
-SETTINGS_PAGE = (Path(__file__).parent / "settings.html").read_text(encoding="utf-8")  # статус сессии, вход, выход
-GEO_PAGE = (Path(__file__).parent / "geo.html").read_text(encoding="utf-8")  # карта с меткой: регион на карте во все группы
 def latest_session() -> Path | None:
     files = sorted(SESSION_DIR.glob("*.enc"), key=lambda p: p.stat().st_mtime, reverse=True)
     return files[0] if files else None
@@ -357,70 +352,6 @@ async def session_import(payload: dict, key: str | None = None):
     return {"ok": True}
 
 
-@app.get("/poc/login", response_class=HTMLResponse)
-async def login_page(key: str | None = None, mode: str | None = None):
-    if not key_ok(key):
-        return HTMLResponse("Not found", status_code=404)
-    return FULL_PAGE if mode == "full" else QR_PAGE
-
-
-@app.get("/poc/settings", response_class=HTMLResponse)
-async def settings_page(key: str | None = None):
-    if not key_ok(key):
-        return HTMLResponse("Not found", status_code=404)
-    return SETTINGS_PAGE
-
-
-@app.get("/poc/status")
-async def session_status(key: str | None = None):
-    """Быстрый статус без браузера: есть ли сохранённая сессия и когда сохранена."""
-    if not key_ok(key):
-        return JSONResponse({"error": "not found"}, status_code=404)
-    f = latest_session()
-    if not f:
-        return {"saved": False, "busy": busy.locked()}
-    saved_at = datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-    return {"saved": True, "saved_at": saved_at, "busy": busy.locked()}
-
-
-@app.post("/poc/check")
-async def session_check(key: str | None = None):
-    """Проверка через браузер: открыть Директ и понять, действует ли сессия. Занимает единственный браузер."""
-    if not key_ok(key):
-        return JSONResponse({"error": "not found"}, status_code=404)
-    f = latest_session()
-    if not f:
-        return {"result": "нет сессии"}
-    if busy.locked():
-        return JSONResponse({"result": "занято"}, status_code=409)
-    async with busy:
-        try:
-            state = json.loads(FERNET.decrypt(f.read_bytes()))
-            async with async_playwright() as pw:
-                browser = await pw.chromium.launch(channel="chromium", args=["--disable-dev-shm-usage"])
-                context = await browser.new_context(storage_state=state, **session_context_args(browser))
-                page = await context.new_page()
-                await page.goto("https://direct.yandex.ru/dna/grid/campaigns/", wait_until="domcontentloaded")
-                try:
-                    await page.wait_for_load_state("networkidle", timeout=15000)
-                except Exception:
-                    pass
-                host = urlparse(page.url).hostname or ""
-                path = urlparse(page.url).path
-                await browser.close()
-            if not host.endswith("direct.yandex.ru"):
-                result = "разлогинена"
-            elif path.startswith("/wizard"):
-                result = "вход есть, но Директ не подключён"
-            else:
-                result = "активна"
-            log.info("проверка сессии: %s", result)
-            return {"result": result, "checked_at": datetime.now().strftime("%H:%M:%S")}
-        except Exception:
-            log.exception("проверка сессии упала")
-            return JSONResponse({"result": "ошибка проверки"}, status_code=500)
-
-
 @app.post("/poc/logout")
 async def session_logout(key: str | None = None):
     """Выйти: закрыть сессию на стороне Яндекса и удалить все сохранённые файлы."""
@@ -511,13 +442,6 @@ async def apply_geo(campaign_id: str, group_ids: list[str], segments: list[dict]
         await browser.close()
     log.info("регион на карте: %d групп, успешно %d", len(results), sum(1 for r in results if r["ok"]))
     return results
-
-
-@app.get("/poc/geo", response_class=HTMLResponse)
-async def geo_page(key: str | None = None):
-    if not key_ok(key):
-        return HTMLResponse("Not found", status_code=404)
-    return GEO_PAGE
 
 
 @app.post("/poc/geo/apply")

@@ -41,9 +41,8 @@ const statsEl = document.getElementById('stats');
 const overlay = document.getElementById('overlay');
 
 const params = new URLSearchParams(location.search);
-const key = params.get('key') || '';
 const mode = params.get('mode') === 'full' ? 'full' : 'qr';  // по умолчанию вход по QR-коду
-const wsUrl = new URL('ws?key=' + encodeURIComponent(key), location.href);
+const wsUrl = new URL('ws', location.href);  // /yandex/ws — приложение пробрасывает в под
 wsUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const ws = new WebSocket(wsUrl);
 
@@ -73,7 +72,7 @@ setInterval(renderStats, 500);
 
 const toggle = document.getElementById('toggle');
 toggle.textContent = mode === 'qr' ? 'Войти вручную' : 'Войти по QR';
-toggle.href = '?key=' + encodeURIComponent(key) + (mode === 'qr' ? '&mode=full' : '');
+toggle.href = mode === 'qr' ? '?mode=full' : '?';
 
 ws.onopen = () => send(size());
 ws.onclose = () => { if (!finished) { statusEl.textContent = 'Соединение закрыто'; } };
