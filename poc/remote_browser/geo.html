@@ -47,6 +47,7 @@
   </div>
   <button class="primary" id="apply">Применить ко всем группам</button>
   <div id="msg"></div>
+  <p id="bg" class="muted" style="font-size:13px;margin:6px 0 0" hidden>Можно закрыть страницу: когда будет готово, придёт уведомление в Telegram (если он подключён).</p>
 </div></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -134,13 +135,13 @@ function poll(jobId) {
     try {
       const d = await (await fetch('/geo/job/' + jobId)).json();
       if (d.status === 'done') {
-        clearInterval(timer);
+        clearInterval(timer); q('bg').hidden = true;
         q('msg').innerHTML = '<span class="ok">Готово: точка записана во все группы.</span>';
         loadCurrent();
         q('apply').disabled = false;
         if (window.parent !== window) setTimeout(() => window.parent.postMessage('geo-applied', '*'), 900);
       } else if (d.status === 'failed') {
-        clearInterval(timer);
+        clearInterval(timer); q('bg').hidden = true;
         q('msg').innerHTML = '<span class="warn">Не удалось: ' + (d.error || '') + '</span>';
         q('apply').disabled = false;
       } else if (d.result && d.result.progress) {
@@ -165,6 +166,7 @@ q('apply').onclick = async () => {
     const d = await r.json();
     if (!d.job_id) { q('msg').innerHTML = '<span class="warn">' + (d.error || 'Не удалось поставить задачу') + '</span>'; q('apply').disabled = false; return; }
     q('msg').textContent = 'Сохраняю регион во все группы…';
+    q('bg').hidden = false;  // задача в очереди воркера: окно можно закрыть, итог придёт в Telegram
     poll(d.job_id);
   } catch { q('msg').innerHTML = '<span class="warn">Ошибка запроса.</span>'; q('apply').disabled = false; }
 };

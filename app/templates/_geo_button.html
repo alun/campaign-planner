@@ -10,6 +10,7 @@
   Чтобы задать регион на карте, сначала войдите в Яндекс. <a href="/account#rb-card">Перейти в настройки →</a>
 </p>
 <p id="geo-clear-status" class="geo-clear-status" hidden></p>
+<p id="geo-bg" class="muted" style="font-size:13px;margin:4px 0 0" hidden>Можно закрыть страницу: когда будет готово, придёт уведомление в Telegram (если он подключён).</p>
 <dialog id="geo-modal" class="geo-modal">
   <button type="button" class="geo-close" aria-label="Закрыть" onclick="document.getElementById('geo-modal').close()">✕</button>
   <iframe id="geo-frame" src="{{ geo_url }}" title="Регион на карте" loading="lazy"></iframe>
@@ -42,16 +43,18 @@
     if (!await geoSession()) return;
     if (!confirm('Убрать регион на карте во всех группах? Вернутся обычные регионы показа из плана.')) return;
     clearBtn.disabled = true; geoSay('Убираю регион на карте…', 'busy');
-    const fail = text => { geoSay(text, 'warn'); clearBtn.disabled = false; };
+    const bg = document.getElementById('geo-bg');
+    const fail = text => { bg.hidden = true; geoSay(text, 'warn'); clearBtn.disabled = false; };
     try {
       const r = await fetch('/geo/clear', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                            body: JSON.stringify({campaign_id: clearBtn.dataset.campaign})});
       const d = await r.json();
       if (!d.job_id) return fail(d.error || 'Не удалось поставить задачу');
+      bg.hidden = false;  // задача в очереди воркера: итог придёт в Telegram
       const timer = setInterval(async () => {
         try {
           const j = await (await fetch('/geo/job/' + d.job_id)).json();
-          if (j.status === 'done') { clearInterval(timer); geoSay('Готово.'); location.reload(); }
+          if (j.status === 'done') { clearInterval(timer); bg.hidden = true; geoSay('Готово.'); location.reload(); }
           else if (j.status === 'failed') { clearInterval(timer); fail('Не удалось: ' + (j.error || '')); }
           else if (j.result && j.result.progress) { geoSay(j.result.progress, 'busy'); }
         } catch {}
