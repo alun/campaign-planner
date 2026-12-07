@@ -150,8 +150,9 @@ def _segments(segments: list[dict]) -> list[dict]:
     } for s in segments]
 
 
-async def _read_groups(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str,
-                       campaign_id: str, group_ids: list[str]) -> tuple[list[dict], dict[str, list[dict]]]:
+async def _gfe(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str,
+               campaign_id: str, group_ids: list[str]) -> dict:
+    """Внутренний GroupsForEdit: группы кампании со всеми полями, как их видит форма редактирования."""
     body = json.loads(json.dumps(_GFE))
     for k in ("adGroupsInput", "adGroupAccessInput", "interestsInput", "retargetingsInput", "showConditionsInput"):
         body["variables"][k]["filter"]["adGroupIdIn"] = group_ids
@@ -163,7 +164,29 @@ async def _read_groups(client: httpx.AsyncClient, cookies: dict, csrf: str, logi
     data = r.json()
     if data.get("errors"):
         raise FastPathUnavailable(f"чтение вернуло ошибки: {data['errors']}")
-    client_data = (data.get("data") or {}).get("client") or {}
+    return (data.get("data") or {}).get("client") or {}
+
+
+async def read_geo(session_enc: str, campaign_id: str, group_ids: list[str]) -> list[dict]:
+    """Текущие точки «регион на карте» по группам — для карты. Со свежим CSRF: с токеном из сессии Директ отвечает 403."""
+    cookies, csrf, login = _session_parts(session_enc)
+    async with httpx.AsyncClient(timeout=30) as client:
+        cookies, csrf = await _fresh_csrf(client, cookies, csrf, login)
+        data = await _gfe(client, cookies, csrf, login, campaign_id, group_ids)
+    out = []
+    for g in ((data.get("adGroups") or {}).get("rowset")) or []:
+        segs = []
+        for seg in g.get("hyperlocalGeoSegments") or []:
+            pt = (seg.get("points") or [{}])[0]
+            segs.append({"name": seg.get("name"), "radius_m": int(seg.get("radius") or 0),
+                         "lat": pt.get("latitude"), "lon": pt.get("longitude")})
+        out.append({"group": str(g.get("id")), "segments": segs})
+    return out
+
+
+async def _read_groups(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str,
+                       campaign_id: str, group_ids: list[str]) -> tuple[list[dict], dict[str, list[dict]]]:
+    client_data = await _gfe(client, cookies, csrf, login, campaign_id, group_ids)
     groups = ((client_data.get("adGroups") or {}).get("rowset")) or []
     # Непустые ретаргетинги нельзя безопасно собрать (структура не сверена) → фолбэк
     for name in ("retargetings", "searchRetargetings"):

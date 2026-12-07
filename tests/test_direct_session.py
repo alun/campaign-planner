@@ -32,3 +32,22 @@ def test_stale_csrf_is_refreshed(monkeypatch):
     state["cookies"] = [c for c in state["cookies"] if c["name"] != "Session_id"]
     logged_out = base64.b64encode(direct_session._fernet.encrypt(json.dumps(state).encode())).decode()
     assert not asyncio.run(direct_session.session_valid(logged_out))
+
+
+def test_read_geo_with_stale_csrf(monkeypatch):
+    """Карта читает текущую точку со свежим CSRF: с сохранённым токеном Директ отвечает 403 и карта не знала бы точку."""
+    group = {"id": 5, "hyperlocalGeoSegments": [{"name": "Ломоносов", "radius": "3000",
+                                                 "points": [{"latitude": 59.9, "longitude": 29.77}]}]}
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            return httpx.Response(200, headers={"set-cookie": "_direct_csrf_token=fresh; Path=/"})
+        if req.headers["x-csrf-token"] != "fresh":
+            return httpx.Response(403, text="Invalid CSRF token")
+        return httpx.Response(200, json={"data": {"client": {"adGroups": {"rowset": [group, {"id": 6}]}}}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(direct_session.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handle), **kw))
+    assert asyncio.run(direct_session.read_geo(_enc("stale"), "1", ["5", "6"])) == [
+        {"group": "5", "segments": [{"name": "Ломоносов", "radius_m": 3000, "lat": 59.9, "lon": 29.77}]},
+        {"group": "6", "segments": []}]

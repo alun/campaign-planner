@@ -105,8 +105,7 @@ function unread() {
 }
 async function loadCurrent() {
   try {
-    const r = await fetch('/poc/geo/current?key=' + encodeURIComponent(key)
-      + '&campaign=' + encodeURIComponent(campaignId) + '&groups=' + encodeURIComponent(groupIds.join(',')));
+    const r = await fetch('/geo/current?campaign=' + encodeURIComponent(campaignId) + '&groups=' + encodeURIComponent(groupIds.join(',')));
     const d = await r.json();
     if (!d.groups) { unread(); return; }
     const withPoint = d.groups.filter(g => g.segments && g.segments.length);

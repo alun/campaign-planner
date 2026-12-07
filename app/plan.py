@@ -252,6 +252,28 @@ async def geo_job(request: Request, job_id: int):
     return JSONResponse(st or {"error": "нет задачи"}, status_code=200 if st else 404)
 
 
+@router.get("/geo/current")
+async def geo_current(request: Request, campaign: str = "", groups: str = ""):
+    """Текущие точки «регион на карте» — для карты. Читает приложение (сессия из БД, свежий CSRF), а не под:
+    у пода сессия только в памяти и пропадает при его перезапуске."""
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"error": "no auth"}, status_code=403)
+    gids = [g for g in groups.split(",") if g.isdigit()]
+    if not (campaign.isdigit() and gids):
+        return JSONResponse({"error": "нужны campaign и groups"}, status_code=400)
+    with get_session() as s:
+        acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
+        enc = acc.browser_session_enc if acc else None
+    if not enc:
+        return JSONResponse({"error": "нужен вход в Яндекс"}, status_code=409)
+    try:
+        return JSONResponse({"groups": await direct_session.read_geo(enc, campaign, gids)})
+    except Exception as e:
+        log.warning("чтение региона на карте не удалось: %s", type(e).__name__)
+        return JSONResponse({"error": "Директ не ответил"}, status_code=502)
+
+
 @router.get("/geo/session-status")
 async def geo_session_status(request: Request):
     """Жива ли сессия Яндекса (быстро, без браузера) — чтобы не открывать карту, когда нужен вход. Зовёт кнопка."""
