@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
 <title>Вход в Яндекс — проверка концепции</title>
 <style>
+  .busy::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px;
+           border-radius: 50%; border: 2px solid #ddd; border-top-color: #888; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #222; font: 14px system-ui, sans-serif; }
   body { display: flex; flex-direction: column; height: 100dvh; }
   #bar { flex: none; display: flex; gap: 12px; align-items: center; padding: 4px 10px; background: #111; color: #ddd;
@@ -259,6 +262,13 @@ input.addEventListener('paste', e => {
 });
 window.addEventListener('focus', focusInput);
 focusInput();
+</script>
+<script>
+// Пока статус заканчивается на «…», работа идёт: показываем спиннер.
+for (const el of ['status'].map(id => document.getElementById(id)).filter(Boolean)) {
+  const mark = () => el.classList.toggle('busy', el.textContent.trim().endsWith('…'));
+  new MutationObserver(mark).observe(el, { childList: true, characterData: true, subtree: true }); mark();
+}
 </script>
 </body>
 </html>

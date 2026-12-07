@@ -5,13 +5,13 @@
 <p class="lead">{{ b.url|site }}. Проверьте описание: в рекламе используем только то, что вы подтвердите.</p>
 {% if b.state == "profile_running" %}
 <div class="card">
-  <h2>Читаем сайт и составляем описание…</h2>
+  <h2 class="loading">Читаем сайт и составляем описание…</h2>
   <p class="muted">Обычно это занимает около минуты. Страница обновится сама.</p>
 </div>
 <script>poll(4000)</script>
 {% elif b.state == "keywords_running" %}
 <div class="card">
-  <h2>Подбираем запросы по этому описанию…</h2>
+  <h2 class="loading">Подбираем запросы по этому описанию…</h2>
   <p class="muted">Править описание можно будет, когда подбор закончится.</p>
   <p><a href="/business/{{ b.public_id }}/keywords">Открыть запросы</a></p>
 </div>

@@ -40,7 +40,7 @@
   <h2>{{ icon("campaigns") }}Регион на карте и другие настройки Директа</h2>
   <p class="muted">Нужны для действий, которых нет в API Директа, например показ по радиусу от точки на карте. Вход в Яндекс
     по QR-коду, сессия хранится зашифрованной на сервере.</p>
-  <p id="rb-status">Проверяем статус…</p>
+  <p id="rb-status" class="loading">Проверяем статус…</p>
   <p class="muted" id="rb-msg" style="min-height:18px"></p>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <button class="btn btn-secondary" id="rb-check" type="button">Проверить сессию</button>
@@ -56,10 +56,11 @@
   const S = document.getElementById('rb-status'), M = document.getElementById('rb-msg');
   const bCheck = document.getElementById('rb-check'), bLogin = document.getElementById('rb-login'),
         bLogout = document.getElementById('rb-logout');
-  const busy = on => [bCheck, bLogin, bLogout].forEach(b => b.disabled = on);
+  const busy = on => { [bCheck, bLogin, bLogout].forEach(b => b.disabled = on); M.classList.toggle('loading', on); };
   async function refresh() {
     try {
       const s = await (await api('/status')).json();
+      S.classList.remove('loading');
       if (s.saved) {
         S.innerHTML = '<span class="ok">✓ Сессия сохранена</span> <span class="muted">от ' + s.saved_at + '</span>';
         bLogin.textContent = 'Войти заново по QR-коду'; bCheck.style.display = ''; bLogout.style.display = '';
@@ -67,7 +68,7 @@
         S.innerHTML = '<span class="warn">Сессия не подключена</span>';
         bLogin.textContent = 'Войти по QR-коду'; bCheck.style.display = 'none'; bLogout.style.display = 'none';
       }
-    } catch { S.innerHTML = '<span class="warn">Сервис входа недоступен</span>'; }
+    } catch { S.classList.remove('loading'); S.innerHTML = '<span class="warn">Сервис входа недоступен</span>'; }
   }
   let win = null, timer = null;
   bLogin.onclick = () => {

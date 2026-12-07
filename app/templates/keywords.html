@@ -6,7 +6,7 @@
 {% set kw = b.keywords %}
 {% if b.state.endswith("_running") %}
 <div class="card">
-  <h2>{{ "Сначала читаем сайт…" if b.state == "profile_running" else "Подбираем запросы в Вордстате…" }}</h2>
+  <h2 class="loading">{{ "Сначала читаем сайт…" if b.state == "profile_running" else "Подбираем запросы в Вордстате…" }}</h2>
   <p class="muted">Обычно это занимает около минуты. Страница обновится сама.</p>
 </div>
 <script>poll(4000)</script>

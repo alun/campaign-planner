@@ -17,41 +17,46 @@
 <script>
   // Перед открытием карты проверяем, жива ли сессия Яндекса (быстро, без браузера). Нет входа — не открываем окно,
   // а подсказываем перейти в настройки и войти.
+  // Статус под кнопками: пока идёт работа — со спиннером.
+  const geoSay = (text, kind) => {
+    const st = document.getElementById('geo-clear-status');
+    st.hidden = !text; st.textContent = text || '';
+    st.classList.toggle('loading', kind === 'busy'); st.classList.toggle('warn', kind === 'warn');
+  };
+  async function geoSession() {
+    const hint = document.getElementById('geo-login-hint');
+    hint.hidden = true; geoSay('Проверяем вход в Яндекс…', 'busy');
+    let ok = false;
+    try { ok = (await (await fetch('/geo/session-status')).json()).valid; } catch {}
+    geoSay(''); hint.hidden = ok;
+    return ok;
+  }
   document.getElementById('geo-open').addEventListener('click', async function () {
-    const btn = this, hint = document.getElementById('geo-login-hint');
-    hint.hidden = true; btn.disabled = true;
-    try {
-      const d = await (await fetch('/geo/session-status')).json();
-      if (d.valid) { document.getElementById('geo-modal').showModal(); }
-      else { hint.hidden = false; }
-    } catch { hint.hidden = false; }
-    btn.disabled = false;
+    this.disabled = true;
+    if (await geoSession()) document.getElementById('geo-modal').showModal();
+    this.disabled = false;
   });
   // «Убрать регион на карте»: та же проверка входа, затем фоновая задача очистки с опросом статуса.
   const clearBtn = document.getElementById('geo-clear');
   if (clearBtn) clearBtn.addEventListener('click', async function () {
-    const hint = document.getElementById('geo-login-hint'), st = document.getElementById('geo-clear-status');
-    hint.hidden = true; st.hidden = true; st.classList.remove('warn');
-    try {
-      const sess = await (await fetch('/geo/session-status')).json();
-      if (!sess.valid) { hint.hidden = false; return; }
-    } catch { hint.hidden = false; return; }
+    if (!await geoSession()) return;
     if (!confirm('Убрать регион на карте во всех группах? Вернутся обычные регионы показа из плана.')) return;
-    clearBtn.disabled = true; st.hidden = false; st.textContent = 'Убираю регион на карте…';
+    clearBtn.disabled = true; geoSay('Убираю регион на карте…', 'busy');
+    const fail = text => { geoSay(text, 'warn'); clearBtn.disabled = false; };
     try {
       const r = await fetch('/geo/clear', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                            body: JSON.stringify({campaign_id: clearBtn.dataset.campaign})});
       const d = await r.json();
-      if (!d.job_id) { st.textContent = d.error || 'Не удалось поставить задачу'; st.classList.add('warn'); clearBtn.disabled = false; return; }
+      if (!d.job_id) return fail(d.error || 'Не удалось поставить задачу');
       const timer = setInterval(async () => {
         try {
           const j = await (await fetch('/geo/job/' + d.job_id)).json();
-          if (j.status === 'done') { clearInterval(timer); st.textContent = 'Готово.'; location.reload(); }
-          else if (j.status === 'failed') { clearInterval(timer); st.textContent = 'Не удалось: ' + (j.error || ''); st.classList.add('warn'); clearBtn.disabled = false; }
-          else if (j.result && j.result.progress) { st.textContent = j.result.progress; }
+          if (j.status === 'done') { clearInterval(timer); geoSay('Готово.'); location.reload(); }
+          else if (j.status === 'failed') { clearInterval(timer); fail('Не удалось: ' + (j.error || '')); }
+          else if (j.result && j.result.progress) { geoSay(j.result.progress, 'busy'); }
         } catch {}
       }, 2500);
-    } catch { st.textContent = 'Ошибка запроса.'; st.classList.add('warn'); clearBtn.disabled = false; }
+    } catch { fail('Ошибка запроса.'); }
   });
   // Карта сообщает об успешной записи — закрываем окно и обновляем статус кампании
   window.addEventListener('message', function (e) {

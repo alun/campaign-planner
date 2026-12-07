@@ -70,6 +70,7 @@
   .suggest li { padding:7px 10px; border-radius:7px; cursor:pointer; } .suggest li[aria-selected=true] { background:var(--bg); }
 
   .loading { display:flex; align-items:center; gap:10px; color:var(--muted); margin:0 0 12px; }
+  h2.loading { color:inherit; } .loading.inline { display:inline-flex; margin:0; }
   .loading::before { content:""; width:16px; height:16px; flex:none; border-radius:50%; border:2px solid var(--line); border-top-color:var(--muted); animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
 
