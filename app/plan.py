@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, direct_session, forecast, images, jobs, keywords, profile, remote, topics, yandex
+from app import ads, direct, direct_session, forecast, images, jobs, keywords, profile, remote, telegram, topics, yandex
 from app.business import outdated, own, read_form
 from app.config import settings
 from app.crypto import decrypt
@@ -278,7 +278,10 @@ async def geo_button(request: Request, plan_id: str):
     if not found:
         return Response(status_code=404)
     d = _draft(found[0].id)
-    return render(request, "_geo_button.html", p=found[0], d=d, geo_url=await _geo_url(found[1], d))
+    tg = telegram.state(current_user(request).id)
+    url = await _geo_url(found[1], d)
+    return render(request, "_geo_button.html", p=found[0], d=d, tg=tg, geo_url=url and f"{url}&tg={tg}")
+
 
 
 async def _geo_url(b: Business, d: Draft | None) -> str | None:

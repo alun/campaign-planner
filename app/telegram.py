@@ -40,6 +40,13 @@ def link(user_id: int) -> TelegramLink | None:
         return s.scalar(select(TelegramLink).where(TelegramLink.user_id == user_id))
 
 
+def state(user_id: int) -> str:
+    """Придёт ли сообщение: on — чат подключён, off — можно подключить в настройках, none — бота на сервере нет."""
+    if not settings.telegram_bot_token:
+        return "none"
+    return "on" if link(user_id) else "off"
+
+
 async def view(request: Request, user_id: int) -> dict:
     """Что показать в настройках."""
     if not settings.telegram_bot_token:

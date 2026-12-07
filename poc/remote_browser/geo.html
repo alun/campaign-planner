@@ -47,7 +47,7 @@
   </div>
   <button class="primary" id="apply">Применить ко всем группам</button>
   <div id="msg"></div>
-  <p id="bg" class="muted" style="font-size:13px;margin:6px 0 0" hidden>Можно закрыть страницу: когда будет готово, придёт уведомление в Telegram (если он подключён).</p>
+  <p id="bg" class="muted" style="font-size:13px;margin:6px 0 0" hidden></p>
 </div></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -59,6 +59,14 @@ const campaignId = params.get('campaign') || '717055184';
 const groupIds = (params.get('groups') || '5836415059,5836415099,5836415607,5836415611,5836415619').split(',').filter(Boolean);
 let lat = parseFloat(params.get('lat')) || 59.9339762;   // Невский проспект по умолчанию
 let lon = parseFloat(params.get('lon')) || 30.3284017;
+// Придёт ли итог в Telegram (передаёт приложение): on — подключён, off — можно подключить, иначе бота нет
+bgText();
+function bgText() {
+  const tg = params.get('tg');
+  document.getElementById('bg').innerHTML = 'Можно закрыть страницу — задача доделается сама.'
+    + (tg === 'on' ? ' Когда будет готово, придёт уведомление в Telegram.'
+       : tg === 'off' ? ' Чтобы узнать об итоге в Telegram, <a href="/account" target="_top">подключите его в настройках</a>.' : '');
+}
 
 const q = id => document.getElementById(id);
 const map = L.map('map').setView([lat, lon], 12);

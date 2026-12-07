@@ -105,3 +105,18 @@ def test_prefix_marks_environment(bot, monkeypatch):
     import asyncio
     asyncio.run(telegram.send(u.id, "Кампания № 1."))
     assert bot["sent"] == [(77, "[QA] Кампания № 1.")]
+
+
+def test_state_for_background_hint(bot, monkeypatch):
+    """Подсказка «можно закрыть страницу» обещает уведомление, только если чат подключён."""
+    with get_session() as s:
+        u = User(yandex_id="tgs", login="tgs")
+        s.add(u)
+        s.commit()
+    assert telegram.state(u.id) == "off"
+    with get_session() as s:
+        s.add(TelegramLink(user_id=u.id, chat_id=78, name="x"))
+        s.commit()
+    assert telegram.state(u.id) == "on"
+    monkeypatch.setattr(telegram, "settings", dataclasses.replace(telegram.settings, telegram_bot_token=None))
+    assert telegram.state(u.id) == "none"
