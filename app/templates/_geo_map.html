@@ -1,4 +1,4 @@
-{# Кнопка + модальное окно с картой «регион на карте». Нужна переменная geo_url в контексте. #}
+{# Текущий «регион на карте» и место под кнопку. Кнопку с картой (_geo_button.html) отдаёт /plan/<id>/geo: ей нужен ответ Директа. #}
 {# Текущий регион показываем из нашей базы (d.geo), без запроса в Директ — он туда записывается при применении. #}
 {% if d and d.geo and d.geo.segments %}
 <p class="geo-current">
@@ -7,21 +7,7 @@
   <span class="geo-cached" title="Показано по последней записи сервиса{% if d.geo.at %} ({{ d.geo.at[8:10] }}.{{ d.geo.at[5:7] }}.{{ d.geo.at[0:4] }}){% endif %}. Это не живое чтение из Директа — если регион меняли прямо в кабинете, значение может отличаться. Откройте карту, чтобы увидеть актуальное.">по записи сервиса{% if d.geo.at %}, {{ d.geo.at[8:10] }}.{{ d.geo.at[5:7] }}{% endif %} ⓘ</span>
 </p>
 {% endif %}
-{% if geo_url %}
-<p class="needs-ya-row">
-  <button type="button" class="btn btn-secondary" id="geo-open">{% if d and d.geo and d.geo.segments %}Изменить регион на карте{% else %}Настроить регион на карте{% endif %}</button>
-  {% if d and d.geo and d.geo.segments %}<button type="button" class="btn btn-link" id="geo-clear" data-campaign="{{ d.campaign_id }}">Убрать</button>{% endif %}
-  <span class="needs-ya">нужен вход в Яндекс</span>
-  <span class="muted">— показ по радиусу от точки</span>
-</p>
-<p id="geo-login-hint" class="geo-login-hint" hidden>
-  Чтобы задать регион на карте, сначала войдите в Яндекс. <a href="/account#rb-card">Перейти в настройки →</a>
-</p>
-<p id="geo-clear-status" class="geo-clear-status" hidden></p>
-<dialog id="geo-modal" class="geo-modal">
-  <button type="button" class="geo-close" aria-label="Закрыть" onclick="document.getElementById('geo-modal').close()">✕</button>
-  <iframe id="geo-frame" src="{{ geo_url }}" title="Регион на карте" loading="lazy"></iframe>
-</dialog>
+{% if geo_lazy %}<div data-part="/plan/{{ p.public_id }}/geo" aria-busy="true"><p class="loading" style="font-size:14px">Проверяем настройку региона на карте…</p></div>{% endif %}
 <style>
   .geo-modal { border: 0; border-radius: 16px; padding: 0; width: min(820px, 96vw); max-width: 96vw; overflow: visible; }
   .geo-modal::backdrop { background: rgba(0, 0, 0, .45); }
@@ -40,58 +26,3 @@
               background: #fff4e0; color: #9a6700; font-size: 12px; font-weight: 600; white-space: nowrap; }
   .needs-ya::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f0a500; }
 </style>
-<script>
-  // Перед открытием карты проверяем, жива ли сессия Яндекса (быстро, без браузера). Нет входа — не открываем окно,
-  // а подсказываем перейти в настройки и войти.
-  document.getElementById('geo-open').addEventListener('click', async function () {
-    const btn = this, hint = document.getElementById('geo-login-hint');
-    hint.hidden = true; btn.disabled = true;
-    try {
-      const d = await (await fetch('/geo/session-status')).json();
-      if (d.valid) { document.getElementById('geo-modal').showModal(); }
-      else { hint.hidden = false; }
-    } catch { hint.hidden = false; }
-    btn.disabled = false;
-  });
-  // «Убрать регион на карте»: та же проверка входа, затем фоновая задача очистки с опросом статуса.
-  const clearBtn = document.getElementById('geo-clear');
-  if (clearBtn) clearBtn.addEventListener('click', async function () {
-    const hint = document.getElementById('geo-login-hint'), st = document.getElementById('geo-clear-status');
-    hint.hidden = true; st.hidden = true; st.classList.remove('warn');
-    try {
-      const sess = await (await fetch('/geo/session-status')).json();
-      if (!sess.valid) { hint.hidden = false; return; }
-    } catch { hint.hidden = false; return; }
-    if (!confirm('Убрать регион на карте во всех группах? Вернутся обычные регионы показа из плана.')) return;
-    clearBtn.disabled = true; st.hidden = false; st.textContent = 'Убираю регион на карте…';
-    try {
-      const r = await fetch('/geo/clear', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                           body: JSON.stringify({campaign_id: clearBtn.dataset.campaign})});
-      const d = await r.json();
-      if (!d.job_id) { st.textContent = d.error || 'Не удалось поставить задачу'; st.classList.add('warn'); clearBtn.disabled = false; return; }
-      const timer = setInterval(async () => {
-        try {
-          const j = await (await fetch('/geo/job/' + d.job_id)).json();
-          if (j.status === 'done') { clearInterval(timer); st.textContent = 'Готово.'; location.reload(); }
-          else if (j.status === 'failed') { clearInterval(timer); st.textContent = 'Не удалось: ' + (j.error || ''); st.classList.add('warn'); clearBtn.disabled = false; }
-          else if (j.result && j.result.progress) { st.textContent = j.result.progress; }
-        } catch {}
-      }, 2500);
-    } catch { st.textContent = 'Ошибка запроса.'; st.classList.add('warn'); clearBtn.disabled = false; }
-  });
-  // Карта сообщает об успешной записи — закрываем окно и обновляем статус кампании
-  window.addEventListener('message', function (e) {
-    if (e.data === 'geo-applied') { document.getElementById('geo-modal').close(); location.reload(); }
-  });
-  // Карта на том же домене — убираем её внешнюю обёртку (серый фон и вторую карточку), чтобы не было «картинки в картинке»
-  document.getElementById('geo-frame').addEventListener('load', function () {
-    try {
-      var doc = this.contentDocument;
-      var s = doc.createElement('style');
-      s.textContent = 'body{background:#fff!important}.wrap{padding:2px!important;max-width:none!important}'
-        + '.card{box-shadow:none!important;border-radius:0!important;padding:16px!important}';
-      doc.head.appendChild(s);
-    } catch (e) {}
-  });
-</script>
-{% endif %}

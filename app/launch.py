@@ -1,13 +1,18 @@
 """Вкладка «Запуск и статус»: модерация → запуск → пауза, снижение лимита. Каждый шаг — отдельное действие владельца.
 
 Состояние всегда читаем из Директа. Модерация и запуск закрыты настройкой LAUNCH_ENABLED; пауза доступна всегда.
+Страница открывается сразу из нашей базы, а ответы Директа приходят отдельными блоками (`/campaign/part/...`): чтения
+стартуют вместе со страницей и идут одновременно, каждый блок ждёт только свои.
 """
 
+import asyncio
 import logging
+import secrets
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
 from app import adjust, direct, forecast, keywords, marking, remote, telegram, yandex
@@ -135,31 +140,76 @@ def _open(request: Request, plan_id: str) -> tuple[Plan, Business, Draft, AdAcco
     return (*found, d, acc) if ok else None
 
 
+class Reads:
+    """Чтения из Директа для одной открытой страницы. Запускаются по первому запросу и делятся между блоками."""
+
+    def __init__(self, token: str, d: Draft):
+        self.token, self.d, self.tasks, self.loop = token, d, {}, asyncio.get_running_loop()
+
+    def get(self, name: str) -> asyncio.Task:
+        if name not in self.tasks:
+            cid = self.d.campaign_id
+            coro = {"status": lambda: direct.status(self.token, cid), "ads": lambda: direct.ad_statuses(self.token, cid),
+                    "wrong": lambda: direct.check(self.token, cid, self.d.spec, self.d.geo),
+                    "marking": lambda: marking.read(self.token)}[name]()
+            task = self.tasks[name] = asyncio.create_task(coro)
+            task.add_done_callback(lambda x: x.cancelled() or x.exception())  # ошибку покажет блок, а не лог «never retrieved»
+        return self.tasks[name]
+
+    async def __call__(self, *names: str) -> list:
+        # shield: закрытая вкладка не отменяет чтение, которое ждёт и другой блок
+        return await asyncio.gather(*(asyncio.shield(self.get(n)) for n in names))
+
+
+LOADS: dict[str, tuple[float, int, Reads]] = {}
+LOAD_TTL = 120
+PARTS = {"status": ("status",), "check": ("wrong",), "ads": ("ads",), "actions": ("status", "ads", "wrong", "marking")}
+
+
+def _remember(reads: Reads) -> str:
+    now = time.monotonic()
+    for key, (at, _, _) in list(LOADS.items()):
+        if now - at > LOAD_TTL:
+            del LOADS[key]
+    key = secrets.token_urlsafe(9)
+    LOADS[key] = (now, reads.d.id, reads)
+    return key
+
+
 @router.get("/plan/{plan_id}/campaign")
 async def show(request: Request, plan_id: str):
     found = _open(request, plan_id)
     if not found:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
     p, b, d, acc = found
-    token, ctx, events = decrypt(acc.access_token_enc), {}, _events(d.id)
+    reads = Reads(decrypt(acc.access_token_enc), d)
+    for name in ("status", "ads", "wrong", "marking"):
+        reads.get(name)
+    return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=_events(d.id), names=NAMES,
+                  approved=d.spec.get("approved") or p.budget, load=_remember(reads), geo_lazy=remote.enabled())
+
+
+@router.get("/plan/{plan_id}/campaign/part/{part}")
+async def show_part(request: Request, plan_id: str, part: str, load: str = ""):
+    found = _open(request, plan_id)
+    if not found or part not in PARTS:
+        return Response(status_code=404)
+    p, b, d, acc = found
+    kept = LOADS.get(load)
+    fits = kept and kept[1] == d.id and kept[2].loop is asyncio.get_running_loop()
+    reads = kept[2] if fits else Reads(decrypt(acc.access_token_enc), d)  # другой процесс или старая вкладка
+    ctx: dict = {}
     try:
-        c = await direct.status(token, d.campaign_id)
-        ctx = {"c": c, "label": yandex.campaign_label(c), "ads": await direct.ad_statuses(token, d.campaign_id),
-               "wrong": await direct.check(token, d.campaign_id, d.spec, d.geo), "unmarked": not await marking.read(token),
-               "risk": c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events)}
-        if remote.enabled():
-            try:
-                await remote.push_to_poc(acc.browser_session_enc)  # свежая сессия из БД поду (переживает рестарт)
-                gs = await direct.items(token, "adgroups", "AdGroups",
-                                        {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
-                ctx["geo_url"] = (f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}"
-                                  f"&groups={','.join(str(g['Id']) for g in gs)}")
-            except Exception:
-                log.warning("регион-на-карте: не удалось получить группы")
+        got = dict(zip(PARTS[part], await reads(*PARTS[part])))
+        c = got.get("status")
+        ctx = {"c": c, "ads": got.get("ads"), "wrong": got.get("wrong"), "unmarked": "marking" in got and not got["marking"]}
+        if c:
+            events = _events(d.id)
+            ctx.update(label=yandex.campaign_label(c), risk=c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events))
     except UserError as e:
         ctx["problem"] = str(e)
-    return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=events, names=NAMES, guard=checked(d.id),
-                  enabled=settings.launch_enabled, approved=d.spec.get("approved") or p.budget, **ctx)
+    return render(request, "_campaign_part.html", part=part, p=p, d=d, guard=checked(d.id), enabled=settings.launch_enabled,
+                  approved=d.spec.get("approved") or p.budget, **ctx)
 
 
 @router.post("/plan/{plan_id}/campaign/{action}")

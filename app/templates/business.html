@@ -21,6 +21,7 @@
   <p class="muted">Или заполните описание сами.</p>{% endif %}</div>
 {% elif request.query_params.get("saved") %}<div class="card"><p class="ok">✓ Описание сохранено.</p></div>{% endif %}
 {% for w in warnings %}<div class="card"><p class="warn">{{ w }}</p></div>{% endfor %}
+{% if profile.values()|select("sequence")|reject("string")|sum(start=[])|selectattr("basis", "equalto", "assumption")|list %}<p class="muted">Пункты с пометкой «предположение» сервис не нашёл на сайте. Лишние уберите ×, остальные при сохранении станут подтверждёнными вами.</p>{% endif %}
 <form method="post" action="/business/{{ b.public_id }}/profile">
   <div class="card">
     <h2>{{ icon("pin") }}Где показывать рекламу</h2>
@@ -37,7 +38,8 @@
       <textarea name="{{ key }}" rows="{{ [profile[key]|length + 1, 2]|max }}">{% for i in profile[key] %}{{ i.value }}
 {% endfor %}</textarea></label>
     {% if key == "offers" %}<p class="muted">Можно добавить акцию, которой нет на сайте: укажите условие и срок. Модерация может попросить показать её и на сайте.</p>{% endif %}
-    {% for i in profile[key] if i.basis == "assumption" %}<p><span class="tag">предположение</span> {{ i.value }}</p>{% endfor %}
+    {% for i in profile[key] if i.basis == "assumption" %}<p class="guess" data-for="{{ key }}" data-value="{{ i.value }}"><span class="tag">предположение</span> <span class="v">{{ i.value }}</span>
+      <button class="x" type="button" aria-label="Убрать предположение «{{ i.value }}»" title="Убрать">×</button></p>{% endfor %}
     {% for i in profile[key] if i.basis == "web" %}<p><span class="tag">из открытых источников: <a href="{{ i.source }}" rel="noopener noreferrer nofollow" target="_blank">{{ (i.source|site).split("/")[0] }}</a></span> {{ i.value }}</p>{% endfor %}
     {% endfor %}
   </div>
@@ -52,7 +54,27 @@
     {% endif %}
   </div>
 </form>
+<style>
+  .guess { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:4px 0; } .guess .x { width:24px; height:24px; }
+  .guess.gone .v { text-decoration:line-through; color:var(--muted); }
+</style>
 <script>
+// Убрать предположение: строка уходит из поля и пропадёт после сохранения. Пока не сохранили — можно вернуть.
+document.querySelectorAll(".guess").forEach(p => {
+  const area = document.querySelector(`textarea[name="${p.dataset.for}"]`), button = p.querySelector("button"), value = p.dataset.value;
+  button.addEventListener("click", () => {
+    const lines = area.value.split("\n"), gone = p.classList.toggle("gone");
+    if (gone) area.value = lines.filter(l => l.trim() !== value).join("\n");
+    else if (!lines.some(l => l.trim() === value)) area.value = (area.value.trimEnd() ? area.value.trimEnd() + "\n" : "") + value + "\n";
+    area.rows = Math.max(area.value.split("\n").length, 2);
+    button.textContent = gone ? "↺" : "×";
+    button.title = gone ? "Вернуть" : "Убрать";
+    button.setAttribute("aria-label", (gone ? "Вернуть предположение «" : "Убрать предположение «") + value + "»");
+    let note = p.querySelector(".muted");
+    if (gone && !note) { note = document.createElement("span"); note.className = "muted"; note.textContent = "уберётся после сохранения"; p.append(note); }
+    if (!gone && note) note.remove();
+  });
+});
 (() => {
   const CITIES = "Москва, Санкт-Петербург, Новосибирск, Екатеринбург, Казань, Красноярск, Нижний Новгород, Челябинск, Уфа, Самара, Ростов-на-Дону, Краснодар, Омск, Воронеж, Пермь, Волгоград, Саратов, Тюмень, Тольятти, Махачкала, Барнаул, Ижевск, Хабаровск, Ульяновск, Иркутск, Владивосток, Ярославль, Севастополь, Ставрополь, Томск, Кемерово, Набережные Челны, Оренбург, Новокузнецк, Балашиха, Рязань, Чебоксары, Пенза, Липецк, Калининград, Астрахань, Тула, Киров, Сочи, Курск, Улан-Удэ, Тверь, Магнитогорск, Сургут, Брянск, Якутск, Иваново, Владимир, Симферополь, Белгород, Нижний Тагил, Калуга, Чита, Грозный, Волжский, Смоленск, Подольск, Саранск, Вологда, Курган, Череповец, Архангельск, Орёл, Владикавказ, Нижневартовск, Йошкар-Ола, Стерлитамак, Мурманск, Кострома, Новороссийск, Тамбов, Химки, Мытищи, Нальчик, Таганрог, Нижнекамск, Благовещенск, Комсомольск-на-Амуре, Петрозаводск, Королёв, Шахты, Энгельс, Великий Новгород, Люберцы, Братск, Старый Оскол, Ангарск, Сыктывкар, Дзержинск, Псков, Орск, Красногорск, Армавир, Абакан, Балаково, Бийск, Южно-Сахалинск, Одинцово, Уссурийск, Прокопьевск, Рыбинск, Норильск, Волгодонск, Сызрань, Петропавловск-Камчатский, Каменск-Уральский, Новочеркасск, Альметьевск, Златоуст, Северодвинск, Керчь, Домодедово, Салават, Миасс, Копейск, Пятигорск, Электросталь, Майкоп, Находка, Березники, Коломна, Серпухов, Ковров, Кисловодск, Батайск, Обнинск, Кызыл, Дербент, Назрань, Долгопрудный, Ессентуки, Невинномысск, Раменское, Пушкино, Реутов, Черкесск, Жуковский, Евпатория, Ялта, Новый Уренгой, Сергиев Посад, Элиста, Горно-Алтайск, Магадан, Ханты-Мансийск, Салехард, Биробиджан, Анадырь, Нарьян-Мар".split(", ");
   const box = document.querySelector(".suggest"), input = box.querySelector("input"), list = box.querySelector("ul");

@@ -69,6 +69,10 @@
   .suggest ul { position:absolute; left:0; right:0; top:calc(100% - 10px); z-index:5; margin:0; padding:4px; list-style:none; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 20px rgba(0,0,0,.1); font-weight:400; }
   .suggest li { padding:7px 10px; border-radius:7px; cursor:pointer; } .suggest li[aria-selected=true] { background:var(--bg); }
 
+  .loading { display:flex; align-items:center; gap:10px; color:var(--muted); margin:0 0 12px; }
+  .loading::before { content:""; width:16px; height:16px; flex:none; border-radius:50%; border:2px solid var(--line); border-top-color:var(--muted); animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+
   .icon { width:20px; height:20px; flex:none; vertical-align:-4px; } .logo { width:34px; height:34px; flex:none; }
   h2 .icon { margin-right:9px; color:var(--accent); } .menu .icon { color:var(--muted); } .menu a[aria-current] .icon { color:var(--accent); }
   .shell { display:grid; grid-template-columns:250px minmax(0, 1fr); min-height:100vh; }
@@ -131,10 +135,40 @@
       document.title = doc.title;
       const details = main.querySelectorAll("details");
       if (details.length === open.length) details.forEach((d, i) => { d.open = open[i]; });
-      for (const old of main.querySelectorAll("script")) { const s = document.createElement("script"); s.textContent = old.textContent; old.replaceWith(s); }
+      runScripts(main);
+      loadParts(main);
     }
     again();
   }
+</script>
+<script>
+  function runScripts(root) {
+    for (const old of root.querySelectorAll("script")) { const s = document.createElement("script"); s.textContent = old.textContent; old.replaceWith(s); }
+  }
+  // Медленные блоки (ответы Директа) приходят отдельно: страница открывается сразу, у каждого блока свой индикатор.
+  function loadParts(root) {
+    return Promise.all([...root.querySelectorAll("[data-part]")].map(async el => {
+      try {
+        const res = await fetch(el.dataset.part, { cache: "no-store" });
+        if (!res.ok) throw new Error(res.status);
+        el.innerHTML = await res.text();
+        runScripts(el);
+      } catch { el.innerHTML = '<p class="warn">Не получилось загрузить этот блок. Обновите страницу.</p>'; }
+      el.removeAttribute("data-part"); el.removeAttribute("aria-busy");
+    }));
+  }
+  addEventListener("DOMContentLoaded", () => loadParts(document));
+  // Обычная форма возвращает на ту же страницу: держим прокрутку, а не прыгаем наверх.
+  addEventListener("submit", e => {
+    if (!e.defaultPrevented) sessionStorage.setItem("scrollBack", JSON.stringify({ path: location.pathname, y: scrollY }));
+  });
+  addEventListener("DOMContentLoaded", () => {
+    const saved = JSON.parse(sessionStorage.getItem("scrollBack") || "null");
+    sessionStorage.removeItem("scrollBack");
+    if (!saved || saved.path !== location.pathname || location.hash) return;
+    scrollTo(0, saved.y);
+    addEventListener("load", () => { if (Math.abs(scrollY - saved.y) > 50 && scrollY < 50) scrollTo(0, saved.y); }, { once: true });
+  });
 </script>
 </head>
 <body>

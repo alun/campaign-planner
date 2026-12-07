@@ -6,11 +6,13 @@
 import asyncio
 import io
 import logging
+import zlib
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse, Response
 from PIL import Image as Pil
 from sqlalchemy import delete, select, update
+from sqlalchemy.orm import defer
 
 from app import ads, direct, llm, topics
 from app.business import read_form
@@ -36,8 +38,9 @@ def recover() -> None:
 
 
 def of_plan(plan_id: int) -> list[Image]:
+    """Без самих файлов: для страницы и выбора они не нужны, а это мегабайты на картинку."""
     with get_session() as s:
-        return list(s.scalars(select(Image).where(Image.plan_id == plan_id).order_by(Image.n)))
+        return list(s.scalars(select(Image).where(Image.plan_id == plan_id).order_by(Image.n).options(defer(Image.data, raiseload=True))))
 
 
 def crops(data: bytes) -> dict[str, bytes]:
@@ -52,6 +55,26 @@ def crops(data: bytes) -> dict[str, bytes]:
         src.crop(box).save(buf, "JPEG", quality=88)
         out[name] = buf.getvalue()
     return out
+
+
+PREVIEW_WIDTH = 720  # на странице картинка не шире ~360 px, с запасом под ретину
+
+
+_previews: dict[tuple[int, int, str], bytes] = {}
+
+
+def _preview(image_id: int, crc: int, data: bytes, kind: str) -> bytes:
+    """Уменьшенная копия для страницы: оригинал 1536 px в JPEG весит сотни КБ, а нарезка занимает заметное время."""
+    key = (image_id, crc, kind)
+    if key not in _previews:
+        src = Pil.open(io.BytesIO(crops(data)[kind]))
+        src.thumbnail((PREVIEW_WIDTH, PREVIEW_WIDTH))
+        buf = io.BytesIO()
+        src.save(buf, "JPEG", quality=82, optimize=True, progressive=True)
+        while len(_previews) >= 200:  # ~50 КБ на превью
+            _previews.pop(next(iter(_previews)))
+        _previews[key] = buf.getvalue()
+    return _previews[key]
 
 
 def files(im: Image) -> list[tuple[str, bytes]]:
@@ -191,13 +214,20 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
 
 
 @router.get("/plan/{plan_id}/images/{image_id}.jpg")
-def show(request: Request, plan_id: str, image_id: int, kind: str = "wide"):
+async def show(request: Request, plan_id: str, image_id: int, kind: str = "wide"):
     from app.plan import _find
     found = _find(request, plan_id)
     if not found:
         return Response(status_code=404)
-    with get_session() as s:
-        im = s.scalar(select(Image).where(Image.id == image_id, Image.plan_id == found[0].id, Image.state == "ready"))
-    if not im or kind not in ("wide", "square"):
+    if kind not in ("wide", "square"):
         return Response(status_code=404)
-    return Response(crops(im.data)[kind], media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+    with get_session() as s:
+        data = s.scalar(select(Image.data).where(Image.id == image_id, Image.plan_id == found[0].id, Image.state == "ready"))
+    if not data:
+        return Response(status_code=404)
+    crc = zlib.crc32(data)  # «нарисовать заново» меняет файл под тем же id
+    tag = f'"{image_id}-{crc:x}-{kind}"'
+    headers = {"Cache-Control": "private, max-age=86400", "ETag": tag}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return Response(await asyncio.to_thread(_preview, image_id, crc, data, kind), media_type="image/jpeg", headers=headers)

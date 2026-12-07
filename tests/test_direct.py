@@ -1,5 +1,6 @@
 import asyncio
 import itertools
+import re
 from datetime import date
 
 import pytest
@@ -203,7 +204,7 @@ def test_draft_screen(monkeypatch):
         assert not fake.calls
         c.cookies.clear()
         _login(c, u.id)
-        assert "Сохранить черновик" in c.get(url).text
+        assert "Сохранить черновик" in _page(c, url)
         assert "не сохранён в Директе" in c.get("/dashboard").text
         assert "Директ не ответил" in c.post(url + "/draft").text
         page = c.post(url + "/draft").text
@@ -336,6 +337,12 @@ def _saved(monkeypatch, uid):
         return fake, u.id, f"/plan/{p.public_id}/campaign"
 
 
+def _page(c, url: str) -> str:
+    """Страница вместе с блоками, которые браузер подгружает отдельно (data-part)."""
+    html = c.get(url).text
+    return html + "".join(c.get(u.replace("&amp;", "&")).text for u in re.findall(r'data-part="([^"]+)"', html))
+
+
 def _allow(monkeypatch):
     import dataclasses
 
@@ -371,11 +378,27 @@ async def _refuse(*a):
     raise UserError("Директ не ответил")
 
 
+def test_campaign_page_loads_direct_in_parts(monkeypatch):
+    """Страница открывается из базы, ответы Директа приходят блоками; блок работает и без общей загрузки страницы."""
+    fake, uid, url = _saved(monkeypatch, "parts")
+    with TestClient(app) as c:
+        _login(c, uid)
+        shell = c.get(url).text
+        parts = re.findall(r'data-part="([^"]+)"', shell)
+        assert {u.split("/part/")[1].split("?")[0] for u in parts} == {"status", "check", "ads", "actions"}
+        assert "Всё совпадает" not in shell and "Читаем состояние" in shell
+        assert "Всё совпадает" in c.get(f"{url}/part/check?load=old").text  # вкладка пережила рестарт
+        assert c.get(f"{url}/part/nope").status_code == 404
+        monkeypatch.setattr(direct, "status", _refuse)
+        assert "Директ не ответил" in c.get(f"{url}/part/status").text
+        assert "Поставить на паузу" in c.get(f"{url}/part/actions").text  # пауза доступна, даже если состояние неизвестно
+
+
 def test_launch_is_closed_by_default(monkeypatch):
     fake, uid, url = _saved(monkeypatch, "launch-off")
     with TestClient(app) as c:
         _login(c, uid)
-        assert "выключены" in c.get(url).text
+        assert "выключены" in _page(c, url)
         for action in ("moderate", "launch"):
             assert c.post(f"{url}/{action}", data={"sure": "yes"}).status_code == 403
     assert not {m for _, m in fake.calls} & {"moderate", "resume", "suspend"}
@@ -398,11 +421,11 @@ def test_moderation_launch_pause(monkeypatch):
         assert c.post(f"{url}/launch", data={"sure": "yes"}).status_code == 400 and camp["State"] == "SUSPENDED"
         strategy["CustomPeriodBudget"] = right
         c.post(f"{url}/launch", data={"sure": "yes"})
-        assert camp["State"] == "ON" and "не подтверждали" not in c.get(url).text
+        assert camp["State"] == "ON" and "не подтверждали" not in _page(c, url)
         c.post(f"{url}/pause")
         assert camp["State"] == "SUSPENDED"
         camp["State"] = "ON"  # включили в кабинете
-        assert "не подтверждали" in c.get(url).text
+        assert "не подтверждали" in _page(c, url)
 
 
 def test_no_moderation_without_marking_data(monkeypatch):
@@ -412,7 +435,7 @@ def test_no_moderation_without_marking_data(monkeypatch):
     fake.tin = None
     with TestClient(app) as c:
         _login(c, uid)
-        assert "Заполнить в настройках" in c.get(url).text
+        assert "Заполнить в настройках" in _page(c, url)
         page = c.post(f"{url}/moderate", data={"sure": "yes"})
         assert page.status_code == 400 and "маркировки" in page.text
         assert ("ads", "moderate") not in fake.calls
@@ -435,7 +458,7 @@ def test_failed_pause_after_moderation_is_visible(monkeypatch):
     with TestClient(app) as c:
         _login(c, uid)
         assert c.post(f"{url}/moderate", data={"sure": "yes"}).status_code == 400
-        assert "не подтверждали" in c.get(url).text
+        assert "не подтверждали" in _page(c, url)
         fake.stuck = False
         c.post(f"{url}/moderate", data={"sure": "yes"})  # повтор не отправляет второй раз, но ставит паузу
         assert fake.db["campaigns"][0]["State"] == "SUSPENDED"
@@ -451,7 +474,7 @@ def test_limit_only_goes_down(monkeypatch):
         c.post(f"{url}/limit", data={"budget": "8 000"})
         budget = fake.db["campaigns"][0]["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]["CustomPeriodBudget"]
         assert budget["SpendLimit"] == direct.limit(8000) * direct.MICRO and budget["AutoContinue"] == "NO"
-        page = c.get(url).text
+        page = _page(c, url)
         assert "8000 ₽" in page and "Всё совпадает" in page
         assert c.post(f"{url}/limit", data={"budget": "9000"}).status_code == 400  # обратно не поднять
 
@@ -542,7 +565,7 @@ def test_merged_groups_reach_the_draft(monkeypatch):
         assert "Часть похожих групп объединена" in page.text and "2000 ₽" in page.text and "Цены: длинно" in page.text
         assert page.text.index("педикюр цена</td>") < page.text.index("маникюр цена</td>")
         c.post(url + "/ads", data={"t0_0": "Маникюр", "x0_0": "Ждём", "t1_0": "Педикюр", "x1_0": "Запись"})
-        assert f'href="{url}/demo"' in c.get(url).text and c.get(url + "/demo").status_code == 200
+        assert f'href="{url}/demo"' in _page(c, url) and c.get(url + "/demo").status_code == 200
         assert "совпали с планом" in c.post(url + "/draft").text
     assert [g["Name"] for g in fake.db["adgroups"]] == ["1. Маникюр", "2. Педикюр + Цены"]
     assert len([k for k in fake.db["keywords"] if k["Keyword"] != direct.AUTO]) == 3

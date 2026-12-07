@@ -9,7 +9,7 @@ from app import direct, guard, reports, stats, telegram, yandex
 from app.db import Check, Draft, Event, Plan, Stat, get_session
 from app.errors import UserError
 from app.main import app
-from tests.test_direct import _saved
+from tests.test_direct import _page, _saved
 from tests.test_flow import _login
 
 HEAD = "Date\tImpressions\tClicks\tCost\tConversions_1_AUTO\tConversions_2_AUTO\n"
@@ -116,7 +116,7 @@ def test_real_stats_and_corrections(monkeypatch):
         weak = fake.db["ads"][1]
         page = post("apply", id="off:0:1")
         assert page.status_code == 200 and weak["State"] == "SUSPENDED" and spec()["off"] == [[0, 1]]
-        assert "Всё совпадает" in c.get(url).text
+        assert "Всё совпадает" in _page(c, url)
         post("undo")
         assert weak["State"] == "ON" and spec()["off"] == []
         post("undo")
@@ -198,7 +198,7 @@ def test_manual_settings(monkeypatch):
         c.post(f"{url}/ceiling", data={"ceiling": "90"})
         assert camp["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]["BidCeiling"] == 90_000_000
         assert c.post(f"{url}/guard").url.path.startswith("/plan/")
-        assert "Всё совпадает" in c.get(url).text
+        assert "Всё совпадает" in _page(c, url)
 
 
 def _telegram(monkeypatch):
@@ -235,7 +235,7 @@ def test_guard(monkeypatch, state, spent, limit, stopped):
     assert len(sent) == int(stopped) and all(u == uid and "на паузу" in m for u, m in sent)
     with TestClient(app) as c:
         _login(c, uid)
-        assert "Автопауза проверила" in c.get(url).text
+        assert "Автопауза проверила" in _page(c, url)
     assert (camp["State"] == "SUSPENDED" and state == "ON") is stopped
     with get_session() as s:
         assert s.query(Event).filter_by(draft_id=d.id, action="guard").count() == int(stopped)
@@ -257,11 +257,11 @@ def test_guard_failure_is_recorded(monkeypatch):
         s.commit()
     with TestClient(app) as c:
         _login(c, uid)
-        assert "ещё не проверяла" in c.get(url).text
+        assert "ещё не проверяла" in _page(c, url)
         sent = _telegram(monkeypatch)
         assert asyncio.run(guard.tick()) == 1
         assert len(sent) == 1 and "пауза не прошла" in sent[0][1]
-        page = c.get(url).text
+        page = _page(c, url)
         assert "Последняя проверка автопаузы не удалась" in page and "ещё не проверяла" in page
     with get_session() as s:
         assert s.query(Event).filter_by(draft_id=d.id, action="guard_failed").count() == 1
@@ -274,7 +274,7 @@ def test_guard_failure_is_recorded(monkeypatch):
         s.commit()
     with TestClient(app) as c:
         _login(c, uid)
-        assert "не проверяла кампанию с" in c.get(url).text
+        assert "не проверяла кампанию с" in _page(c, url)
     fake.db["campaigns"].clear()  # удалили в кабинете
     assert asyncio.run(guard.tick()) == 0
 

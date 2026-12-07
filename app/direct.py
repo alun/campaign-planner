@@ -3,8 +3,10 @@
 Каждый шаг сначала ищет уже созданное, поэтому повтор после сбоя не создаёт дубль.
 """
 
+import asyncio
 import base64
 import logging
+import weakref
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -34,12 +36,37 @@ class NotFound(UserError):
     pass
 
 
+_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+
+
+def _client() -> httpx.AsyncClient:
+    """Один клиент на цикл событий: соединение с API переиспользуется, без нового TLS на каждый запрос."""
+    loop = asyncio.get_running_loop()
+    c = _clients.get(loop)
+    if c is None or c.is_closed:
+        c = _clients[loop] = httpx.AsyncClient(timeout=60)
+    return c
+
+
+PARALLEL = 4  # Директ отвечает ошибкой 506, если одновременных запросов от пользователя больше пяти
+_gates: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]]" = weakref.WeakKeyDictionary()
+
+
+def _gate(token: str) -> asyncio.Semaphore:
+    gates = _gates.setdefault(asyncio.get_running_loop(), {})
+    if token not in gates:
+        if len(gates) > 1000:
+            gates.clear()
+        gates[token] = asyncio.Semaphore(PARALLEL)
+    return gates[token]
+
+
 async def call(token: str, service: str, method: str, params: dict) -> dict:
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            resp = await client.post(f"{URL}/{service}", json={"method": method, "params": params},
-                                     headers={"Authorization": f"Bearer {token}", "Accept-Language": "ru"})
-            data = resp.json()
+        async with _gate(token):
+            resp = await _client().post(f"{URL}/{service}", json={"method": method, "params": params},
+                                        headers={"Authorization": f"Bearer {token}", "Accept-Language": "ru"})
+        data = resp.json()
     except (httpx.HTTPError, ValueError) as e:
         log.warning("%s.%s: %s", service, method, type(e).__name__)
         raise UserError(f"Директ не ответил. {AGAIN}")
@@ -284,10 +311,14 @@ async def check(token: str, cid: int, s: dict, geo: dict | None = None) -> list[
     а не с городами плана. Так настройка радиуса, сделанная нами, не считается расхождением; изменение в Директе отдельно —
     считается (RegionIds станут другими)."""
     crit = {"SelectionCriteria": {"CampaignIds": [cid]}}
-    found = await items(token, "campaigns", "Campaigns", {
-        "SelectionCriteria": {"Ids": [cid]}, "FieldNames": ["Id", "Status", "NegativeKeywords"],
-        "UnifiedCampaignFieldNames": ["BiddingStrategy", "CounterIds", "Settings"],
-        "UnifiedCampaignSearchStrategyPlacementTypesFieldNames": list(PLACES)})
+    # чтения друг от друга не зависят: идут одновременно, страница ждёт самое долгое, а не сумму
+    found, groups, phrases = await asyncio.gather(
+        items(token, "campaigns", "Campaigns", {
+            "SelectionCriteria": {"Ids": [cid]}, "FieldNames": ["Id", "Status", "NegativeKeywords"],
+            "UnifiedCampaignFieldNames": ["BiddingStrategy", "CounterIds", "Settings"],
+            "UnifiedCampaignSearchStrategyPlacementTypesFieldNames": list(PLACES)}),
+        items(token, "adgroups", "AdGroups", {**crit, "FieldNames": ["Id", "Name", "RegionIds"]}),
+        items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]}))
     if not found:
         return ["кампания не найдена в кабинете"]
     c, want, out = found[0], campaign(s), []
@@ -315,13 +346,11 @@ async def check(token: str, cid: int, s: dict, geo: dict | None = None) -> list[
         out.append("Директ может переписывать тексты")
     if settings.get(OFF[1]) == "YES":
         out.append("Директ может добавлять свои заголовки и картинки")
-    groups = await items(token, "adgroups", "AdGroups", {**crit, "FieldNames": ["Id", "Name", "RegionIds"]})
     if {g["Name"] for g in groups} != {g["name"] for g in s["groups"]}:
         out.append("группы")
     want_regions = set((geo or {}).get("region_ids") or s["regions"])
     if any(set(g["RegionIds"]) != want_regions for g in groups):
         out.append("регионы показа")
-    phrases = await items(token, "keywords", "Keywords", {**crit, "FieldNames": ["Id", "Keyword"]})
     # повтор с теми же словами в другой форме или порядке («доставка воков» при «вок доставка») Директ не создаёт.
     # Минусы, вшитые в фразу при сейве группы (ЕПК-«исключения запросов»), для сверки отбрасываем — важна базовая фраза.
     have = {keywords.base_phrase(k["Keyword"]) for k in phrases} - {AUTO, ""}
@@ -329,13 +358,15 @@ async def check(token: str, cid: int, s: dict, geo: dict | None = None) -> list[
     if have - want or any(not any(keywords.same_phrase(p, h) for h in have) for p in want - have):
         out.append("фразы")
     # черновик уже создан: если содержание не прочиталось, говорим об этом, а не считаем сохранение сорванным
-    for verify, unread in ((_check_ads, "тексты объявлений прочитать не удалось"),
-                           (_check_auto, "настройки автотаргетинга прочитать не удалось")):
-        try:
-            out += await verify(token, crit, groups, s)
-        except UserError as e:
-            log.warning("campaign %s: %s: %s", cid, unread, e)
+    checks = ((_check_ads, "тексты объявлений прочитать не удалось"), (_check_auto, "настройки автотаргетинга прочитать не удалось"))
+    for (_, unread), got in zip(checks, await asyncio.gather(*(f(token, crit, groups, s) for f, _ in checks), return_exceptions=True)):
+        if isinstance(got, UserError):
+            log.warning("campaign %s: %s: %s", cid, unread, got)
             out.append(unread)
+        elif isinstance(got, BaseException):
+            raise got
+        else:
+            out += got
     return out
 
 
@@ -381,18 +412,18 @@ async def change(token: str, cid: int, old: dict, new: dict) -> None:
 
 async def _check_ads(token: str, crit: dict, groups: list[dict], s: dict) -> list[str]:
     names, out = {g["Id"]: g["Name"] for g in groups}, []
-    found = await _ads(token, crit["SelectionCriteria"])
+    links = s.get("sitelinks") or []
+    found, callouts, sets = await asyncio.gather(_ads(token, crit["SelectionCriteria"]), _callouts(token, s["callouts"], create=False),
+                                                 _sitelinks(token, links) if links else asyncio.sleep(0, [None]))
+    callouts = set(callouts)
     want = sorted((g["name"], a["title"], a["text"], (g.get("url") or s["url"]).rstrip("/")) for g in s["groups"] for a in variants(g))
     if sorted((names.get(a["AdGroupId"], ""), *_pair(a)) for a in found) != want:
         out.append("объявления")
     if any((a.get("State") == "SUSPENDED") != ((names.get(a["AdGroupId"], ""), *_pair(a)[:2]) in _off(s)) for a in found):
         out.append("отключённые объявления")
-    callouts = set(await _callouts(token, s["callouts"], create=False))
     if len(callouts) != len(set(s["callouts"])) or any(
             {x["AdExtensionId"] for x in a["ResponsiveAd"].get("AdExtensions") or []} != callouts for a in found):
         out.append("уточнения")
-    links = s.get("sitelinks") or []
-    sets = await _sitelinks(token, links) if links else [None]
     if any(a["ResponsiveAd"].get("SitelinkSetId") not in sets for a in found):
         out.append("быстрые ссылки")
     if "image_hashes" in s or any("image_hashes" in g for g in s["groups"]):

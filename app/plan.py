@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -194,7 +194,7 @@ async def show(request: Request, plan_id: str):
                   stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
-                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, geo_url=await _geo_url(b, d),
+                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, geo_lazy=_geo_lazy(d),
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
@@ -267,9 +267,23 @@ async def geo_session_status(request: Request):
                          "valid": await direct_session.session_valid(enc)})
 
 
+def _geo_lazy(d: Draft | None) -> bool:
+    """Показывать ли место под кнопку «регион на карте»: сама кнопка приходит отдельно, ей нужен ответ Директа."""
+    return bool(remote.enabled() and d and d.state == "saved" and d.campaign_id)
+
+
+@router.get("/plan/{plan_id}/geo")
+async def geo_button(request: Request, plan_id: str):
+    found = _find(request, plan_id)
+    if not found:
+        return Response(status_code=404)
+    d = _draft(found[0].id)
+    return render(request, "_geo_button.html", p=found[0], d=d, geo_url=await _geo_url(found[1], d))
+
+
 async def _geo_url(b: Business, d: Draft | None) -> str | None:
     """Ссылка на прототип «регион на карте» для этой кампании (по флагу REMOTE_BROWSER). Группы берём из API Директа."""
-    if not (settings.remote_browser and settings.remote_browser_key and d and d.state == "saved" and d.campaign_id):
+    if not _geo_lazy(d):
         return None
     acc = _account(b)
     if not acc:
@@ -395,8 +409,9 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
         except UserError as e:
             return error_page(request, "Черновик не сохранён", str(e))
         plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days, "name": p.name}
-        pics = [i for i in images.of_plan(p.id) if i.chosen and i.state == "ready"]
-        if any(i.state == "running" for i in images.of_plan(p.id)):
+        have = images.of_plan(p.id)
+        pics = [i for i in have if i.chosen and i.state == "ready"]
+        if any(i.state == "running" for i in have):
             return error_page(request, "Картинки ещё рисуются", "Дождитесь картинок или сохраните черновик, когда они будут готовы.")
         spec = direct.spec(plan, b.url, b.keywords, secrets.token_hex(3), counter,
                            networks=(form.get("networks") or ["yes"])[0] != "no")

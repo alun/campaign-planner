@@ -1,48 +1,21 @@
 {% extends "base.html" %}
 {% block content %}
 {% set tab = "campaign" %}{% include "_campaign_head.html" %}
+{% set part = "/plan/%s/campaign/part/"|format(p.public_id) %}
 <p class="muted">Кампания № {{ d.campaign_id }} в <a href="https://direct.yandex.ru/dna/grid/campaigns/?cids={{ d.campaign_id }}" target="_blank" rel="noopener">Директе</a></p>
-{% if problem %}<div class="card"><p class="warn">{{ problem }}</p><p class="muted">Состояние неизвестно. Обновите страницу.</p></div>{% else %}
 <div class="card">
-  <h2>{{ label }}</h2>
-  {% if c.StatusClarification %}<p>{{ c.StatusClarification }}</p>{% endif %}
-  {% if risk %}<p class="warn">Запуск вы не подтверждали, а паузы в Директе нет: после модерации показы могут начаться. Нажмите «Поставить на паузу».</p>{% endif %}
-  {% if wrong %}<p class="warn">В кабинете отличается от вашего плана: {{ wrong|join("; ") }}. Модерация и запуск закрыты, пока это не исправлено.</p>
-  {% else %}<p class="ok">✓ Всё совпадает с утверждённым планом.</p>{% endif %}
-  {% if guard.stale %}<p class="warn">Автопауза {{ "не проверяла кампанию с " ~ guard.at.strftime("%d.%m %H:%M") ~ " UTC" if guard.at else "ещё не проверяла кампанию" }}. {% if c.State == "ON" %}Следите за расходом в Директе сами или поставьте на паузу.{% endif %}</p>
-  {% else %}<p class="muted">Автопауза проверила кампанию {{ guard.at.strftime("%d.%m %H:%M") }} UTC.</p>{% endif %}
-  {% if guard.error %}<p class="warn">Последняя проверка автопаузы не удалась: {{ guard.error }}</p>{% endif %}
+  <div data-part="{{ part }}status?load={{ load }}" aria-busy="true"><h2>Кампания</h2><p class="loading">Читаем состояние в Директе…</p></div>
+  <div data-part="{{ part }}check?load={{ load }}" aria-busy="true"><p class="loading">Сверяем кабинет с утверждённым планом…</p></div>
   <p>Утверждено: {{ approved|money }} ₽. Лимит в Директе: {{ d.spec.limit|money }} ₽. Показы с {{ d.spec.start|day }} по {{ d.spec.end|day }}.</p>
   {% include "_geo_map.html" %}
 </div>
 <div class="card">
   <h2>Объявления</h2>
-  <table><tr><th>Объявление</th><th>Статус</th><th>Пояснение Директа</th></tr>
-  {% for a in ads %}<tr><td>{{ a.title }}</td><td>{{ a.label }}</td><td>{{ a.why or "" }}</td></tr>{% endfor %}</table>
+  <div data-part="{{ part }}ads?load={{ load }}" aria-busy="true"><p class="loading">Загружаем статусы объявлений…</p></div>
 </div>
-{% endif %}
 <div class="card">
   <h2>Действия</h2>
-  {% if c and c.Status == "DRAFT" or ads and ads|selectattr("label", "equalto", "Черновик")|list %}
-  <h3>Модерация</h3>
-  {% if unmarked %}<p class="warn">Не заполнены данные рекламодателя для маркировки. <a href="/account">Заполнить в настройках</a></p>{% endif %}
-  <p>Директ проверит объявления. Сразу после отправки сервис поставит кампанию на паузу: <b>показы начнутся только после отдельного запуска</b>.</p>
-  {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/moderate">
-    <label class="check"><input type="checkbox" name="sure" value="yes"> Отправить объявления на модерацию</label>
-    <button class="btn btn-ya-plain" type="submit">Отправить на модерацию</button></form>
-  {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
-  {% endif %}
-  {% if c and c.Status == "ACCEPTED" and c.State != "ON" %}
-  <h3>Запуск</h3>
-  <p>После запуска деньги в кабинете начнут тратиться, до {{ approved|money }} ₽ с НДС.</p>
-  {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/launch">
-    <label class="check"><input type="checkbox" name="sure" value="yes"> Запустить показы и тратить бюджет</label>
-    <button class="btn btn-ya-plain" type="submit">Запустить</button></form>
-  {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
-  {% endif %}
-  {% if not c or c.Status != "DRAFT" %}
-  <form method="post" action="/plan/{{ p.public_id }}/campaign/pause"><button class="btn btn-secondary" type="submit">Поставить на паузу</button></form>
-  {% endif %}
+  <div data-part="{{ part }}actions?load={{ load }}" aria-busy="true"><p class="loading">Проверяем, что можно сделать сейчас…</p></div>
   <details><summary>Снизить бюджет</summary>
   <form method="post" action="/plan/{{ p.public_id }}/campaign/limit">
     <label>Новая сумма с НДС, меньше {{ approved|money }} ₽<input name="budget" inputmode="numeric"></label>
