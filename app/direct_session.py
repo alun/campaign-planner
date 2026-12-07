@@ -47,17 +47,11 @@ async def session_valid(session_enc: str | None) -> bool:
     поэтому проверяем именно API, а не страницу)."""
     if not session_enc:
         return False
-    try:
-        cookies, csrf, login = _session_parts(session_enc)
-    except Exception:
-        return False
     body = {"operationName": "ping", "variables": {}, "query": "query ping{reqId:getReqId}"}
-    url = f"{_BASE}?operationName=ping&ulogin={login}"
     try:
-        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
-            cookies, csrf = await _fresh_csrf(c, cookies, csrf, login)
-            r = await c.post(url, headers=_headers(csrf, "ping", "query"), cookies=cookies, content=json.dumps(body))
-    except httpx.HTTPError:
+        async with Grid(session_enc, timeout=15) as grid:
+            r = await grid.post("ping", "query", body)
+    except (httpx.HTTPError, FastPathUnavailable, ValueError):
         return False
     if r.status_code != 200:
         return False
@@ -78,22 +72,60 @@ def _session_parts(session_enc: str) -> tuple[dict, str, str]:
     return cookies, csrf, login
 
 
-async def _fresh_csrf(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str) -> tuple[dict, str]:
-    """Свежий CSRF-токен Директа. `_direct_csrf_token` в сохранённой сессии — кука на время сессии браузера, и через
-    какое-то время API отвечает 403 «Invalid CSRF token», хотя вход жив (проверено 2026-12-07). Страница кампаний
-    у залогиненного отдаёт 200 и новый токен в Set-Cookie; если не отдала — остаётся прежний."""
-    try:
-        r = await client.get(f"https://direct.yandex.ru/dna/grid/campaigns/?ulogin={login}", cookies=cookies,
-                             follow_redirects=False, timeout=15)
-        new = r.cookies.get("_direct_csrf_token")
-    except httpx.HTTPError:
-        new = None
-    return ({**cookies, "_direct_csrf_token": new}, new) if new else (cookies, csrf)
+class Grid:
+    """Единственный вход во внутренний API Директа (web-api/grid). Все запросы — только через него.
 
+    `_direct_csrf_token` в сохранённой сессии — кука на время сессии браузера: через какое-то время API отвечает
+    403 «Invalid CSRF token», хотя вход жив (проверено 2026-12-07). Поэтому при открытии берём свежий токен со страницы
+    кампаний (у залогиненного она отдаёт 200 и токен в Set-Cookie), а на 403 обновляем ещё раз и повторяем запрос.
 
-def _headers(csrf: str, op: str, op_type: str) -> dict:
-    return {"content-type": "application/json", "x-csrf-token": csrf, "x-operation-name": op,
-            "x-operation-transport": "graphql", "x-direct-api": "1", "x-operation-type": op_type}
+        async with Grid(session_enc) as grid:
+            data = await grid.query("GroupsForEdit", "query", body)
+    """
+
+    def __init__(self, session_enc: str, timeout: float = 30):
+        self.cookies, self.csrf, self.login = _session_parts(session_enc)
+        self._client = httpx.AsyncClient(timeout=timeout, follow_redirects=False)
+
+    async def __aenter__(self) -> "Grid":
+        await self._refresh()
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self._client.aclose()
+
+    async def _refresh(self) -> None:
+        try:
+            r = await self._client.get(f"https://direct.yandex.ru/dna/grid/campaigns/?ulogin={self.login}",
+                                       cookies=self.cookies, timeout=15)
+            new = r.cookies.get("_direct_csrf_token")
+        except httpx.HTTPError:
+            new = None
+        if new:  # не отдала — остаётся прежний
+            self.cookies, self.csrf = {**self.cookies, "_direct_csrf_token": new}, new
+
+    async def _send(self, op: str, op_type: str, body: dict) -> httpx.Response:
+        headers = {"content-type": "application/json", "x-csrf-token": self.csrf, "x-operation-name": op,
+                   "x-operation-transport": "graphql", "x-direct-api": "1", "x-operation-type": op_type}
+        return await self._client.post(f"{_BASE}?operationName={op}&ulogin={self.login}", headers=headers,
+                                       cookies=self.cookies, content=json.dumps(body))
+
+    async def post(self, op: str, op_type: str, body: dict) -> httpx.Response:
+        """Сырой ответ (статус смотрит вызывающий). На 403 — новый токен и один повтор."""
+        r = await self._send(op, op_type, body)
+        if r.status_code == 403:
+            await self._refresh()
+            r = await self._send(op, op_type, body)
+        return r
+
+    async def query(self, op: str, op_type: str, body: dict) -> dict:
+        """JSON ответа; ошибка HTTP или GraphQL — исключение."""
+        r = await self.post(op, op_type, body)
+        r.raise_for_status()
+        data = r.json()
+        if data.get("errors"):
+            raise FastPathUnavailable(f"{op} вернул ошибки: {data['errors']}")
+        return data
 
 
 def _phrase(k: dict) -> str:
@@ -150,29 +182,21 @@ def _segments(segments: list[dict]) -> list[dict]:
     } for s in segments]
 
 
-async def _gfe(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str,
-               campaign_id: str, group_ids: list[str]) -> dict:
+async def _gfe(grid: Grid, campaign_id: str, group_ids: list[str]) -> dict:
     """Внутренний GroupsForEdit: группы кампании со всеми полями, как их видит форма редактирования."""
     body = json.loads(json.dumps(_GFE))
     for k in ("adGroupsInput", "adGroupAccessInput", "interestsInput", "retargetingsInput", "showConditionsInput"):
         body["variables"][k]["filter"]["adGroupIdIn"] = group_ids
         body["variables"][k]["filter"]["campaignIdIn"] = [campaign_id]
-    body["variables"]["login"] = login
-    url = f"{_BASE}?operationName=GroupsForEdit&ulogin={login}"
-    r = await client.post(url, headers=_headers(csrf, "GroupsForEdit", "query"), cookies=cookies, content=json.dumps(body))
-    r.raise_for_status()
-    data = r.json()
-    if data.get("errors"):
-        raise FastPathUnavailable(f"чтение вернуло ошибки: {data['errors']}")
+    body["variables"]["login"] = grid.login
+    data = await grid.query("GroupsForEdit", "query", body)
     return (data.get("data") or {}).get("client") or {}
 
 
 async def read_geo(session_enc: str, campaign_id: str, group_ids: list[str]) -> list[dict]:
-    """Текущие точки «регион на карте» по группам — для карты. Со свежим CSRF: с токеном из сессии Директ отвечает 403."""
-    cookies, csrf, login = _session_parts(session_enc)
-    async with httpx.AsyncClient(timeout=30) as client:
-        cookies, csrf = await _fresh_csrf(client, cookies, csrf, login)
-        data = await _gfe(client, cookies, csrf, login, campaign_id, group_ids)
+    """Текущие точки «регион на карте» по группам — для карты."""
+    async with Grid(session_enc) as grid:
+        data = await _gfe(grid, campaign_id, group_ids)
     out = []
     for g in ((data.get("adGroups") or {}).get("rowset")) or []:
         segs = []
@@ -184,9 +208,8 @@ async def read_geo(session_enc: str, campaign_id: str, group_ids: list[str]) -> 
     return out
 
 
-async def _read_groups(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str,
-                       campaign_id: str, group_ids: list[str]) -> tuple[list[dict], dict[str, list[dict]]]:
-    client_data = await _gfe(client, cookies, csrf, login, campaign_id, group_ids)
+async def _read_groups(grid: Grid, campaign_id: str, group_ids: list[str]) -> tuple[list[dict], dict[str, list[dict]]]:
+    client_data = await _gfe(grid, campaign_id, group_ids)
     groups = ((client_data.get("adGroups") or {}).get("rowset")) or []
     # Непустые ретаргетинги нельзя безопасно собрать (структура не сверена) → фолбэк
     for name in ("retargetings", "searchRetargetings"):
@@ -207,13 +230,11 @@ async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], se
     clearing = not segments
     if clearing and not restore_region_ids:
         raise RuntimeError("убрать регион на карте нельзя без регионов показа для возврата")
-    cookies, csrf, login = _session_parts(session_enc)
     # Директ требует hyperlocalGeoSegments = null (не пустой список) при очистке, иначе ошибка NonEmptyList.
     segs = None if clearing else _segments(segments)
     region_ids = [int(x) for x in restore_region_ids] if clearing else None
-    async with httpx.AsyncClient(timeout=60) as client:
-        cookies, csrf = await _fresh_csrf(client, cookies, csrf, login)
-        groups, kw_by_group = await _read_groups(client, cookies, csrf, login, campaign_id, group_ids)
+    async with Grid(session_enc, timeout=60) as grid:
+        groups, kw_by_group = await _read_groups(grid, campaign_id, group_ids)
         if not groups:
             raise FastPathUnavailable("группы не прочитались")
         found = {str(g["id"]) for g in groups}
@@ -223,13 +244,7 @@ async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], se
         inputs = [_build_input(g, kw_by_group.get(str(g["id"]), []), segs, region_ids) for g in groups]
         body = {"operationName": "UpdateUnifiedAdGroups",
                 "variables": {"unifiedUpdateInput": inputs}, "query": _UPDATE_QUERY}
-        url = f"{_BASE}?operationName=UpdateUnifiedAdGroups&ulogin={login}"
-        r = await client.post(url, headers=_headers(csrf, "UpdateUnifiedAdGroups", "mutation"),
-                              cookies=cookies, content=json.dumps(body))
-        r.raise_for_status()
-        res = r.json()
-    if res.get("errors"):
-        raise RuntimeError(f"мутация вернула ошибки: {res['errors']}")
+        res = await grid.query("UpdateUnifiedAdGroups", "mutation", body)
     upd = ((res.get("data") or {}).get("updateUnifiedAdGroups")) or {}
     vr = upd.get("validationResult") or {}
     if vr.get("errors"):

@@ -51,3 +51,22 @@ def test_read_geo_with_stale_csrf(monkeypatch):
     assert asyncio.run(direct_session.read_geo(_enc("stale"), "1", ["5", "6"])) == [
         {"group": "5", "segments": [{"name": "Ломоносов", "radius_m": 3000, "lat": 59.9, "lon": 29.77}]},
         {"group": "6", "segments": []}]
+
+
+def test_grid_retries_once_on_403(monkeypatch):
+    """Токен протух между открытием и запросом: Grid сам берёт новый и повторяет — вызывающему думать не надо."""
+    gets = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET":
+            gets.append(1)
+            return httpx.Response(200) if len(gets) == 1 else \
+                httpx.Response(200, headers={"set-cookie": "_direct_csrf_token=fresh; Path=/"})
+        if req.headers["x-csrf-token"] != "fresh":
+            return httpx.Response(403, text="Invalid CSRF token")
+        return httpx.Response(200, json={"data": {"reqId": "1"}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(direct_session.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handle), **kw))
+    assert asyncio.run(direct_session.session_valid(_enc("stale")))
+    assert len(gets) == 2
