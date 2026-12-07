@@ -91,3 +91,17 @@ def test_connect_and_notify(bot, monkeypatch):
         with get_session() as s:
             assert not s.query(TelegramLink).filter_by(user_id=u.id).count()
         assert len(bot["sent"]) == n
+
+
+def test_prefix_marks_environment(bot, monkeypatch):
+    """Один бот на prod и qa: сообщения тестовой среды помечены."""
+    with get_session() as s:
+        u = User(yandex_id="tgp", login="tgp")
+        s.add(u)
+        s.flush()
+        s.add(TelegramLink(user_id=u.id, chat_id=77, name="x"))
+        s.commit()
+    monkeypatch.setattr(telegram, "settings", dataclasses.replace(telegram.settings, telegram_prefix="[QA] "))
+    import asyncio
+    asyncio.run(telegram.send(u.id, "Кампания № 1."))
+    assert bot["sent"] == [(77, "[QA] Кампания № 1.")]

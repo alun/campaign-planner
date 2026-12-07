@@ -71,7 +71,7 @@ async def send(user_id: int, text: str) -> None:
     found = link(user_id) if settings.telegram_bot_token else None
     if found:
         try:
-            await call("sendMessage", chat_id=found.chat_id, text=text[:4000])
+            await call("sendMessage", chat_id=found.chat_id, text=(settings.telegram_prefix + text)[:4000])
         except UserError:
             pass
 

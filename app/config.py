@@ -39,6 +39,8 @@ class Settings:
     site_proxy: str | None = None
     resume: bool = True
     telegram_bot_token: str | None = None
+    # Метка в начале сообщений бота: один бот на prod и qa, сообщения тестовой среды так видно сразу
+    telegram_prefix: str = ""
     # Раннер очереди в веб-процессе. В Kubernetes выключен: задачи берёт отдельный под-воркер (python -m app.worker)
     jobs_in_web: bool = True
 
@@ -68,6 +70,7 @@ def load() -> Settings:
         site_proxy=os.environ.get("SITE_PROXY") or None,
         resume=os.environ.get("RESUME_ON_START", "1") != "0",
         telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
+        telegram_prefix=os.environ.get("TELEGRAM_PREFIX") or "",
         jobs_in_web=os.environ.get("JOBS_IN_WEB", "1") != "0",
     )
 
