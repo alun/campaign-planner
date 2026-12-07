@@ -66,6 +66,7 @@ const campaignId = params.get('campaign') || '717055184';
 const groupIds = (params.get('groups') || '5836415059,5836415099,5836415607,5836415611,5836415619').split(',').filter(Boolean);
 let lat = parseFloat(params.get('lat')) || 59.9339762;   // Невский проспект по умолчанию
 let lon = parseFloat(params.get('lon')) || 30.3284017;
+const known = params.has('lat');  // приложение передало последнюю записанную сервисом точку
 // Придёт ли итог в Telegram (передаёт приложение): on — подключён, off — можно подключить, иначе бота нет
 bgText();
 function bgText() {
@@ -79,6 +80,7 @@ const q = id => document.getElementById(id);
 const map = L.map('map').setView([lat, lon], 12);
 map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');  // без флага из подписи по умолчанию
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '© OpenStreetMap'}).addTo(map);
+if (params.get('r')) q('radius').value = Math.min(10, Math.max(0.5, Math.round(+params.get('r') / 500) / 2));
 const marker = L.marker([lat, lon], {draggable: true}).addTo(map);
 let circle = L.circle([lat, lon], {radius: 3000, color: '#3b6ef5', fillOpacity: 0.1}).addTo(map);
 
@@ -95,12 +97,18 @@ marker.on('move', redraw);
 q('radius').addEventListener('input', redraw);
 redraw();
 
+// Директ не прочитался: не выдаём точку по умолчанию за текущую настройку
+function unread() {
+  q('current').innerHTML = '<span class="warn">Не удалось прочитать текущую настройку из Директа.</span>'
+    + (known ? ' На карте — точка, которую сервис записал последней.' : ' Обновите страницу.');
+  ready();
+}
 async function loadCurrent() {
   try {
     const r = await fetch('/poc/geo/current?key=' + encodeURIComponent(key)
       + '&campaign=' + encodeURIComponent(campaignId) + '&groups=' + encodeURIComponent(groupIds.join(',')));
     const d = await r.json();
-    if (!d.groups) { q('current').textContent = ''; ready(); return; }
+    if (!d.groups) { unread(); return; }
     const withPoint = d.groups.filter(g => g.segments && g.segments.length);
     if (!withPoint.length) { q('current').textContent = 'Сейчас точка на карте не задана ни в одной группе.'; ready(); return; }
     const s = withPoint[0].segments[0];
@@ -111,7 +119,7 @@ async function loadCurrent() {
       q('radius').value = Math.min(10, Math.max(0.5, Math.round(s.radius_m / 500) / 2));
     }
     ready();
-  } catch { q('current').textContent = ''; ready(); }
+  } catch { unread(); }
 }
 loadCurrent();
 

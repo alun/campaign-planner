@@ -296,7 +296,11 @@ async def _geo_url(b: Business, d: Draft | None) -> str | None:
         groups = await direct.items(decrypt(acc.access_token_enc), "adgroups", "AdGroups",
                                     {"SelectionCriteria": {"CampaignIds": [d.campaign_id]}, "FieldNames": ["Id"]})
         gids = ",".join(str(g["Id"]) for g in groups)
-        return f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}&groups={gids}"
+        url = f"/poc/geo?key={settings.remote_browser_key}&campaign={d.campaign_id}&groups={gids}"
+        seg = ((d.geo or {}).get("segments") or [None])[0]
+        if seg:  # последняя записанная сервисом точка: карта откроется на ней, даже если Директ не прочитается
+            url += f"&lat={seg['lat']}&lon={seg['lon']}&r={seg['radius_m']}"
+        return url
     except Exception:
         log.warning("не удалось получить группы для регион-на-карте")
         return None
