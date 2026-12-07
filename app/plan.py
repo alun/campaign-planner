@@ -224,7 +224,7 @@ async def _enqueue_geo(request: Request, segments: list) -> JSONResponse:
     groups = await direct.items(token, "adgroups", "AdGroups",
                                 {"SelectionCriteria": {"CampaignIds": [int(campaign_id)]}, "FieldNames": ["Id"]})
     group_ids = [str(g["Id"]) for g in groups]
-    job_id = jobs.enqueue("geo_apply", {"account_id": acc_id, "draft_id": did, "campaign_id": str(campaign_id),
+    job_id = jobs.enqueue("geo_apply", {"user_id": user.id, "account_id": acc_id, "draft_id": did, "campaign_id": str(campaign_id),
                                         "group_ids": group_ids, "segments": segments})
     return JSONResponse({"job_id": job_id})
 

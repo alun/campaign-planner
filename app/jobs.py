@@ -1,9 +1,15 @@
-"""Очередь фоновых задач (specs/task-queue.md): переживает рестарт, выполняется раннером в процессе приложения.
+"""Очередь фоновых задач (specs/task-queue.md): переживает рестарт, выполняется отдельным воркером (`python -m app.worker`).
 
 Пока один тип — `geo_apply` (запись «регион на карте» через под-браузер). Браузер остаётся в поде (отдельная память),
 раннер лишь оркестрирует: берёт свежую сессию из БД, пушит поду, зовёт его, пишет applied-гео. Статус — в БД (`jobs`),
 поэтому задача переживает перезапуск: зависшую `running` с истёкшей арендой раннер забирает снова (идемпотентно — повторная
-запись той же точки безопасна). Один раннер (web replicas=1); для нескольких воркеров — `FOR UPDATE SKIP LOCKED`.
+запись той же точки безопасна).
+
+Несколько воркеров безопасны: захват — `FOR UPDATE SKIP LOCKED` (две транзакции не возьмут одну строку), а итог пишется
+только если задача всё ещё наша (номер попытки совпадает) — воркер, у которого истекла аренда и задачу забрал другой, свой
+результат не запишет и уведомление не пошлёт. При остановке (SIGTERM, деплой) текущая задача сразу возвращается в очередь,
+не дожидаясь конца аренды. Без отдельного воркера (локально, docker compose) раннер запускается в веб-процессе
+(`JOBS_IN_WEB`, по умолчанию включено).
 """
 
 import asyncio
@@ -13,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from sqlalchemy import and_, or_, select
 
-from app import direct, direct_session, remote
+from app import direct, direct_session, remote, telegram
 from app.config import settings
 from app.crypto import decrypt
 from app.db import AdAccount, Draft, Job, get_session
@@ -52,6 +58,7 @@ def _claim() -> dict | None:
             select(Job).where(or_(Job.status == "queued",
                                   and_(Job.status == "running", Job.lease_until < now)))
             .order_by(Job.created_at).limit(1)
+            .with_for_update(skip_locked=True)  # параллельный воркер эту строку пропустит, а не возьмёт второй раз
         ).first()
         if not job:
             return None
@@ -62,33 +69,45 @@ def _claim() -> dict | None:
         return {"id": job.id, "type": job.type, "params": job.params, "attempts": job.attempts}
 
 
-def _finish(job_id: int, status_: str, result: dict | None = None, error: str | None = None) -> None:
+def _mine(s, job_id: int, attempt: int) -> Job | None:
+    """Задача, если она всё ещё за этой попыткой: иначе аренда истекла и её забрал другой воркер."""
+    job = s.get(Job, job_id, with_for_update=True)
+    return job if job and job.status == "running" and job.attempts == attempt else None
+
+
+def _finish(job_id: int, attempt: int, status_: str, result: dict | None = None, error: str | None = None) -> bool:
+    """Записать итог. False — задача уже не наша (итог запишет тот, кто её забрал)."""
     with get_session() as s:
-        job = s.get(Job, job_id)
+        job = _mine(s, job_id, attempt)
         if not job:
-            return
+            return False
         job.status = status_
         job.result = result
         job.error = error
         job.lease_until = None
         s.commit()
+        return True
 
 
-def _requeue(job_id: int) -> None:
+def _requeue(job_id: int, attempt: int, refund: bool = False) -> None:
+    """Вернуть в очередь. `refund` — попытка не по вине задачи (воркер останавливают), её не считаем."""
     with get_session() as s:
-        job = s.get(Job, job_id)
+        job = _mine(s, job_id, attempt)
         if job:
             job.status = "queued"
             job.lease_until = None
+            if refund:
+                job.attempts -= 1
             s.commit()
 
 
 def _progress(job_id: int, text: str) -> None:
-    """Промежуточный статус для интерфейса (одно окно статуса на фичу). Итог перезапишет result в _finish."""
+    """Промежуточный статус для интерфейса (одно окно статуса на фичу) и продление аренды: воркер жив, задача идёт."""
     with get_session() as s:
         job = s.get(Job, job_id)
         if job and job.status == "running":
             job.result = {"progress": text}
+            job.lease_until = _now() + LEASE
             s.commit()
 
 
@@ -155,25 +174,53 @@ async def _geo_apply(p: dict, job_id: int) -> dict:
     return {"groups": len(p["group_ids"]), "region_ids": region_ids, "method": method, "cleared": clearing}
 
 
+def _geo_text(p: dict, result: dict | None, error: str | None) -> str:
+    what = "Убрать регион на карте" if not p.get("segments") else "Сохранить регион на карте"
+    if error:
+        return f"Кампания № {p['campaign_id']}. {what} не удалось: {error}"
+    done = "Регион на карте убран" if result.get("cleared") else "Регион на карте сохранён"
+    return f"Кампания № {p['campaign_id']}. {done} во всех группах ({result['groups']})."
+
+
 HANDLERS = {"geo_apply": _geo_apply}
+TEXTS = {"geo_apply": _geo_text}  # сообщение в Telegram по итогу (specs/task-queue.md, Т-4)
+
+
+async def _notify(job: dict, result: dict | None = None, error: str | None = None) -> None:
+    """Сообщить владельцу итог задачи, если Telegram подключён. Сбой отправки задачу не портит."""
+    user_id, text = job["params"].get("user_id"), TEXTS.get(job["type"])
+    if not user_id or not text:
+        return
+    try:
+        await telegram.send(user_id, text(job["params"], result, error))
+    except Exception:
+        log.exception("уведомление о задаче #%s не отправлено", job["id"])
 
 
 async def _run(job: dict) -> None:
     try:
         result = await HANDLERS[job["type"]](job["params"], job["id"])
-        _finish(job["id"], "done", result=result)
-        log.info("задача %s #%s готова", job["type"], job["id"])
+    except asyncio.CancelledError:
+        log.info("воркер останавливается — задача %s #%s возвращена в очередь", job["type"], job["id"])
+        _requeue(job["id"], job["attempts"], refund=True)
+        raise
     except Exception as e:
         if job["attempts"] < MAX_ATTEMPTS:
             log.warning("задача %s #%s не удалась (попытка %d), вернём в очередь: %s",
                         job["type"], job["id"], job["attempts"], e)
-            _requeue(job["id"])
-        else:
-            log.exception("задача %s #%s провалена окончательно", job["type"], job["id"])
-            _finish(job["id"], "failed", error=str(e))
+            _requeue(job["id"], job["attempts"])
+        elif _finish(job["id"], job["attempts"], "failed", error=str(e)):
+            log.error("задача %s #%s провалена окончательно: %s", job["type"], job["id"], e)
+            await _notify(job, error=str(e))
+        return
+    if _finish(job["id"], job["attempts"], "done", result=result):
+        log.info("задача %s #%s готова", job["type"], job["id"])
+        await _notify(job, result=result)
+    else:
+        log.warning("задача %s #%s выполнена, но её уже забрал другой воркер — итог не пишу", job["type"], job["id"])
 
 
-async def _loop() -> None:
+async def loop() -> None:
     log.info("раннер задач запущен")
     while True:
         try:
@@ -188,4 +235,4 @@ async def _loop() -> None:
 
 
 def start() -> None:
-    asyncio.create_task(_loop())
+    asyncio.create_task(loop())

@@ -25,7 +25,9 @@ docker compose up --build -d
 - PostgreSQL 17 с постоянным томом; адрес — в `DATABASE_URL`;
 - веб-приложение: Deployment из образа, переменные из `.env` (секретом), порт 8000, проверка готовности `GET /healthz`,
   перед ним Ingress с HTTPS. Миграции применяются при старте, поэтому реплика одна;
-- автопауза: CronJob раз в час (`7 * * * *`) из того же образа, команда `.venv/bin/python -m app.guard`, те же переменные.
+- автопауза: CronJob раз в час (`7 * * * *`) из того же образа, команда `.venv/bin/python -m app.guard`, те же переменные;
+- воркер очереди задач (нужен для удалённого браузера, `docs/task-queue.md`): Deployment из того же образа, команда
+  `.venv/bin/python -m app.worker`, те же переменные; у веб-приложения тогда `JOBS_IN_WEB=0`.
 
 Манифесты под конкретный кластер (реестр образов, тома, домен, выпуск сертификата) готовятся при установке.
 
@@ -42,7 +44,7 @@ uv run --env-file .env uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-h
 
 ## Обновление
 - Docker: `git pull && docker compose up --build -d`.
-- Kubernetes: собрать новый образ и обновить его в Deployment и CronJob.
+- Kubernetes: собрать новый образ и обновить его в Deployment (веб, воркер) и CronJob.
 
 Миграции (Alembic, `app/migrations/`) применяются при старте приложения. Перед обновлением сделайте резервную копию базы.
 

@@ -39,6 +39,8 @@ class Settings:
     site_proxy: str | None = None
     resume: bool = True
     telegram_bot_token: str | None = None
+    # Раннер очереди в веб-процессе. В Kubernetes выключен: задачи берёт отдельный под-воркер (python -m app.worker)
+    jobs_in_web: bool = True
 
 
 def load() -> Settings:
@@ -66,6 +68,7 @@ def load() -> Settings:
         site_proxy=os.environ.get("SITE_PROXY") or None,
         resume=os.environ.get("RESUME_ON_START", "1") != "0",
         telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
+        jobs_in_web=os.environ.get("JOBS_IN_WEB", "1") != "0",
     )
 
 

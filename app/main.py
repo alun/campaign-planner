@@ -46,8 +46,8 @@ async def _startup() -> None:
         business.recover()
         plan.recover()
         images.recover()
-    if remote.enabled():
-        jobs.start()  # раннер очереди (запись «регион на карте» и т.п.)
+    if remote.enabled() and settings.jobs_in_web:
+        jobs.start()  # раннер очереди в веб-процессе; в Kubernetes вместо него под-воркер (app/worker.py)
 
 
 @app.get("/healthz")
