@@ -194,7 +194,7 @@ async def show(request: Request, plan_id: str):
                   stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
-                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, geo_lazy=_geo_lazy(d),
+                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN,
                   warnings=topics.warnings(b.profile or {}), limit=direct.limit(p.budget), running=p.state == "running")
 
 
