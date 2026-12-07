@@ -55,6 +55,7 @@ async def session_valid(session_enc: str | None) -> bool:
     url = f"{_BASE}?operationName=ping&ulogin={login}"
     try:
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as c:
+            cookies, csrf = await _fresh_csrf(c, cookies, csrf, login)
             r = await c.post(url, headers=_headers(csrf, "ping", "query"), cookies=cookies, content=json.dumps(body))
     except httpx.HTTPError:
         return False
@@ -75,6 +76,19 @@ def _session_parts(session_enc: str) -> tuple[dict, str, str]:
     if not csrf or not login:
         raise FastPathUnavailable("в сессии нет csrf/логина")
     return cookies, csrf, login
+
+
+async def _fresh_csrf(client: httpx.AsyncClient, cookies: dict, csrf: str, login: str) -> tuple[dict, str]:
+    """Свежий CSRF-токен Директа. `_direct_csrf_token` в сохранённой сессии — кука на время сессии браузера, и через
+    какое-то время API отвечает 403 «Invalid CSRF token», хотя вход жив (проверено 2026-12-07). Страница кампаний
+    у залогиненного отдаёт 200 и новый токен в Set-Cookie; если не отдала — остаётся прежний."""
+    try:
+        r = await client.get(f"https://direct.yandex.ru/dna/grid/campaigns/?ulogin={login}", cookies=cookies,
+                             follow_redirects=False, timeout=15)
+        new = r.cookies.get("_direct_csrf_token")
+    except httpx.HTTPError:
+        new = None
+    return ({**cookies, "_direct_csrf_token": new}, new) if new else (cookies, csrf)
 
 
 def _headers(csrf: str, op: str, op_type: str) -> dict:
@@ -175,6 +189,7 @@ async def write_geo(session_enc: str, campaign_id: str, group_ids: list[str], se
     segs = None if clearing else _segments(segments)
     region_ids = [int(x) for x in restore_region_ids] if clearing else None
     async with httpx.AsyncClient(timeout=60) as client:
+        cookies, csrf = await _fresh_csrf(client, cookies, csrf, login)
         groups, kw_by_group = await _read_groups(client, cookies, csrf, login, campaign_id, group_ids)
         if not groups:
             raise FastPathUnavailable("группы не прочитались")
