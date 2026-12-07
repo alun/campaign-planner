@@ -17,7 +17,14 @@
   p.sub { margin: 0 0 16px; color: #666; font-size: 14px; }
   .row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   input[type=text] { flex: 1; min-width: 180px; padding: 10px 12px; border: 1px solid #ddd; border-radius: 10px; font: inherit; }
-  #map { height: 380px; border-radius: 12px; margin-bottom: 12px; z-index: 0; }
+  .mapbox { position: relative; margin-bottom: 12px; }
+  #map { height: 380px; border-radius: 12px; z-index: 0; }
+  /* пока не пришла текущая точка из Директа — закрываем карту, чтобы не мелькала точка по умолчанию */
+  #mapwait { position: absolute; inset: 0; z-index: 1; border-radius: 12px; background: #eef0f3;
+             display: flex; align-items: center; justify-content: center; color: #666; font-size: 14px; }
+  #mapwait[hidden] { display: none; }
+  #mapwait::before { content: ""; width: 18px; height: 18px; margin-right: 10px; border-radius: 50%;
+             border: 2px solid #ccc; border-top-color: #666; animation: spin .8s linear infinite; }
   .radius { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   .radius input[type=range] { flex: 1; }
   .radius b { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -39,13 +46,13 @@
     <input type="text" id="addr" placeholder="Адрес или город — например, Санкт-Петербург, Невский проспект">
     <button class="ghost" id="find">Найти</button>
   </div>
-  <div id="map"></div>
+  <div class="mapbox"><div id="map"></div><div id="mapwait">Загружаем карту…</div></div>
   <div class="radius">
     <span>Радиус</span>
     <input type="range" id="radius" min="0.5" max="10" step="0.5" value="3">
     <b id="radlabel">3 км</b>
   </div>
-  <button class="primary" id="apply">Применить ко всем группам</button>
+  <button class="primary" id="apply" disabled>Применить ко всем группам</button>
   <div id="msg"></div>
   <p id="bg" class="muted" style="font-size:13px;margin:6px 0 0" hidden></p>
 </div></div>
@@ -76,6 +83,7 @@ let circle = L.circle([lat, lon], {radius: 3000, color: '#3b6ef5', fillOpacity: 
 
 let loaded = false;  // пока не пришло текущее значение из Директа — не показываем дефолтные «3 км» (иначе мигает 3→10)
 function radiusM() { return Math.round(parseFloat(q('radius').value) * 1000); }
+function ready() { loaded = true; q('mapwait').hidden = true; q('apply').disabled = false; map.invalidateSize(); redraw(); }
 function redraw() {
   const p = marker.getLatLng();
   lat = p.lat; lon = p.lng;
@@ -91,9 +99,9 @@ async function loadCurrent() {
     const r = await fetch('/poc/geo/current?key=' + encodeURIComponent(key)
       + '&campaign=' + encodeURIComponent(campaignId) + '&groups=' + encodeURIComponent(groupIds.join(',')));
     const d = await r.json();
-    if (!d.groups) { q('current').textContent = ''; loaded = true; redraw(); return; }
+    if (!d.groups) { q('current').textContent = ''; ready(); return; }
     const withPoint = d.groups.filter(g => g.segments && g.segments.length);
-    if (!withPoint.length) { q('current').textContent = 'Сейчас точка на карте не задана ни в одной группе.'; loaded = true; redraw(); return; }
+    if (!withPoint.length) { q('current').textContent = 'Сейчас точка на карте не задана ни в одной группе.'; ready(); return; }
     const s = withPoint[0].segments[0];
     q('current').innerHTML = 'Сейчас задано: <b>' + (s.name || 'точка') + ' · ' + Math.round(s.radius_m / 1000)
       + ' км</b> — применено к ' + withPoint.length + ' из ' + d.groups.length + ' групп.';
@@ -101,8 +109,8 @@ async function loadCurrent() {
       marker.setLatLng([s.lat, s.lon]); map.setView([s.lat, s.lon], 12);
       q('radius').value = Math.min(10, Math.max(0.5, Math.round(s.radius_m / 500) / 2));
     }
-    loaded = true; redraw();
-  } catch { q('current').textContent = ''; loaded = true; redraw(); }
+    ready();
+  } catch { q('current').textContent = ''; ready(); }
 }
 loadCurrent();
 
