@@ -213,7 +213,16 @@ async def show(request: Request, plan_id: str):
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
                   pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN,
-                  warnings=topics.warnings(b.profile or {}), limit=pf.limit(p.budget), running=p.state == "running")
+                  warnings=topics.warnings(b.profile or {}), limit=pf.limit(p.budget), running=p.state == "running",
+                  about=_last_about(b.id) if p.platform == platforms.VK else "")
+
+
+def _last_about(business_id: int) -> str:
+    """«О рекламодателе» из прошлой кампании VK этого бизнеса: данные продавца не меняются от плана к плану."""
+    with get_session() as s:
+        specs = s.scalars(select(Draft.spec).join(Plan, Plan.id == Draft.plan_id)
+                          .where(Plan.business_id == business_id, Plan.platform == platforms.VK).order_by(Draft.id.desc()))
+        return next((x.get("about") for x in specs if x and x.get("about")), "")
 
 
 async def _enqueue_geo(request: Request, segments: list) -> JSONResponse:

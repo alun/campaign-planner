@@ -23,6 +23,9 @@ NotFound = vk.NotFound
 RESERVE, VAT = direct.RESERVE, direct.VAT  # как в Директе: лимит — 90% утверждённого и без НДС (ВК-15)
 MIN_LIMIT, STEP = 500, 100  # currencies.json, RUB, 08.12.2026: min_budget_limit и budget_limit_step
 TITLE_MAX, TEXT_MAX = 40, 90
+# «О рекламодателе» в объявлении: продавец при дистанционной продаже товаров (закон о рекламе), иначе модерация отклонит.
+# Имя поля прочитано из объявления, заполненного в кабинете VK, 08.12.2026
+ABOUT, ABOUT_MAX = "about_company_115", 115
 # пакет «Сайт», оплата за клик; номер не вписываем: у двух таких пакетов VK уже закрыл создание кампаний
 PACKAGE = "or_tt_crossdevice_site_multiformat_all_cpc_conversions"
 UTM = "utm_source=vk&utm_medium=cpc&utm_campaign={{ad_plan_id}}&utm_content={{banner_id}}"
@@ -96,9 +99,12 @@ async def spec(sudo: str, plan: dict, b, marker: str, form: dict, pics: list) ->
                "url": g["url"], "images": [i.id for i in images.for_group(pics, n)] or [pics[0].id]}
               for n, g in enumerate(s["groups"])]
     city = (b.keywords or {}).get("city") or (b.profile or {}).get("city") or ""
+    about = " ".join(((form.get("about") or [""])[0]).split())
+    if len(about) > ABOUT_MAX:
+        raise UserError(f"«О рекламодателе» — до {ABOUT_MAX} символов, сейчас {len(about)}. Сократите.")
     return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"]), "start": s["start"],
             "end": s["end"], "regions": await _regions(sudo, city), "minus": s["minus"], "utm": UTM,
-            "icon": pics[0].id, "images": [i.id for i in pics], "groups": groups}
+            "icon": pics[0].id, "images": [i.id for i in pics], "groups": groups, "about": about}
 
 
 # --- сохранение
@@ -164,12 +170,13 @@ async def _segment(sudo: str, name: str, phrases: list[str], minus: list[str]) -
         "relations": [{"object_type": "remarketing_search_phrases", "params": {"source_id": source, "type": "positive"}}]}))["id"]
 
 
-def _banners(g: dict, url_id: int, content: dict[int, dict]) -> list[dict]:
+def _banners(g: dict, url_id: int, content: dict[int, dict], about: str = "") -> list[dict]:
     pics = g["images"]
+    extra = {ABOUT: {"text": about}} if about else {}
     return [{"name": f"{n + 1}. {a['title']}"[:255], "urls": {"primary": {"id": url_id}},
              "content": {k: {"id": v} for k, v in {**content["icon"], **content[pics[n % len(pics)]]}.items()},
              "textblocks": {"title_40_vkads": {"text": a["title"]}, "text_90": {"text": a["text"]},
-                            "cta_sites_full": {"text": "visitSite"}}}
+                            "cta_sites_full": {"text": "visitSite"}, **extra}}
             for n, a in enumerate(g["ads"])]
 
 
@@ -215,7 +222,7 @@ async def save(sudo: str, s: dict, on_campaign, images: dict | None = None, on_i
     urls = {u: await _url(sudo, u) for u in dict.fromkeys(g["url"] for g in s["groups"])}
     if not old:
         groups = [await _group(sudo, s, n, g, pkg) for n, g in enumerate(s["groups"])]
-        body = {**_plan_body(s), "ad_groups": [{**x, "banners": _banners(g, urls[g["url"]], content)}
+        body = {**_plan_body(s), "ad_groups": [{**x, "banners": _banners(g, urls[g["url"]], content, s.get("about") or "")}
                                                for x, g in zip(groups, s["groups"])]}
         try:
             cid = (await vk.call("POST", "/api/v2/ad_plans.json", sudo=sudo, json=body))["id"]
@@ -231,7 +238,7 @@ async def save(sudo: str, s: dict, on_campaign, images: dict | None = None, on_i
     have = {g["name"]: g["id"] for g in await _groups(sudo, cid)}
     with_banners = {b["ad_group_id"] for b in await _banner_rows(sudo, cid)}
     for n, g in enumerate(s["groups"]):
-        banners = _banners(g, urls[g["url"]], content)
+        banners = _banners(g, urls[g["url"]], content, s.get("about") or "")
         if g["name"] not in have:
             await vk.call("POST", "/api/v2/ad_groups.json", sudo=sudo, json={
                 **await _group(sudo, s, n, g, pkg), "ad_plan_id": cid, "banners": banners})
@@ -259,10 +266,13 @@ async def check(sudo: str, cid: int, s: dict, geo: dict | None = None) -> list[s
         out.append("география")
     if any(g.get("utm") != s["utm"] for g in groups):
         out.append("метки UTM")
+    rows = await _banner_rows(sudo, cid)
     texts = sorted((((b.get("textblocks") or {}).get("title_40_vkads") or {}).get("text"),
-                    ((b.get("textblocks") or {}).get("text_90") or {}).get("text")) for b in await _banner_rows(sudo, cid))
+                    ((b.get("textblocks") or {}).get("text_90") or {}).get("text")) for b in rows)
     if texts != sorted((a["title"], a["text"]) for g in s["groups"] for a in g["ads"]):
         out.append("объявления")
+    if any((((b.get("textblocks") or {}).get(ABOUT) or {}).get("text") or "") != (s.get("about") or "") for b in rows):
+        out.append("«О рекламодателе»")
     return out
 
 

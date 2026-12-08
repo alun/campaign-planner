@@ -16,7 +16,7 @@ from tests.test_flow import _login
 
 SERVICE = "1092592946"
 _cabinets = itertools.count(1092594996)  # база общая для всех тестов: у каждого свой кабинет владельца
-_tokens = itertools.count(1)  # и токен сервиса в ней один на все тесты
+_tokens = itertools.count(1)  # и токен сервиса в ней один на все тесты; точки нет в шифротексте Fernet — проверка «токен не лежит открыто» не ложная
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def fake(monkeypatch):
             state["calls"][-1] = f"token:{data['grant_type']}"
             if data["grant_type"] == "refresh_token" and not state["refresh_ok"]:
                 return httpx.Response(401, json={"error": "invalid_grant"})
-            return httpx.Response(200, json={"access_token": f"t{next(_tokens)}", "refresh_token": "r", "expires_in": 86400})
+            return httpx.Response(200, json={"access_token": f"tok.{next(_tokens)}", "refresh_token": "r", "expires_in": 86400})
         if token in state["reject"]:
             return httpx.Response(401, json={"error": "invalid_token"})
         if path == "/api/v2/user/access.json":

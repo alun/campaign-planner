@@ -141,6 +141,11 @@ def _setup(c, monkeypatch, fake):
     return url, p, page
 
 
+def plan_about(p) -> str:
+    from app.plan import _last_about
+    return _last_about(p.business_id)
+
+
 def _draft(plan_id) -> Draft:
     with get_session() as s:
         return s.scalar(select(Draft).where(Draft.plan_id == plan_id))
@@ -156,7 +161,9 @@ def test_vk_plan_saved_paused_and_checked(monkeypatch):
         assert "в VK" in before and "формата VK" in before and "Директ" not in before.split('id="images"')[1]
         preview = before.split('id="previews"')[1]
         assert preview.count('class="vk-ad') == 7 and "Нативный блок" in preview and "Перейти" in preview and "data-vk-icon" in preview and "kind=square" in preview
-        assert "совпали с планом" in c.post(url + "/draft").text
+        assert "О рекламодателе" in before and "дистанционно" in before
+        assert "до 115 символов" in c.post(url + "/draft", data={"about": "x" * 116}).text and not _draft(p.id)
+        assert "совпали с планом" in c.post(url + "/draft", data={"about": " ИП Иванов  И. И., ОГРНИП 304540000000000 "}).text
         c.post(url + "/name", data={"name": "Весна"})
     (plan,) = fake.plans.values()
     assert plan["name"].startswith("Весна · ")
@@ -170,11 +177,15 @@ def test_vk_plan_saved_paused_and_checked(monkeypatch):
     b = next(iter(fake.banners.values()))
     assert set(b["content"]) == {"icon_256x256", "image_600x600", "image_1080x607"}
     assert b["textblocks"]["cta_sites_full"] == {"text": "visitSite"} and len(b["textblocks"]["title_40_vkads"]["text"]) <= 40
+    assert all(x["textblocks"]["about_company_115"] == {"text": "ИП Иванов И. И., ОГРНИП 304540000000000"} for x in fake.banners.values())
     d = _draft(p.id)
     assert d.campaign_id == plan["id"] and d.account_id and d.spec["regions"] == [5506]
     # изменили в кабинете — сверка видит
     plan["budget_limit"] = 20000.0
     assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec)) == ["бюджет или срок"]
+    b["textblocks"]["about_company_115"] = {"text": "другое"}
+    assert "«О рекламодателе»" in asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec))
+    assert plan_about(p) == "ИП Иванов И. И., ОГРНИП 304540000000000"  # следующий план VK этого бизнеса — с тем же текстом
 
 
 def test_vk_retry_after_missing_marking_data_does_not_duplicate(monkeypatch):
