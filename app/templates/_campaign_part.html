@@ -4,9 +4,9 @@
 {% else %}
 <h2>{{ label }}</h2>
 {% if c.StatusClarification %}<p>{{ c.StatusClarification }}</p>{% endif %}
-{% if risk %}<p class="warn">Запуск вы не подтверждали, а паузы в Директе нет: после модерации показы могут начаться. Нажмите «Поставить на паузу».</p>{% endif %}
+{% if risk %}<p class="warn">Запуск вы не подтверждали, а паузы {{ "в VK" if p.platform == "vk_ads" else "в Директе" }} нет: после модерации показы могут начаться. Нажмите «Поставить на паузу».</p>{% endif %}
 {% endif %}
-{% if guard.stale %}<p class="warn">Автопауза {{ "не проверяла кампанию с " ~ guard.at.strftime("%d.%m %H:%M") ~ " UTC" if guard.at else "ещё не проверяла кампанию" }}. {% if c and c.State == "ON" %}Следите за расходом в Директе сами или поставьте на паузу.{% endif %}</p>
+{% if guard.stale %}<p class="warn">Автопауза {{ "не проверяла кампанию с " ~ guard.at.strftime("%d.%m %H:%M") ~ " UTC" if guard.at else "ещё не проверяла кампанию" }}. {% if c and c.State == "ON" %}Следите за расходом {{ "в VK" if p.platform == "vk_ads" else "в Директе" }} сами или поставьте на паузу.{% endif %}</p>
 {% else %}<p class="muted">Автопауза проверила кампанию {{ guard.at.strftime("%d.%m %H:%M") }} UTC.</p>{% endif %}
 {% if guard.error %}<p class="warn">Последняя проверка автопаузы не удалась: {{ guard.error }}</p>{% endif %}
 
@@ -17,12 +17,15 @@
 
 {% elif part == "ads" %}
 {% if problem %}<p class="warn">{{ problem }}</p>
-{% else %}<table><tr><th>Объявление</th><th>Статус</th><th>Пояснение Директа</th></tr>
+{% else %}<table><tr><th>Объявление</th><th>Статус</th><th>Пояснение {{ "VK" if p.platform == "vk_ads" else "Директа" }}</th></tr>
 {% for a in ads %}<tr><td>{{ a.title }}</td><td>{{ a.label }}</td><td>{{ a.why or "" }}</td></tr>{% endfor %}</table>{% endif %}
 
 {% elif part == "actions" %}
 {% if problem %}<p class="warn">{{ problem }}</p>{% endif %}
-{% if c and c.Status == "DRAFT" or ads and ads|selectattr("label", "equalto", "Черновик")|list %}
+{% if p.platform == "vk_ads" and c and c.Status == "DRAFT" %}
+<h3>Объявлений нет</h3>
+<p class="warn">В кампании VK нет объявлений. Проверьте данные рекламодателя для маркировки в кабинете VK и сохраните план ещё раз на странице плана.</p>
+{% elif c and c.Status == "DRAFT" or ads and ads|selectattr("label", "equalto", "Черновик")|list %}
 <h3>Модерация</h3>
 {% if unmarked %}<p class="warn">Не заполнены данные рекламодателя для маркировки. <a href="/account">Заполнить в настройках</a></p>{% endif %}
 <p>Директ проверит объявления. Сразу после отправки сервис поставит кампанию на паузу: <b>показы начнутся только после отдельного запуска</b>.</p>

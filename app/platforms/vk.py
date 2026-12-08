@@ -1,0 +1,370 @@
+"""VK Реклама за общим интерфейсом площадки (app/platforms/__init__.py; specs/vk-ads.md, ВК-07–ВК-15; docs/vk-ads.md).
+
+Запросы идут токеном кабинета сервиса с `?sudo=<username>` кабинета владельца (app/vk.py), поэтому `conn` — username.
+Кампания = `ad_plan`, группа = `ad_group`, объявление = `banner`. Кампания создаётся на паузе (`blocked`), объявления
+при этом сразу уходят на модерацию: отдельного шага «отправить на модерацию» у VK нет (проверено 08.12.2026).
+"""
+
+import io
+import math
+
+from PIL import Image as Pil
+from sqlalchemy import select
+
+from app import direct, vk, yandex
+from app.db import VkAccount, get_session
+from app.errors import UserError
+
+NAME = "vk_ads"
+TITLE = "VK Реклама"
+WHERE = "в VK Рекламе"
+AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
+NotFound = vk.NotFound
+RESERVE, VAT = direct.RESERVE, direct.VAT  # как в Директе: лимит — 90% утверждённого и без НДС (ВК-15)
+MIN_LIMIT, STEP = 500, 100  # currencies.json, RUB, 08.12.2026: min_budget_limit и budget_limit_step
+TITLE_MAX, TEXT_MAX = 40, 90
+# пакет «Сайт», оплата за клик; номер не вписываем: у двух таких пакетов VK уже закрыл создание кампаний
+PACKAGE = "or_tt_crossdevice_site_multiformat_all_cpc_conversions"
+UTM = "utm_source=vk&utm_medium=cpc&utm_campaign={{ad_plan_id}}&utm_content={{banner_id}}"
+ALL_RUSSIA = 188
+SIZES = {"icon_256x256": (256, 256), "image_600x600": (600, 600), "image_1080x607": (1080, 607)}
+MODERATION = {"pending": "На модерации", "allowed": "Принято", "banned": "Отклонено"}
+ISSUES = {"NO_MONEY": "на балансе кабинета нет денег", "ON_MODERATION": "объявления на модерации",
+          "NO_ALLOWED_BANNERS": "нет одобренных объявлений", "AD_PLAN_OUT_OF_DATE_START": "дата начала ещё не наступила",
+          "AD_PLAN_OUT_OF_DATE_END": "срок кампании закончился"}
+_package: dict = {}
+
+
+def account(user_id: int) -> VkAccount | None:
+    with get_session() as s:
+        return s.scalar(select(VkAccount).where(VkAccount.user_id == user_id, VkAccount.status == "connected"))
+
+
+def conn(acc: VkAccount) -> str:
+    return acc.username
+
+
+# --- деньги
+
+def limit(budget: int) -> int:
+    """Лимит кампании в VK: 90% утверждённого без НДС, вниз до шага VK."""
+    return int(budget * RESERVE / VAT) // STEP * STEP
+
+
+def least(days: int) -> int:
+    """Наименьшая утверждённая сумма, при которой лимит не ниже минимума VK. Минимум VK — на весь срок, не на день."""
+    budget = math.ceil(MIN_LIMIT * VAT / RESERVE)
+    while limit(budget) < MIN_LIMIT:
+        budget += 1
+    return budget
+
+
+def fits(budget: int, days: int) -> bool:
+    return limit(budget) >= MIN_LIMIT  # API на паузе принимает и 0, поэтому проверяем сами (docs/vk-ads.md, 3)
+
+
+# --- утверждённая версия
+
+async def _regions(sudo: str, city: str) -> list[int]:
+    """Города из описания → регионы VK. Справочник ищет по-русски, а названия отдаёт по-английски."""
+    names = [c.strip() for c in city.split(",") if c.strip()]
+    if not names or any(n.lower() in ("вся россия", "россия") for n in names):
+        return [ALL_RUSSIA]
+    found, missing = [], []
+    for n in names:
+        items = (await vk.call("GET", "/api/v2/regions.json", sudo=sudo, params={"_q": n})).get("items") or []
+        (found.append(items[0]["id"]) if items else missing.append(n))
+    if missing:
+        raise UserError(f"VK не знает таких городов: {', '.join(missing)}. Поправьте город в описании бизнеса.")
+    return list(dict.fromkeys(found))
+
+
+def _too_long(groups: list[dict]) -> list[str]:
+    return [f"«{a['title']}»" for g in groups for a in g["ads"] if len(a["title"]) > TITLE_MAX or len(a["text"]) > TEXT_MAX]
+
+
+async def spec(sudo: str, plan: dict, b, marker: str, form: dict, pics: list) -> dict:
+    """Утверждённая версия: тексты, картинки, города, бюджет и даты. Сохраняется у нас и больше не меняется (ВК-09)."""
+    if not pics:
+        raise UserError("Выберите хотя бы одну картинку: без картинки и иконки VK не примет объявление.")
+    s = direct.spec(plan, b.url, b.keywords, marker, None)  # общие части: группы, тексты, даты, название
+    if long := _too_long(s["groups"]):
+        raise UserError(f"В VK заголовок до {TITLE_MAX} символов, текст до {TEXT_MAX}. Сократите: " + ", ".join(long[:5]))
+    from app import images  # images тянет llm и сайт; здесь он нужен только при сохранении
+    groups = [{"name": g["name"], "phrases": g["phrases"], "ads": [{"title": a["title"], "text": a["text"]} for a in g["ads"]],
+               "url": g["url"], "images": [i.id for i in images.for_group(pics, n)] or [pics[0].id]}
+              for n, g in enumerate(s["groups"])]
+    city = (b.keywords or {}).get("city") or (b.profile or {}).get("city") or ""
+    return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"]), "start": s["start"],
+            "end": s["end"], "regions": await _regions(sudo, city), "minus": s["minus"], "utm": UTM,
+            "icon": pics[0].id, "images": [i.id for i in pics], "groups": groups}
+
+
+# --- сохранение
+
+async def package(sudo: str) -> int:
+    if not _package:
+        items = (await vk.call("GET", "/api/v2/packages.json", sudo=sudo,
+                               params={"fields": "id,name,objective,flags,status", "limit": 50})).get("items") or []
+        ok = [p for p in items if p.get("name") == PACKAGE and "site_conversions" in (p.get("objective") or [])
+              and "no_create_campaigns" not in (p.get("flags") or []) and p.get("status") == "active"]
+        if not ok:
+            raise UserError("VK закрыл создание кампаний «Сайт» с оплатой за клик. Администратору сервиса нужно выбрать другой пакет.")
+        _package["id"] = ok[-1]["id"]
+    return _package["id"]
+
+
+def _fit(data: bytes, w: int, h: int) -> bytes:
+    """Центр картинки в точном размере формата VK."""
+    src = Pil.open(io.BytesIO(data)).convert("RGB")
+    k = max(w / src.width, h / src.height)
+    src = src.resize((math.ceil(src.width * k), math.ceil(src.height * k)), Pil.LANCZOS)
+    left, top = (src.width - w) // 2, (src.height - h) // 2
+    buf = io.BytesIO()
+    src.crop((left, top, left + w, top + h)).save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
+async def _upload(sudo: str, name: str, data: bytes, role: str) -> int:
+    w, h = SIZES[role]
+    body = await vk.call("POST", "/api/v2/content/static.json", sudo=sudo, files={
+        "file": (f"{name}-{w}x{h}.jpg", _fit(data, w, h), "image/jpeg"), "data": (None, f'{{"width": {w}, "height": {h}}}')})
+    return body["id"]
+
+
+async def _content(sudo: str, s: dict, images: dict[int, list[tuple[str, bytes]]]) -> dict[int, dict]:
+    """Картинка плана → номера её форматов в VK. Файлы от app/images.files: сначала широкая, потом квадрат."""
+    out = {}
+    for i, files in images.items():
+        (wide_name, wide), (square_name, square) = files[0], files[1]
+        out[i] = {"image_1080x607": await _upload(sudo, wide_name, wide, "image_1080x607"),
+                  "image_600x600": await _upload(sudo, square_name, square, "image_600x600")}
+    icon = images[s["icon"]][1]
+    out["icon"] = {"icon_256x256": await _upload(sudo, f"{icon[0]}-icon", icon[1], "icon_256x256")}
+    return out
+
+
+async def _url(sudo: str, url: str) -> int:
+    return (await vk.call("POST", "/api/v2/urls.json", sudo=sudo, json={"url": url}))["id"]
+
+
+async def _segment(sudo: str, name: str, phrases: list[str], minus: list[str]) -> int:
+    """Фразы группы → список фраз → сегмент: группа подключает сегмент, а не фразы (docs/vk-ads.md, 4)."""
+    segments = (await vk.call("GET", "/api/v2/remarketing/segments.json", sudo=sudo, params={"limit": 100})).get("items") or []
+    if found := next((x["id"] for x in segments if x.get("name") == name), None):
+        return found
+    lists = (await vk.call("GET", "/api/v3/search_phrases.json", sudo=sudo)).get("items") or []
+    source = next((x["id"] for x in lists if x.get("name") == name), None)
+    if not source:
+        source = (await vk.call("POST", "/api/v3/search_phrases.json", sudo=sudo, json={
+            "name": name, "phrases": phrases, **({"stop_phrases": minus} if minus else {})}))["id"]
+    return (await vk.call("POST", "/api/v2/remarketing/segments.json", sudo=sudo, json={
+        "name": name, "pass_condition": 1,
+        "relations": [{"object_type": "remarketing_search_phrases", "params": {"source_id": source, "type": "positive"}}]}))["id"]
+
+
+def _banners(g: dict, url_id: int, content: dict[int, dict]) -> list[dict]:
+    pics = g["images"]
+    return [{"name": f"{n + 1}. {a['title']}"[:255], "urls": {"primary": {"id": url_id}},
+             "content": {k: {"id": v} for k, v in {**content["icon"], **content[pics[n % len(pics)]]}.items()},
+             "textblocks": {"title_40_vkads": {"text": a["title"]}, "text_90": {"text": a["text"]},
+                            "cta_sites_full": {"text": "visitSite"}}}
+            for n, a in enumerate(g["ads"])]
+
+
+async def _group(sudo: str, s: dict, n: int, g: dict, pkg: int) -> dict:
+    seg = await _segment(sudo, f"{s['name']} · {n + 1}"[:255], g["phrases"], s["minus"])
+    return {"name": g["name"], "package_id": pkg, "utm": s["utm"], "enable_utm": True,
+            "targetings": {"geo": {"regions": s["regions"]}, "segments": [seg]}}
+
+
+def _plan_body(s: dict) -> dict:
+    return {"name": s["name"], "status": "blocked", "objective": "site_conversions", "date_start": s["start"],
+            "date_end": s["end"], "budget_limit": str(s["limit"]), "autobidding_mode": "max_goals"}
+
+
+async def find(sudo: str, s: dict) -> dict | None:
+    """Кампания с меткой из утверждённой версии: при повторе сохранения не создаём вторую (ВК-11)."""
+    items = (await vk.call("GET", "/api/v2/ad_plans.json", sudo=sudo,
+                           params={"_q": s["marker"], "fields": "id,name,status"})).get("items") or []
+    return next((p for p in items if p.get("name") == s["name"] and p.get("status") != "deleted"), None)
+
+
+async def _groups(sudo: str, cid: int) -> list[dict]:
+    return (await vk.call("GET", "/api/v2/ad_groups.json", sudo=sudo, params={
+        "_ad_plan_id": cid, "_status__ne": "deleted", "fields": "id,name,status,targetings,utm,package_id", "limit": 200})).get("items") or []
+
+
+async def _banner_rows(sudo: str, cid: int) -> list[dict]:
+    return (await vk.call("GET", "/api/v2/banners.json", sudo=sudo, params={
+        "_ad_group__ad_plan_id": cid, "_status__ne": "deleted", "limit": 200,
+        "fields": "id,ad_group_id,status,moderation_status,moderation_reasons,textblocks"})).get("items") or []
+
+
+async def save(sudo: str, s: dict, on_campaign, images: dict | None = None, on_images=None) -> list[str]:
+    """Создаёт недостающее и возвращает расхождения с утверждённой версией. on_campaign сохраняет номер сразу:
+    кампания и группы создаются, даже если объявления VK не принял (например, без данных для маркировки)."""
+    if not images:
+        raise UserError("Выберите хотя бы одну картинку: без неё VK не примет объявление.")
+    pkg = await package(sudo)
+    old = await find(sudo, s)
+    if old and old["status"] == "active":
+        raise UserError("Кампания уже запущена в кабинете VK. Сервис её больше не меняет.")
+    content = await _content(sudo, s, images)
+    urls = {u: await _url(sudo, u) for u in dict.fromkeys(g["url"] for g in s["groups"])}
+    if not old:
+        groups = [await _group(sudo, s, n, g, pkg) for n, g in enumerate(s["groups"])]
+        body = {**_plan_body(s), "ad_groups": [{**x, "banners": _banners(g, urls[g["url"]], content)}
+                                               for x, g in zip(groups, s["groups"])]}
+        try:
+            cid = (await vk.call("POST", "/api/v2/ad_plans.json", sudo=sudo, json=body))["id"]
+        except UserError:
+            found = await find(sudo, s)  # VK мог создать кампанию и группы без объявлений
+            if found:
+                on_campaign(found["id"])
+            raise
+        on_campaign(cid)
+        return await check(sudo, cid, s)
+    cid = old["id"]
+    on_campaign(cid)
+    have = {g["name"]: g["id"] for g in await _groups(sudo, cid)}
+    with_banners = {b["ad_group_id"] for b in await _banner_rows(sudo, cid)}
+    for n, g in enumerate(s["groups"]):
+        banners = _banners(g, urls[g["url"]], content)
+        if g["name"] not in have:
+            await vk.call("POST", "/api/v2/ad_groups.json", sudo=sudo, json={
+                **await _group(sudo, s, n, g, pkg), "ad_plan_id": cid, "banners": banners})
+        elif have[g["name"]] not in with_banners:
+            await vk.call("POST", f"/api/v2/ad_groups/{have[g['name']]}.json", sudo=sudo, json={"banners": banners})
+    return await check(sudo, cid, s)
+
+
+async def check(sudo: str, cid: int, s: dict, geo: dict | None = None) -> list[str]:
+    """Читаем кампанию обратно: что в кабинете отличается от утверждённого (ВК-12)."""
+    plans = (await vk.call("GET", "/api/v2/ad_plans.json", sudo=sudo, params={
+        "_id": cid, "fields": "id,status,budget_limit,budget_limit_day,date_start,date_end,autobidding_mode"})).get("items") or []
+    if not plans or plans[0].get("status") == "deleted":
+        return ["кампания не найдена в кабинете"]
+    p, out = plans[0], []
+    if (float(p.get("budget_limit") or 0) != s["limit"] or p.get("budget_limit_day") or p.get("date_start") != s["start"]
+            or p.get("date_end") != s["end"]):
+        out.append("бюджет или срок")
+    if p.get("autobidding_mode") != "max_goals":
+        out.append("стратегия")
+    groups = await _groups(sudo, cid)
+    if sorted(g["name"] for g in groups) != sorted(g["name"] for g in s["groups"]):
+        out.append("группы объявлений")
+    if any(sorted(((g.get("targetings") or {}).get("geo") or {}).get("regions") or []) != sorted(s["regions"]) for g in groups):
+        out.append("география")
+    if any(g.get("utm") != s["utm"] for g in groups):
+        out.append("метки UTM")
+    texts = sorted((((b.get("textblocks") or {}).get("title_40_vkads") or {}).get("text"),
+                    ((b.get("textblocks") or {}).get("text_90") or {}).get("text")) for b in await _banner_rows(sudo, cid))
+    if texts != sorted((a["title"], a["text"]) for g in s["groups"] for a in g["ads"]):
+        out.append("объявления")
+    return out
+
+
+# --- состояние
+
+def _status(p: dict, banners: list[dict]) -> dict:
+    """Кампания VK в словаре статусов Директа (app/platforms/__init__.py)."""
+    mod = [b.get("moderation_status") for b in banners]
+    status = ("DRAFT" if not mod else "MODERATION" if "pending" in mod else "ACCEPTED" if "allowed" in mod else "REJECTED")
+    state = {"active": "ON", "blocked": "SUSPENDED", "deleted": "ARCHIVED"}.get(p.get("status"), "OFF")
+    why = [ISSUES[i["code"]] for i in p.get("issues") or [] if i.get("code") in ISSUES]
+    return {"Id": p["id"], "Status": status, "State": state, "StatusClarification": "; ".join(why).capitalize()}
+
+
+async def statuses(sudo: str, cids: list[int]) -> dict[int, dict]:
+    plans = (await vk.call("GET", "/api/v2/ad_plans.json", sudo=sudo, params={
+        "_id__in": ",".join(map(str, cids)), "fields": "id,status,issues", "limit": 200})).get("items") or []
+    return {p["id"]: _status(p, await _banner_rows(sudo, p["id"])) for p in plans}
+
+
+async def status(sudo: str, cid: int) -> dict:
+    found = await statuses(sudo, [cid])
+    if cid not in found:
+        raise NotFound("Кампанию не нашли в кабинете VK Рекламы: её могли удалить.")
+    return found[cid]
+
+
+def label(c: dict) -> str:
+    return yandex.campaign_label(c)
+
+
+async def ad_statuses(sudo: str, cid: int) -> list[dict]:
+    return [{"title": ((b.get("textblocks") or {}).get("title_40_vkads") or {}).get("text") or f"№ {b['id']}",
+             "label": MODERATION.get(b.get("moderation_status"), b.get("moderation_status") or "—"),
+             "why": "; ".join(str(r.get("text") or r.get("name") or r) if isinstance(r, dict) else str(r)
+                              for r in b.get("moderation_reasons") or [])}
+            for b in await _banner_rows(sudo, cid)]
+
+
+async def marking_read(sudo: str) -> dict | None:
+    """Данные для маркировки (ВК-18). У физлица — ord_user.json; у юрлица и ИП реквизиты проверяет VK, через API
+    их не прочитать, поэтому считаем заполненными: без них VK сам не примет объявление (ord_data_required)."""
+    info = await vk.call("GET", "/api/v2/user.json", sudo=sudo, params={"fields": "id,account"})
+    if (info.get("account") or {}).get("type") != "physical":
+        return {"type": "juridical"}
+    try:
+        return await vk.call("GET", "/api/v2/ord_user.json", sudo=sudo) or None
+    except NotFound:
+        return None
+
+
+async def spent(sudo: str, cid: int) -> float:
+    """Расход с НДС: в кабинете VK он без налога (справка), сравниваем с утверждённой суммой с НДС."""
+    items = (await vk.call("GET", "/api/v2/statistics/ad_plans/summary.json", sudo=sudo, params={"id": cid})).get("items") or []
+    base = ((items[0].get("total") or {}).get("base") or {}) if items else {}
+    return float(base.get("spent") or 0) * VAT
+
+
+async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int]) -> dict:
+    raise UserError("Статистика VK Рекламы в сервисе пока не показывается: смотрите её в кабинете VK.")
+
+
+# --- действия владельца
+
+async def _same(sudo: str, cid: int, s: dict) -> None:
+    wrong = await check(sudo, cid, s)
+    if wrong:
+        raise UserError("В кабинете отличается от утверждённого: " + "; ".join(wrong) + ". Верните как было или создайте новый план.")
+
+
+async def _set(sudo: str, cid: int, values: dict) -> None:
+    await vk.call("POST", f"/api/v2/ad_plans/{cid}.json", sudo=sudo, json=values)
+
+
+async def moderate(sudo: str, cid: int, s: dict) -> str:
+    raise UserError("В VK объявления уходят на модерацию сразу при сохранении, отдельно отправлять не нужно.")
+
+
+async def start(sudo: str, cid: int, s: dict) -> str:
+    from app.platforms.direct import today
+    c = await status(sudo, cid)
+    if c["Status"] != "ACCEPTED":
+        raise UserError(f"Запустить пока нельзя, статус кампании: {label(c)}.")
+    if s["end"] < today().isoformat():
+        raise UserError("Срок кампании закончился. Создайте новый план.")
+    await _same(sudo, cid, s)
+    await _set(sudo, cid, {"status": "active"})
+    return "показы разрешены"
+
+
+async def suspend(sudo: str, cid: int) -> None:
+    await _set(sudo, cid, {"status": "blocked"})
+
+
+async def lower(sudo: str, cid: int, s: dict, approved: int, budget: int) -> dict:
+    if not 0 < budget < approved:
+        raise UserError(f"Новая сумма должна быть меньше {approved} ₽. Увеличить можно только новым планом.")
+    if not fits(budget, 0):
+        raise UserError(f"VK не примет меньше {least(0)} ₽ на кампанию.")
+    values = {"limit": limit(budget), "approved": budget}
+    await _set(sudo, cid, {"budget_limit": str(values["limit"])})
+    return values
+
+
+async def change(sudo: str, cid: int, old: dict, new: dict) -> None:
+    raise UserError("Для VK Рекламы эта правка в сервисе пока недоступна: внесите её в кабинете VK.")

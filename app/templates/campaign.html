@@ -2,12 +2,14 @@
 {% block content %}
 {% set tab = "campaign" %}{% include "_campaign_head.html" %}
 {% set part = "/plan/%s/campaign/part/"|format(p.public_id) %}
-<p class="muted">Кампания № {{ d.campaign_id }} в <a href="https://direct.yandex.ru/dna/grid/campaigns/?cids={{ d.campaign_id }}" target="_blank" rel="noopener">Директе</a></p>
+{% set is_vk = p.platform == "vk_ads" %}
+{% if is_vk %}<p class="muted">Кампания № {{ d.campaign_id }} в <a href="https://ads.vk.ru/hq/dashboard/ad_plans" target="_blank" rel="noopener">VK Рекламе</a></p>
+{% else %}<p class="muted">Кампания № {{ d.campaign_id }} в <a href="https://direct.yandex.ru/dna/grid/campaigns/?cids={{ d.campaign_id }}" target="_blank" rel="noopener">Директе</a></p>{% endif %}
 <div class="card">
-  <div data-part="{{ part }}status?load={{ load }}" aria-busy="true"><h2>Кампания</h2><p class="loading">Читаем состояние в Директе…</p></div>
+  <div data-part="{{ part }}status?load={{ load }}" aria-busy="true"><h2>Кампания</h2><p class="loading">Читаем состояние в {{ "VK" if is_vk else "Директе" }}…</p></div>
   <div data-part="{{ part }}check?load={{ load }}" aria-busy="true"><p class="loading">Сверяем кабинет с утверждённым планом…</p></div>
-  <p>Утверждено: {{ approved|money }} ₽. Лимит в Директе: {{ d.spec.limit|money }} ₽. Показы с {{ d.spec.start|day }} по {{ d.spec.end|day }}.</p>
-  {% include "_geo_map.html" %}
+  <p>Утверждено: {{ approved|money }} ₽. Лимит {{ "в VK" if is_vk else "в Директе" }}: {{ d.spec.limit|money }} ₽. Показы с {{ d.spec.start|day }} по {{ d.spec.end|day }}.</p>
+  {% if not is_vk %}{% include "_geo_map.html" %}{% endif %}
 </div>
 <div class="card">
   <h2>Объявления</h2>
@@ -20,14 +22,14 @@
   <form method="post" action="/plan/{{ p.public_id }}/campaign/limit">
     <label>Новая сумма с НДС, меньше {{ approved|money }} ₽<input name="budget" inputmode="numeric"></label>
     <button class="btn btn-secondary" type="submit">Снизить</button></form></details>
-  <details><summary>Изменить минус-слова и предел цены клика</summary>
+  {% if not is_vk %}<details><summary>Изменить минус-слова и предел цены клика</summary>
   <form method="post" action="/plan/{{ p.public_id }}/campaign/minus">
     <label>Слова, по которым не показывать<textarea name="minus" rows="4">{{ d.spec.minus|join(", ") }}</textarea></label>
     <button class="btn btn-secondary" type="submit">Сохранить минус-слова в Директе</button></form>
   <form method="post" action="/plan/{{ p.public_id }}/campaign/ceiling">
     <label>Предел цены клика без НДС, ₽<input name="ceiling" inputmode="numeric" value="{{ d.spec.ceiling or "" }}"></label>
     <p class="muted">Слишком низкий предел остановит показы, высокий — сделает клики дороже. Общую сумму он не меняет.</p>
-    <button class="btn btn-secondary" type="submit">Сохранить предел в Директе</button></form></details>
+    <button class="btn btn-secondary" type="submit">Сохранить предел в Директе</button></form></details>{% endif %}
 </div>
 {% if events %}<div class="card"><h2>Что происходило</h2><table>
 {% for e in events %}<tr><td>{{ e.created_at.strftime("%d.%m %H:%M") }} UTC</td><td>{{ names.get(e.action) or (names.get(e.action.removesuffix("_failed"), e.action) ~ ": не получилось") }}</td><td>{{ e.result }}</td></tr>{% endfor %}</table></div>{% endif %}

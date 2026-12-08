@@ -1,0 +1,218 @@
+"""Кампания VK из плана: создание на паузе, повтор без дублей, сверка, запуск и пауза (specs/vk-ads.md, ВК-07–ВК-15).
+VK — в памяти, по форматам живого API 08.12.2026 (docs/vk-ads.md)."""
+
+import asyncio
+import dataclasses
+import io
+import itertools
+import json
+
+from fastapi.testclient import TestClient
+from PIL import Image as Pil
+from sqlalchemy import select
+
+from app import ads, guard, vk
+from app.db import Business, Draft, Image, Plan, User, VkAccount, get_session
+from app.errors import UserError
+from app.main import app
+from app.platforms import vk as pvk
+from tests.test_flow import _login
+
+KW = {"groups": [{"name": "Маникюр", "phrases": [{"phrase": "маникюр цена", "count": 9}]},
+                 {"name": "Педикюр", "phrases": [{"phrase": "педикюр", "count": 8}]}],
+      "region_ids": ["213"], "minus_words": ["курсы"], "city": "Москва", "collected": 2}
+_ids = itertools.count(1000)
+_cabinets = itertools.count(2092594996)
+
+
+def _jpeg(w=1536, h=1024) -> bytes:
+    buf = io.BytesIO()
+    Pil.new("RGB", (w, h), (200, 80, 40)).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+class FakeVK:
+    """ad_plans → ad_groups → banners одного кабинета. ord=False — как у физлица без данных для маркировки:
+    кампания и группы создаются, объявления — нет (ord_data_required)."""
+
+    def __init__(self):
+        self.plans, self.groups, self.banners, self.calls = {}, {}, {}, []
+        self.ord, self.uploads, self.segments, self.lists = True, [], [], []
+
+    def _banners(self, gid, items):
+        if not self.ord:
+            raise UserError(vk.ORD)
+        for b in items:
+            bid = next(_ids)
+            self.banners[bid] = {**b, "id": bid, "ad_group_id": gid, "status": "active", "moderation_status": "pending"}
+
+    def _group(self, pid, g):
+        gid = next(_ids)
+        self.groups[gid] = {**{k: v for k, v in g.items() if k != "banners"}, "id": gid, "ad_plan_id": pid, "status": "active",
+                            "budget_limit": float(self.plans[pid]["budget_limit"])}
+        return gid
+
+    async def __call__(self, method, path, sudo=None, params=None, json=None, files=None):
+        params = params or {}
+        self.calls.append((method, path))
+        assert sudo == "vkads_owner@vk@1"
+        if path == "/api/v2/packages.json":
+            return {"items": [{"id": 3218, "name": pvk.PACKAGE, "objective": ["site_conversions"], "flags": ["no_create_campaigns"], "status": "active"},
+                              {"id": 3232, "name": pvk.PACKAGE, "objective": ["site_conversions"], "flags": [], "status": "active"}]}
+        if path == "/api/v2/regions.json":
+            return {"items": [{"id": 5506, "name": "Moscow"}] if params["_q"] == "Москва" else []}
+        if path == "/api/v2/content/static.json":
+            data = __import__("json").loads(files["data"][1])
+            got = Pil.open(io.BytesIO(files["file"][1]))
+            assert got.size == (data["width"], data["height"])  # точный размер формата VK
+            self.uploads.append(got.size)
+            return {"id": next(_ids)}
+        if path == "/api/v2/urls.json":
+            return {"id": 77}
+        if path == "/api/v2/remarketing/segments.json":
+            if method == "GET":
+                return {"items": self.segments}
+            self.segments.append({"id": next(_ids), "name": json["name"]})
+            return {"id": self.segments[-1]["id"]}
+        if path == "/api/v3/search_phrases.json":
+            if method == "GET":
+                return {"items": self.lists}
+            self.lists.append({"id": next(_ids), **json})
+            return {"id": self.lists[-1]["id"]}
+        if path == "/api/v2/ad_plans.json" and method == "POST":
+            pid = next(_ids)
+            self.plans[pid] = {**{k: v for k, v in json.items() if k != "ad_groups"}, "id": pid, "issues": []}
+            gids = [self._group(pid, g) for g in json["ad_groups"]]
+            for gid, g in zip(gids, json["ad_groups"]):
+                self._banners(gid, g["banners"])  # VK отвечает ошибкой, но кампания и группы остаются
+            return {"id": pid}
+        if path == "/api/v2/ad_plans.json":
+            if "_q" in params:
+                return {"items": [p for p in self.plans.values() if params["_q"] in p["name"]]}
+            ids = [int(x) for x in str(params.get("_id__in") or params.get("_id")).split(",")]
+            return {"items": [p for p in self.plans.values() if p["id"] in ids]}
+        if path.startswith("/api/v2/ad_plans/"):
+            self.plans[int(path.split("/")[-1].removesuffix(".json"))].update(json)
+            return {}
+        if path == "/api/v2/ad_groups.json" and method == "POST":
+            gid = self._group(json["ad_plan_id"], json)
+            self._banners(gid, json["banners"])
+            return {"id": gid}
+        if path == "/api/v2/ad_groups.json":
+            return {"items": [g for g in self.groups.values() if g["ad_plan_id"] == params["_ad_plan_id"]]}
+        if path.startswith("/api/v2/ad_groups/"):
+            self._banners(int(path.split("/")[-1].removesuffix(".json")), json["banners"])
+            return {}
+        if path == "/api/v2/banners.json":
+            pid = params["_ad_group__ad_plan_id"]
+            return {"items": [b for b in self.banners.values() if self.groups[b["ad_group_id"]]["ad_plan_id"] == pid]}
+        if path == "/api/v2/user.json":
+            return {"id": 1, "account": {"type": "juridical", "balance": "0"}}
+        if path == "/api/v2/statistics/ad_plans/summary.json":
+            return {"items": [{"id": params["id"], "total": {"base": {"spent": "8000"}}}]}
+        raise AssertionError(f"неожиданный запрос {method} {path}")
+
+
+def _setup(c, monkeypatch, fake):
+    async def write(prof, kw, model=None, platform="yandex_direct"):
+        assert platform == "vk_ads"
+        return {"groups": [{"name": g["name"], "url": None, "ads": [
+            {"angle": "query", "title": f"{g['name']} у дома", "text": "Запишитесь онлайн"},
+            {"angle": "offer", "title": f"{g['name']} за час", "text": "Ждём вас без очереди"}]} for g in kw["groups"]],
+            "callouts": [], "sitelinks": [], "sitelinks_refused": []}
+    monkeypatch.setattr(ads, "write", write)
+    monkeypatch.setattr(vk, "call", fake)
+    monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id="c", vk_client_secret="s"))
+    pvk._package.clear()
+    with get_session() as s:
+        u = User(yandex_id=f"vkc{next(_ids)}", login="vkc")
+        s.add(u)
+        s.flush()
+        b = Business(user_id=u.id, url="https://example.com/", state="keywords_ready", keywords=KW, profile={"city": "Москва"})
+        s.add_all([b, VkAccount(user_id=u.id, external_id=str(next(_cabinets)), status="connected", username="vkads_owner@vk@1")])
+        s.commit()
+    _login(c, u.id)
+    page = c.post(f"/business/{b.public_id}/plan", data={"budget": "10000", "days": "14", "platform": "vk_ads"})
+    url = page.url.path
+    with get_session() as s:
+        p = s.scalar(select(Plan).where(Plan.public_id == url.split("/")[-1]))
+        s.add(Image(plan_id=p.id, n=0, angle="offer", idea="x", prompt="p", state="ready", data=_jpeg(), chosen=True))
+        s.commit()
+    return url, p, page
+
+
+def _draft(plan_id) -> Draft:
+    with get_session() as s:
+        return s.scalar(select(Draft).where(Draft.plan_id == plan_id))
+
+
+def test_vk_plan_saved_paused_and_checked(monkeypatch):
+    fake = FakeVK()
+    with TestClient(app) as c:
+        url, p, page = _setup(c, monkeypatch, fake)
+        assert p.platform == "vk_ads" and "Прогноза для VK Рекламы нет" in page.text and "Сохранить в VK Рекламе" in page.text
+        assert "7300 ₽" in page.text  # 10 000 × 0,9 / 1,22 = 7377 → вниз до 100
+        assert "совпали с планом" in c.post(url + "/draft").text
+    (plan,) = fake.plans.values()
+    assert plan["status"] == "blocked" and plan["budget_limit"] == "7300" and plan["autobidding_mode"] == "max_goals"
+    assert plan["date_end"] > plan["date_start"] and "budget_limit_day" not in plan
+    groups = list(fake.groups.values())
+    assert [g["package_id"] for g in groups] == [3232, 3232]  # 3218 закрыт для новых кампаний
+    assert all(g["targetings"]["geo"] == {"regions": [5506]} and len(g["targetings"]["segments"]) == 1 for g in groups)
+    assert all(g["utm"] == pvk.UTM for g in groups) and fake.lists[0]["stop_phrases"] == ["курсы"]
+    assert len(fake.banners) == 4 and sorted(fake.uploads) == [(256, 256), (600, 600), (1080, 607)]
+    b = next(iter(fake.banners.values()))
+    assert set(b["content"]) == {"icon_256x256", "image_600x600", "image_1080x607"}
+    assert b["textblocks"]["cta_sites_full"] == {"text": "visitSite"} and len(b["textblocks"]["title_40_vkads"]["text"]) <= 40
+    d = _draft(p.id)
+    assert d.campaign_id == plan["id"] and d.account_id and d.spec["regions"] == [5506]
+    # изменили в кабинете — сверка видит
+    plan["budget_limit"] = 20000.0
+    assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec)) == ["бюджет или срок"]
+
+
+def test_vk_retry_after_missing_marking_data_does_not_duplicate(monkeypatch):
+    fake = FakeVK()
+    fake.ord = False
+    with TestClient(app) as c:
+        url, p, _ = _setup(c, monkeypatch, fake)
+        page = c.post(url + "/draft").text
+        assert "данные рекламодателя для маркировки" in page and "уже есть в кабинете" in page
+        assert len(fake.plans) == 1 and len(fake.groups) == 2 and not fake.banners
+        fake.ord = True  # владелец заполнил данные в VK
+        assert "совпали с планом" in c.post(url + "/draft").text
+    assert len(fake.plans) == 1 and len(fake.groups) == 2 and len(fake.banners) == 4 and len(fake.segments) == 2
+
+
+def test_vk_launch_pause_and_guard(monkeypatch):
+    fake = FakeVK()
+    monkeypatch.setattr("app.launch.settings", dataclasses.replace(vk.settings, launch_enabled=True))
+    with TestClient(app) as c:
+        url, p, _ = _setup(c, monkeypatch, fake)
+        c.post(url + "/draft")
+        page = c.get(url + "/campaign")
+        assert page.status_code == 200 and "Кампания №" in page.text
+        r = c.post(url + "/campaign/launch", data={"sure": "yes"})
+        assert "статус кампании: На модерации" in r.text  # до одобрения не запускаем
+        for b in fake.banners.values():
+            b["moderation_status"] = "allowed"
+        c.post(url + "/campaign/launch", data={"sure": "yes"})
+        (plan,) = fake.plans.values()
+        assert plan["status"] == "active"
+        # потрачено 8000 без НДС = 9760 с НДС ≥ 95% от 10 000 — автопауза
+        asyncio.run(guard.tick())
+        assert plan["status"] == "blocked"
+        c.post(url + "/campaign/launch", data={"sure": "yes"})
+        c.post(url + "/campaign/pause")
+        assert plan["status"] == "blocked"
+
+
+def test_vk_rules():
+    assert pvk.limit(10000) == 7300 and pvk.least(14) == 678 and pvk.limit(678) == 500 and not pvk.fits(677, 14)
+    forty = "Маникюр и педикюр в салоне у дома, запись"[:40]
+    assert len(forty) == 40 and not ads.pair_problem({"title": forty, "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])
+    assert ads.pair_problem({"title": forty + "ь", "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])
+    assert ads.pair_problem({"title": "Маникюр 💅", "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])
+    assert json.dumps(pvk._status({"id": 1, "status": "blocked", "issues": [{"code": "NO_MONEY"}]}, [{"moderation_status": "banned"}]),
+                      ensure_ascii=False) == json.dumps({"Id": 1, "Status": "REJECTED", "State": "SUSPENDED",
+                                                         "StatusClarification": "На балансе кабинета нет денег"}, ensure_ascii=False)

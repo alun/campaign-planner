@@ -256,6 +256,7 @@
   {% if not d and not busy %}<form method="post" action="/plan/{{ p.public_id }}/images/invent">
     <button class="btn {{ 'btn-link' if pics else 'btn-ya-plain' }}" type="submit">{{ "Придумать другие картинки" if pics else "Придумать и нарисовать картинки" }}</button></form>{% endif %}
 </div>
+{% if p.platform == "vk_ads" %}{% include "_vk_draft.html" %}{% else %}
 <div class="card">
   <h2>Черновик в Яндекс Директе</h2>
   {% if d and d.state == "saved" %}
@@ -283,6 +284,7 @@
   <button class="btn btn-ya-plain" type="submit">Сохранить черновик в Директе</button></form>
   {% endif %}
 </div>
+{% endif %}
 {% endif %}
 {% endif %}
 {% endblock %}

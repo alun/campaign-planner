@@ -9,6 +9,9 @@ from app.errors import UserError
 
 log = logging.getLogger("shoutout.ads")
 TITLE, TEXT, CALLOUT = 56, 81, 25
+# длина заголовка и текста по площадкам; в VK объявление читают в ленте, а не в ответ на запрос (ВК-05)
+LIMITS = {"yandex_direct": (TITLE, TEXT), "vk_ads": (40, 90)}
+PROMPTS = {"yandex_direct": "ads", "vk_ads": "vk_ads"}
 MAX_WORD = 22
 LINK_TITLE, LINK_TEXT = 30, 60
 LINKS, LINK_ROW, LINK_SUM = (4, 8), 4, 66  # от 4 до 8; 66 символов на каждые четыре заголовка
@@ -68,9 +71,10 @@ def elsewhere(ad: dict, groups: list[list[dict]]) -> bool:
     return any((title and title == keywords.stems(o["title"])) or ad["text"].lower() == o["text"].lower() for g in groups for o in g)
 
 
-def pair_problem(ad: dict, others: list[dict], known: str, foreign: list[str], own: set[str] = frozenset()) -> str | None:
+def pair_problem(ad: dict, others: list[dict], known: str, foreign: list[str], own: set[str] = frozenset(),
+                 limits: tuple[int, int] = (TITLE, TEXT)) -> str | None:
     """Ошибки готового объявления: каждой строки, их сочетания и повторов в группе."""
-    for line, limit in ((ad["title"], TITLE), (ad["text"], TEXT)):
+    for line, limit in ((ad["title"], limits[0]), (ad["text"], limits[1])):
         if why := problem(line, limit, known, foreign, own):
             return f"«{line}»: {why}"
     title, text = keywords.stems(ad["title"]), keywords.stems(ad["text"])
@@ -146,7 +150,8 @@ async def _links(raw: list[dict], pages: list[dict], known: str, foreign: list[s
     return (good if len(good) >= LINKS[0] else []), refused
 
 
-async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
+async def write(prof: dict, kw: dict, model: str | None = None, platform: str = "yandex_direct") -> dict:
+    limits, vk = LIMITS[platform], platform != "yandex_direct"  # у VK нет уточнений и быстрых ссылок
     known, foreign = facts(prof), prof.get("foreign_names", []) + kw.get("brands", [])
     own = own_caps(prof)
     audience = "\n".join(i["value"] for i in prof["audience"])
@@ -159,7 +164,7 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
     for attempt in range(2):  # вторая попытка — с объяснением, что отклонено
         listing = "\n".join(f"Группа {n}. {kw['groups'][n]['name']}: "
                             + ", ".join(p["phrase"] for p in kw["groups"][n]["phrases"][:12]) for n in todo)
-        answer = (await llm.ask("ads", f"Факты:\n{known}\n\nПокупатели:\n{audience}\n\nСтраницы сайта:\n{listed}\n\n{listing}{notes}", SCHEMA, model)).data
+        answer = (await llm.ask(PROMPTS[platform], f"Факты:\n{known}\n\nПокупатели:\n{audience}\n\nСтраницы сайта:\n{listed}\n\n{listing}{notes}", SCHEMA, model)).data
         rejected, ready = [], {}
         for g in answer["groups"]:
             n = g["index"]
@@ -177,7 +182,7 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
                     break
                 if (ad["title"], ad["text"]) in refused:
                     continue
-                if why := pair_problem(ad, taken, known, foreign, own):
+                if why := pair_problem(ad, taken, known, foreign, own, limits):
                     rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — {why}")
                 # пустой группу не оставляем: в последней попытке первое объявление может повторить чужое
                 elif (taken or not attempt) and elsewhere(ad, [done[m] + ready.get(m, []) for m in done if m != n]):
@@ -191,9 +196,9 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
                 rejected.append(f"Группа {n}: {ad['title']} | {ad['text']} — {bad[i]}")
             else:
                 done[n].append(ad)
-        if not callouts:
+        if not callouts and not vk:
             callouts = [c for c in dict.fromkeys(map(_clean, answer["callouts"])) if not problem(c, CALLOUT, known, foreign, own)][:4]
-        links = links or answer.get("sitelinks", [])
+        links = links or ([] if vk else answer.get("sitelinks", []))
         todo = [n for n in todo if len(done[n]) < MAX_ADS]
         if not todo:
             break
@@ -206,7 +211,7 @@ async def write(prof: dict, kw: dict, model: str | None = None) -> dict:
 
 
 def from_form(form: dict[str, list[str]], old: dict, base: str,
-              own: set[str] = frozenset()) -> tuple[dict, list[str]]:
+              own: set[str] = frozenset(), limits: tuple[int, int] = (TITLE, TEXT)) -> tuple[dict, list[str]]:
     """Правки владельца. Числа и названия он подтверждает сам, поэтому проверяются только правила площадки."""
     def lines(name: str) -> list[str]:
         raw = "\n".join(form.get(name) or []).splitlines()
@@ -233,7 +238,7 @@ def from_form(form: dict[str, list[str]], old: dict, base: str,
             if not title and not text:  # пустая пара — объявление удалено
                 continue
             ad = {"angle": old_ads[k].get("angle") if k < len(old_ads) else None, "title": title, "text": text}
-            if why := pair_problem(ad, new, f"{title} {text}", [], own):
+            if why := pair_problem(ad, new, f"{title} {text}", [], own, limits):
                 errors.append(f"{g['name']}: {why}")
             new.append(ad)
         if not new:

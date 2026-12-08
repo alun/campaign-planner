@@ -129,18 +129,42 @@ async def token(force: bool = False) -> str:
         return t["access_token"]
 
 
-async def call(method: str, path: str, sudo: str | None = None, params: dict | None = None, json: dict | None = None):
+ORD = ("VK не создаёт объявления, пока в кабинете не заполнены данные рекламодателя для маркировки. Заполните их "
+       "в кабинете VK Рекламы («Настройки → Реквизиты» или по запросу VK) и сохраните ещё раз.")
+
+
+class NotFound(UserError):
+    pass
+
+
+def codes(body) -> list[str]:
+    """Все коды ошибок ответа, включая вложенные по полям: {"error": {"fields": {"banners": {"items": [...]}}}}."""
+    if isinstance(body, dict):
+        return ([body["code"]] if isinstance(body.get("code"), str) else []) + [c for v in body.values() for c in codes(v)]
+    if isinstance(body, list):
+        return [c for v in body for c in codes(v)]
+    return []
+
+
+async def call(method: str, path: str, sudo: str | None = None, params: dict | None = None, json: dict | None = None,
+               files: dict | None = None):
     """Запрос к API от имени кабинета сервиса; sudo — username кабинета владельца, выдавшего доступ."""
     params = {**(params or {}), **({"sudo": sudo} if sudo else {})}
-    resp = await _send(method, path, await token(), params=params, json=json)
+    kw = {"files": files} if files else {"json": json}
+    resp = await _send(method, path, await token(), params=params, **kw)
     if resp.status_code == 401:  # токен отозван раньше срока — один раз берём новый
-        resp = await _send(method, path, await token(force=True), params=params, json=json)
+        resp = await _send(method, path, await token(force=True), params=params, **kw)
     body = _body(resp)
     code = _code(body)
     if resp.status_code == 403 and code in ("sudo_access_denied", "sudo_unknown_user"):
         raise AccessLost("Кабинет VK Рекламы больше не даёт доступ сервису. Выдайте доступ заново.")
     if resp.status_code >= 400:
-        log.warning("%s %s: HTTP %s %s", method, path, resp.status_code, code)
+        found = codes(body)
+        log.warning("%s %s: HTTP %s %s", method, path, resp.status_code, ",".join(dict.fromkeys(found)) or code)
+        if "ord_data_required" in found:
+            raise UserError(ORD)
+        if resp.status_code == 404:
+            raise NotFound("Не нашли это в кабинете VK Рекламы: его могли удалить.")
         raise UserError(f"VK Реклама ответила ошибкой ({code or resp.status_code}). Попробуйте ещё раз.")
     return body
 

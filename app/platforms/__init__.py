@@ -12,10 +12,10 @@
 
 from types import ModuleType
 
-from app.platforms import direct
+from app.platforms import direct, vk
 
-DIRECT = "yandex_direct"
-_ALL: dict[str, ModuleType] = {DIRECT: direct}
+DIRECT, VK = "yandex_direct", "vk_ads"
+_ALL: dict[str, ModuleType] = {DIRECT: direct, VK: vk}
 
 
 def get(name: str | None) -> ModuleType:
