@@ -112,7 +112,7 @@ class FakeVK:
             return {"id": 1, "account": {"type": "juridical", "balance": self.balance}}
         if path == "/api/v2/statistics/ad_plans/summary.json":
             return {"items": [{"id": params["id"], "total": {"base": {"spent": "8000"}}}]}
-        if path == "/api/v2/statistics/banners/day.json":  # формат по справке VK, вживую не проверен
+        if path == "/api/v2/statistics/banners/day.json":  # формат проверен вживую 08.12.2026 (без показов)
             self.stat_params = params
             return {"items": [{"id": int(i), "rows": self.days.get(int(i), [])} for i in params["id"].split(",")]}
         raise AssertionError(f"неожиданный запрос {method} {path}")
@@ -337,7 +337,8 @@ def test_vk_stats(monkeypatch):
         first, second = sorted(fake.banners)[:2]
         fake.days = {first: [{"date": "2026-12-02", "base": {"shows": 100, "clicks": 10, "spent": "100"}},
                              {"date": "2026-12-03", "base": {"shows": 50, "clicks": 5, "spent": "50"}}],
-                     second: [{"date": "2026-12-02", "base": {"shows": 30, "clicks": 1, "spent": "10"}}]}
+                     second: [{"date": "2026-12-02", "base": {"shows": 30, "clicks": 1, "spent": "10"}},
+                              {"date": "2026-12-04", "base": {"shows": 0, "clicks": 0, "spent": "0"}}]}  # пустые дни VK тоже отдаёт
         asked = {}
 
         async def utm(token, counter, goals, source, campaign, date1, date2):
@@ -356,6 +357,7 @@ def test_vk_stats(monkeypatch):
     assert asked == {"token": "mtok", "counter": 555, "goals": [7], "source": "vk", "campaign": str(d.campaign_id), "date1": "2026-12-01"}
     assert "Данные VK Рекламы" in page and "<b>180</b>показов" in page and "<b>16</b>кликов" in page and "<b>3</b>обращений" in page
     assert "195 ₽" in page  # 160 ₽ без НДС × 1,22
+    assert "04.12" not in page  # день без показов не показываем
     assert "Маникюр у дома" in page and "Запрос" not in page and "Внести в Директ" not in page and "пока не предлагает" in page
 
 

@@ -413,6 +413,8 @@ async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int], 
                 base = row.get("base") or {}
                 got = {"shows": int(base.get("shows") or 0), "clicks": int(base.get("clicks") or 0),
                        "cost": float(base.get("spent") or 0) * VAT}
+                if not any(got.values()):  # VK отдаёт и дни без показов — как у Директа, их не показываем
+                    continue
                 day = days.setdefault(row["date"], {"date": row["date"], **zero})
                 ad = by_ad.setdefault(int(item["id"]), {**zero})
                 for m, v in got.items():
