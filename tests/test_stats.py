@@ -279,6 +279,25 @@ def test_guard_failure_is_recorded(monkeypatch):
     assert asyncio.run(guard.tick()) == 0
 
 
+def test_guard_tells_owner_once_when_it_cannot_check(monkeypatch):
+    fake, uid, url = _saved(monkeypatch, "guard-noauth")
+    camp = fake.db["campaigns"][0]
+    camp["Status"], camp["State"] = "ACCEPTED", "ON"
+    with get_session() as s:
+        d = s.query(Draft).join(Plan, Plan.id == Draft.plan_id).filter(Plan.public_id == url.split("/")[2]).one()
+        for other in s.query(Draft).filter(Draft.id != d.id):
+            other.state = "failed"
+        s.commit()
+
+    async def revoked(token, cid):
+        raise UserError("Директ больше не принимает доступ.")
+    monkeypatch.setattr(direct, "status", revoked)
+    sent = _telegram(monkeypatch)
+    assert asyncio.run(guard.tick()) == 1
+    assert len(sent) == 1 and sent[0][0] == uid and "не может проверить" in sent[0][1] and f"№ {d.campaign_id}" in sent[0][1]
+    assert asyncio.run(guard.tick()) == 1 and len(sent) == 1  # следующий час — без повтора
+
+
 def test_interrupted_work_is_released():
     with get_session() as s:
         s.add(Stat(draft_id=987654, version=1, state="applying", goals=[], log=[]))

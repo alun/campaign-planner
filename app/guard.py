@@ -50,6 +50,8 @@ async def tick() -> int:
                          .join(Business, Business.id == Plan.business_id)
                          .join(AdAccount, (AdAccount.user_id == Business.user_id) & (AdAccount.external_id == Draft.account_id))
                          .where(Draft.state == "saved", Draft.campaign_id.is_not(None))).all()
+        broken_before = {c.draft_id for c in s.scalars(select(Check).where(Check.error.is_not(None)))}
+    lost: dict[int, list[str]] = {}  # владелец → кампании, которые автопауза только что перестала проверять
     for d, budget, enc, user_id in rows:
         why, error = None, None
         try:
@@ -73,8 +75,14 @@ async def tick() -> int:
             # остановить нужно, а не вышло: владелец должен узнать сразу, не открывая сервис
             await telegram.send(user_id, f"Кампанию № {d.campaign_id} нужно остановить ({why}), но пауза не прошла: {error} "
                                          "Поставьте её на паузу в Директе.")
+        elif error and d.id not in broken_before:
+            lost.setdefault(user_id, []).append(f"№ {d.campaign_id}: {error}")
         _done(d.id, error)
         failed += bool(error)
+    for user_id, items in lost.items():
+        # Один раз при переходе «проверялась → не проверяется», а не каждый час: иначе владелец не узнает, что защиты нет
+        await telegram.send(user_id, "Автопауза не может проверить кампании, пока это так — не остановит их при перерасходе.\n"
+                            + "\n".join(items))
     log.info("guard: кампаний %s, с ошибкой %s", len(rows), failed)
     return failed
 
