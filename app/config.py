@@ -41,6 +41,7 @@ class Settings:
     telegram_bot_token: str | None = None
     # Метка в начале сообщений бота: один бот на prod и qa, сообщения тестовой среды так видно сразу
     telegram_prefix: str = ""
+    vk_api_url: str = "https://ads.vk.ru"
     # Раннер очереди в веб-процессе. В Kubernetes выключен: задачи берёт отдельный под-воркер (python -m app.worker)
     jobs_in_web: bool = True
 
@@ -71,6 +72,7 @@ def load() -> Settings:
         resume=os.environ.get("RESUME_ON_START", "1") != "0",
         telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
         telegram_prefix=os.environ.get("TELEGRAM_PREFIX") or "",
+        vk_api_url=(os.environ.get("VK_API_URL") or "https://ads.vk.ru").rstrip("/"),
         jobs_in_web=os.environ.get("JOBS_IN_WEB", "1") != "0",
     )
 

@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, images, jobs, launch, marking, plan, remote, resume, stats, telegram, yandex
+from app import adjust, business, images, jobs, launch, marking, plan, remote, resume, stats, telegram, vk, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, User, get_session, init_db, utcnow
@@ -31,6 +31,7 @@ app.include_router(plan.router)
 app.include_router(launch.router)
 app.include_router(adjust.router)
 app.include_router(telegram.router)
+app.include_router(vk.router)
 app.include_router(remote.router)
 app.include_router(stats.router)
 app.include_router(marking.router)
@@ -221,7 +222,8 @@ async def account(request: Request):
         return RedirectResponse("/", status_code=303)
     with get_session() as s:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
-    ctx: dict = {"user": user, "account": acc, "telegram": await telegram.view(request, user.id)}
+    ctx: dict = {"user": user, "account": acc, "telegram": await telegram.view(request, user.id),
+                 "vk": await vk.view(user.id)}
     ctx["remote_on"] = remote.enabled()
     if acc:
         token = decrypt(acc.access_token_enc)

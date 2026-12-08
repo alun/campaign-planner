@@ -138,6 +138,26 @@
 {% endif %}
 
 <div class="card">
+  <h2>{{ icon("campaigns") }}Кабинет VK Рекламы</h2>
+  {% if vk.account %}
+    <p class="ok">✓ Подключён кабинет <b>{{ vk.account.name }}</b> <span class="muted">№ {{ vk.account.external_id }}</span></p>
+    {% if vk.error %}<p class="warn">{{ vk.error }}</p>{% endif %}
+    <p class="muted">Ключи хранятся зашифрованными. client_id: {{ vk.account.client_id[:4] }}…</p>
+    <details><summary>Заменить ключи</summary>{% include "_vk_keys.html" %}</details>
+    <form method="post" action="/account/vk/disconnect" style="margin-top:12px">
+      <button class="btn btn-link" type="submit">Отключить и удалить ключи</button></form>
+  {% else %}
+    <p>Чтобы сервис мог работать с VK Рекламой, нужны ключи доступа к API вашего кабинета.</p>
+    <ol class="steps">
+      <li>В кабинете <a href="https://ads.vk.ru/hq/settings" target="_blank" rel="noopener">VK Рекламы</a> заполните реквизиты и дождитесь их проверки.</li>
+      <li>«Настройки → Доступ к API → Запросить доступ». После одобрения там появятся client_id и client_secret.</li>
+      <li>Вставьте их сюда. client_secret VK показывает только один раз — скопируйте его сразу.</li>
+    </ol>
+    {% include "_vk_keys.html" %}
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>{{ icon("bell") }}Telegram</h2>
   <p class="muted">Бот напишет о модерации, запуске, паузе и снижении бюджета, которые вы делаете в сервисе, и о сбоях этих действий.</p>
   {% if telegram.off %}<p>На этом сервере Telegram пока не настроен.</p>
