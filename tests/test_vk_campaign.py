@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from PIL import Image as Pil
 from sqlalchemy import select
 
-from app import ads, guard, vk
+from app import ads, guard, icons, vk
 from app.db import Business, Draft, Image, Plan, User, VkAccount, get_session
 from app.errors import UserError
 from app.main import app
@@ -114,14 +114,23 @@ class FakeVK:
         raise AssertionError(f"неожиданный запрос {method} {path}")
 
 
-def _setup(c, monkeypatch, fake):
+def _png(w, h, color=(10, 120, 200, 255)) -> bytes:
+    buf = io.BytesIO()
+    Pil.new("RGBA", (w, h), color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _setup(c, monkeypatch, fake, icon: bytes | None = None):
     async def write(prof, kw, model=None, platform="yandex_direct"):
         assert platform == "vk_ads"
         return {"groups": [{"name": g["name"], "url": None, "ads": [
             {"angle": "query", "title": f"{g['name']} у дома", "text": "Запишитесь онлайн"},
             {"angle": "offer", "title": f"{g['name']} за час", "text": "Ждём вас без очереди"}]} for g in kw["groups"]],
             "callouts": [], "sitelinks": [], "sitelinks_refused": []}
+    async def find(url):  # сайт в тестах не читаем: иконка — та, что передал тест
+        return (icons.square(icon), url + "apple-touch-icon.png") if icon else None
     monkeypatch.setattr(ads, "write", write)
+    monkeypatch.setattr(icons, "find", find)
     monkeypatch.setattr(vk, "call", fake)
     monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id="c", vk_client_secret="s"))
     pvk._package.clear()
@@ -254,6 +263,58 @@ def test_vk_radius_from_point(monkeypatch):
     assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec)) == ["география"]
     g["targetings"]["geo"] = {"regions": [5506]}
     assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec)) == ["география"]
+
+
+def test_icon_candidates_and_square(monkeypatch):
+    html = ('<link rel="icon" href="/f16.png" sizes="16x16"><link rel="apple-touch-icon" href="t.png">'
+            '<link rel="icon" type="image/svg+xml" href="/i.svg"><link rel="icon" href="/big.png" sizes="192x192">')
+    assert icons.candidates("https://a.ru/x/", html) == [
+        "https://a.ru/big.png", "https://a.ru/x/t.png", "https://a.ru/f16.png", "https://a.ru/apple-touch-icon.png", "https://a.ru/favicon.ico"]
+    wide = Pil.open(io.BytesIO(icons.square(_png(300, 150, (0, 0, 255, 0)))))  # прозрачное — на белом, вытянутое — с полями
+    assert wide.size == (256, 256) and wide.getpixel((5, 5)) == (255, 255, 255) and wide.getpixel((128, 128)) == (255, 255, 255)
+    assert Pil.open(io.BytesIO(icons.square(_png(300, 150)))).getpixel((128, 5)) == (255, 255, 255)
+    ico = io.BytesIO()
+    Pil.new("RGB", (256, 256), "red").save(ico, "ICO", sizes=[(16, 16), (32, 32), (256, 256)])
+    assert Pil.open(io.BytesIO(icons.square(ico.getvalue()))).getpixel((128, 128)) == (255, 0, 0)
+    for bad in (_png(48, 48), b"not an image"):
+        try:
+            icons.square(bad)
+            raise AssertionError("приняли плохую иконку")
+        except UserError:
+            pass
+    files = {"https://a.ru/big.png": _png(32, 32), "https://a.ru/x/t.png": _png(180, 180)}
+
+    async def page(url):
+        return "https://a.ru/x/", html
+
+    async def image(url):
+        if url not in files:
+            raise UserError("нет")
+        return files[url]
+    monkeypatch.setattr(icons.site, "read_page", page)
+    monkeypatch.setattr(icons.site, "read_image", image)
+    png, src = asyncio.run(icons.find("https://a.ru/x/"))
+    assert src == "https://a.ru/x/t.png" and Pil.open(io.BytesIO(png)).size == (256, 256)  # заявлен 192 px, а файл 32 px — пропустили
+
+
+def test_vk_icon_from_site_and_upload(monkeypatch):
+    fake = FakeVK()
+    with TestClient(app) as c:
+        url, p, page = _setup(c, monkeypatch, fake, icon=_png(180, 180, (200, 0, 0, 255)))
+        page = c.get(url).text
+        assert "Взята с сайта" in page and f"{url}/icon.png" in page and "логотип бизнеса" in page
+        got = Pil.open(io.BytesIO(c.get(url + "/icon.png").content))
+        assert got.size == (256, 256) and got.getpixel((128, 128)) == (200, 0, 0)
+        r = c.post(url + "/icon", content=_png(40, 40), headers={"Content-Type": "image/png"})
+        assert r.status_code == 400 and "мелкая" in r.json()["error"]
+        assert c.post(url + "/icon", content=_png(512, 512, (0, 150, 0, 255)), headers={"Content-Type": "image/png"}).json() == {"ok": True}
+        assert "Своя, загружена вами" in c.get(url).text
+        assert "совпали с планом" in c.post(url + "/draft").text
+    d = _draft(p.id)
+    assert d.spec["icon"] == "business" and (256, 256) in fake.uploads
+    with TestClient(app) as c:
+        _login(c, 999999)
+        assert c.get(url + "/icon.png").status_code == 404  # чужая иконка не отдаётся
 
 
 def test_vk_rules():

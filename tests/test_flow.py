@@ -806,7 +806,7 @@ def test_site_proxy_fallback(monkeypatch):
     import dataclasses
     calls = []
 
-    async def fetch(url, proxy):
+    async def fetch(url, proxy, image=False):
         calls.append((urlsplit(url).hostname, proxy))
         host = urlsplit(url).hostname
         if host == "missing.ru":

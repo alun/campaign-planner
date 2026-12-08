@@ -139,7 +139,8 @@ async def spec(sudo: str, plan: dict, b, marker: str, form: dict, pics: list) ->
     point = _point(form)
     return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"]), "start": s["start"],
             "end": s["end"], "regions": [] if point else await _regions(sudo, city), "point": point, "minus": s["minus"], "utm": UTM,
-            "icon": pics[0].id, "images": [i.id for i in pics], "groups": groups, "about": about}
+            "icon": "business" if b.icon_from not in (None, "not_found") else pics[0].id,
+            "images": [i.id for i in pics], "groups": groups, "about": about}
 
 
 # --- сохранение
@@ -178,6 +179,8 @@ async def _content(sudo: str, s: dict, images: dict[int, list[tuple[str, bytes]]
     """Картинка плана → номера её форматов в VK. Файлы от app/images.files: сначала широкая, потом квадрат."""
     out = {}
     for i, files in images.items():
+        if i == "business":  # иконка бизнеса — только иконкой
+            continue
         (wide_name, wide), (square_name, square) = files[0], files[1]
         out[i] = {"image_1080x607": await _upload(sudo, wide_name, wide, "image_1080x607"),
                   "image_600x600": await _upload(sudo, square_name, square, "image_600x600")}

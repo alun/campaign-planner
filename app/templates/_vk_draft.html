@@ -18,7 +18,33 @@
   <p>Сейчас план хранится только у нас. Сервис создаст в вашем кабинете VK кампанию <b>на паузе</b>.</p>
   <p class="warn">После сохранения VK сразу проверит объявления — отдельной отправки на модерацию у VK нет. Показы начнутся только после вашего запуска.</p>
   <p class="muted">Показываем в лентах ВКонтакте, Одноклассников и в рекламной сети VK людям из выбранного места, которые интересовались вашими запросами.
-    Картинки — выбранные выше, в форматах 1:1 и 16:9; иконка — из первой картинки.</p>
+    Картинки — выбранные выше, в форматах 1:1 и 16:9.</p>
+  <div id="vk-icon" style="display:flex;gap:14px;align-items:center;margin:12px 0">
+    {% if icon_ok %}<img src="/plan/{{ p.public_id }}/icon.png?v={{ b.icon_from|length }}" width="56" height="56" alt="Иконка объявлений" style="border-radius:50%;box-shadow:0 0 0 1px #e5e5ea">{% endif %}
+    <div style="flex:1">
+      <div><b>Иконка объявлений</b> — кружок рядом с названием в ленте.</div>
+      <div class="muted">{% if b.icon_from == "upload" %}Своя, загружена вами.{% elif icon_ok %}Взята с сайта.{% elif b.icon_from == "not_found" %}На сайте нет логотипа или фавиконки от {{ icon_min }} px — сейчас иконкой станет первая выбранная картинка.{% else %}Пока нет — иконкой станет первая выбранная картинка.{% endif %}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <label class="btn btn-link" style="cursor:pointer">Загрузить свою<input type="file" accept="image/png,image/jpeg,image/x-icon" data-icon-file hidden></label>
+        <button class="btn btn-link" type="submit" form="vk-icon-find">Найти на сайте</button>
+      </div>
+      <p class="warn" data-icon-error hidden></p>
+    </div>
+  </div>
+  <form id="vk-icon-find" method="post" action="/plan/{{ p.public_id }}/icon/find"></form>
+  <script>
+  document.querySelector("[data-icon-file]").addEventListener("change", async e => {
+    const file = e.target.files[0], err = document.querySelector("[data-icon-error]");
+    if (!file) return;
+    err.hidden = true;
+    try {
+      const r = await fetch("/plan/{{ p.public_id }}/icon", {method: "POST", body: file, headers: {"Content-Type": file.type || "application/octet-stream"}});
+      if (r.ok) { location.hash = "vk-icon"; location.reload(); return; }
+      err.textContent = (await r.json()).error || "Не удалось загрузить иконку.";
+    } catch { err.textContent = "Не удалось загрузить иконку: нет связи с сервисом."; }
+    err.hidden = false;
+  });
+  </script>
   <p class="muted">В VK запишем {{ limit }} ₽ на весь срок, {{ p.days }} дн.: это {{ p.budget }} ₽ минус НДС и запас 10%, вниз до 100 ₽. Ставку ведёт VK.</p>
   <form method="post" action="/plan/{{ p.public_id }}/draft">
   {% if d %}{{ where(d.spec) }}

@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, direct_session, forecast, images, jobs, keywords, platforms, profile, remote, telegram, topics
+from app import ads, direct, direct_session, forecast, icons, images, jobs, keywords, platforms, profile, remote, telegram, topics
 from app.business import outdated, own, read_form
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Image, Plan, get_session
@@ -89,6 +89,8 @@ async def _task(plan_id: int, b: Business, budget: int, days: int, platform: str
         if platform == platforms.DIRECT:
             values["forecast"] = await _forecast(b, budget, days)
         else:  # у VK прогноза по запросам нет: фразы для него — интерес аудитории, а не поиск
+            if b.icon_from is None:  # иконка объявлений — с сайта, один раз на бизнес (ВК-06)
+                await icons.find_for(b)
             values["forecast"] = {"error": "Прогноза для VK Рекламы нет: VK не считает его заранее для таких кампаний. "
                                            "Начните с небольшой суммы и смотрите расход в кабинете VK."}
         f = values["forecast"]
@@ -214,7 +216,50 @@ async def show(request: Request, plan_id: str):
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
                   pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN,
                   warnings=topics.warnings(b.profile or {}), limit=pf.limit(p.budget), running=p.state == "running",
-                  about=_last_about(b.id) if p.platform == platforms.VK else "")
+                  about=_last_about(b.id) if p.platform == platforms.VK else "", icon_ok=_icon_ok(b), icon_min=icons.MIN)
+
+
+def _icon_ok(b: Business) -> bool:
+    return b.icon_from not in (None, "not_found")
+
+
+@router.get("/plan/{plan_id}/icon.png")
+def icon_png(request: Request, plan_id: str):
+    found = _find(request, plan_id)
+    with get_session() as s:
+        data = s.scalar(select(Business.icon).where(Business.id == found[1].id)) if found else None
+    if not data:
+        return Response(status_code=404)
+    return Response(data, media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.post("/plan/{plan_id}/icon/find")
+async def icon_find(request: Request, plan_id: str):
+    """Поискать иконку на сайте ещё раз (например, после того как владелец добавил её на сайт)."""
+    found = _find(request, plan_id)
+    if not found:
+        return RedirectResponse("/", status_code=303)
+    if not await icons.find_for(found[1]):
+        return error_page(request, "Иконка не найдена", f"На сайте нет логотипа или фавиконки от {icons.MIN}×{icons.MIN} px. "
+                                                        "Загрузите свою картинку — квадратную, PNG или JPEG.")
+    return RedirectResponse(f"/plan/{plan_id}#vk-icon", status_code=303)
+
+
+@router.post("/plan/{plan_id}/icon")
+async def icon_upload(request: Request, plan_id: str):
+    """Своя иконка: файл приходит телом запроса (без multipart), приводится к 256×256."""
+    found = _find(request, plan_id)
+    if not found:
+        return JSONResponse({"error": "нет доступа"}, status_code=403)
+    body = await request.body()
+    if not body or len(body) > icons.MAX_UPLOAD:
+        return JSONResponse({"error": f"Файл пустой или больше {icons.MAX_UPLOAD // 1_000_000} МБ."}, status_code=400)
+    try:
+        png = icons.square(body)
+    except UserError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    icons.keep(found[1].id, png, "upload")
+    return JSONResponse({"ok": True})
 
 
 def _last_about(business_id: int) -> str:
@@ -412,10 +457,16 @@ async def _save_draft(d: Draft, pf, conn) -> None:
         ids = d.spec.get("images") or []
         with get_session() as s:
             chosen = list(s.scalars(select(Image).where(Image.id.in_(ids)).order_by(Image.n)))
+            icon = s.scalar(select(Business.icon).join(Plan, Plan.business_id == Business.id).where(Plan.id == d.plan_id)) \
+                if d.spec.get("icon") == "business" else None
         # черновик, начатый до привязки картинок к группам: все картинки ко всем группам
         spec = {**d.spec, "groups": [{**g, "images": g.get("images", ids)} for g in d.spec["groups"]]}
-        wrong = await pf.save(conn, spec, lambda cid: _set_draft(d.id, campaign_id=cid),
-                                  {i.id: images.files(i) for i in chosen}, lambda h: _keep_hashes(d.id, h))
+        files = {i.id: images.files(i) for i in chosen}
+        if d.spec.get("icon") == "business":
+            if not icon:
+                raise UserError("Иконка бизнеса пропала. Загрузите её заново на странице плана и сохраните ещё раз.")
+            files["business"] = [None, (f"shoutout-icon-{d.plan_id}", icon)]
+        wrong = await pf.save(conn, spec, lambda cid: _set_draft(d.id, campaign_id=cid), files, lambda h: _keep_hashes(d.id, h))
         values = {"state": "saved", "error": None, "mismatches": wrong}
     except UserError as e:
         values = {"state": "failed", "error": str(e)}

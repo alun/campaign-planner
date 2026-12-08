@@ -200,7 +200,7 @@
   <h2>{{ "Картинки для объявлений VK" if is_vk else "Картинки для сайтов-партнёров (РСЯ)" }}</h2>
   {% set busy = pics|selectattr("state", "equalto", "running")|list %}
   {% set ready = pics|selectattr("state", "equalto", "ready")|list %}
-  {% if is_vk %}<p class="muted">В VK объявление без картинки не принимают: выберите хотя бы одну. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата VK: квадрат и 16:9; иконка объявления — из первой выбранной.</p>
+  {% if is_vk %}<p class="muted">В VK объявление без картинки не принимают: выберите хотя бы одну. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата VK: квадрат и 16:9. Иконка объявления — ниже, в блоке «Кампания в VK Рекламе».</p>
   {% else %}<p class="muted">На сайтах-партнёрах объявление с картинкой заметнее. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата Директа: квадрат и 16:9.</p>{% endif %}
   {% if busy %}<p class="loading">Рисуем… Одна картинка — около минуты. Страница обновится сама.</p><script>poll(6000)</script>{% endif %}
   {% macro where(im) %}{% set g = p.ads.groups[im.ad_group] if im.ad_group is not none and im.ad_group < p.ads.groups|length else none %}<span class="tag tag-plain">{{ "к группе «%s»"|format(g.name) if g else "ко всем объявлениям" }}</span>{% endmacro %}
@@ -256,7 +256,8 @@
   {% set flat = [] %}{% for g in p.ads.groups %}{% for a in variants(g) %}{% set _ = flat.append((a, g.url or b.url)) %}{% endfor %}{% endfor %}
   {% if shown and flat %}
   {% set icon_id = (d.spec.images[0] if d and d.spec.images else (shown|selectattr("chosen")|map(attribute="id")|first)) %}
-  {% macro vk_icon(cls="vk-icon") %}<img data-vk-icon src="{% if icon_id %}/plan/{{ p.public_id }}/images/{{ icon_id }}.jpg?kind=square{% endif %}" alt="" class="{{ cls }}">{% endmacro %}
+  {% set biz_icon = d.spec.icon == "business" if d else icon_ok %}
+  {% macro vk_icon(cls="vk-icon") %}<img {% if not biz_icon %}data-vk-icon {% endif %}src="{% if biz_icon %}/plan/{{ p.public_id }}/icon.png?v={{ (b.icon_from or '')|length }}{% elif icon_id %}/plan/{{ p.public_id }}/images/{{ icon_id }}.jpg?kind=square{% endif %}" alt="" class="{{ cls }}">{% endmacro %}
   {% if is_vk %}<style>
   /* размеры, шрифты и цвета сняты с предпросмотра в кабинете VK Рекламы 08.12.2026 */
   .vk-places{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
@@ -299,7 +300,7 @@
   </style>{% endif %}
   <div id="previews"{% if not d and not shown|selectattr("chosen")|list %} hidden{% endif %}>
   <h3>Так объявление может выглядеть {{ "в VK" if is_vk else "на сайте-партнёре" }}</h3>
-  <p class="muted">{% if is_vk %}По примеру на каждую выбранную картинку, с объявлением её группы, как в предпросмотре кабинета VK. Иконка в кружке — первая выбранная картинка. Место показа и формат выбирает VK.{% else %}По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает Директ.{% endif %}</p>
+  <p class="muted">{% if is_vk %}По примеру на каждую выбранную картинку, с объявлением её группы, как в предпросмотре кабинета VK. Иконка в кружке — {{ "логотип бизнеса" if biz_icon else "первая выбранная картинка" }}. Место показа и формат выбирает VK.{% else %}По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает Директ.{% endif %}</p>
   {% if is_vk %}<div class="vk-places" role="group" aria-label="Место показа">{% for key, label in (("post", "Пост и колонка"), ("native", "Нативный блок"), ("full", "Полноэкранный блок")) %}<button type="button" data-place-btn="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>{% endfor %}</div>{% endif %}
   <div {% if is_vk %}class="vk-grid"{% else %}style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;align-items:start"{% endif %}>
   {% for im in shown %}

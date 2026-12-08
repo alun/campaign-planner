@@ -141,6 +141,9 @@ class Business(Base):
     profile: Mapped[dict | None] = mapped_column(JSON)
     keywords: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # иконка объявлений VK, PNG 256×256 (app/icons.py); icon_from — адрес на сайте, "upload" или "not_found" (искали, нет)
+    icon: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    icon_from: Mapped[str | None] = mapped_column(String(1000))
 
 
 class Plan(Base):

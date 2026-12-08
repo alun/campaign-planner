@@ -78,20 +78,21 @@ BLOCKED = {401, 403, 407, 429, 451}
 _via_proxy: set[str] = set()  # сайты, которые напрямую не открылись, а через прокси открылись
 
 
-async def _get(url: str) -> tuple[str, str]:
-    """Сначала напрямую; если сайт не ответил или похоже закрыл доступ, через SITE_PROXY (например, прокси в России)."""
+async def _get(url: str, image: bool = False) -> tuple[str, str | bytes]:
+    """Сначала напрямую; если сайт не ответил или похоже закрыл доступ, через SITE_PROXY (например, прокси в России).
+    image — картинка (иконка сайта): вернуть байты, а не HTML."""
     host = urlsplit(normalize_url(url)).hostname
     proxy = settings.site_proxy
     if proxy and host in _via_proxy:
-        return await _fetch(url, proxy)
+        return await _fetch(url, proxy, image)
     try:
-        return await _fetch(url, None)
+        return await _fetch(url, None, image)
     except (Refused, httpx.HTTPError) as e:
         if not proxy:
             raise
         log.info("site %s: напрямую не открылся (%s), пробуем через прокси", host, type(e).__name__)
         try:
-            result = await _fetch(url, proxy)
+            result = await _fetch(url, proxy, image)
         except (UserError, httpx.HTTPError) as again:
             log.info("site %s: через прокси тоже нет (%s)", host, type(again).__name__)
             raise e
@@ -99,7 +100,7 @@ async def _get(url: str) -> tuple[str, str]:
         return result
 
 
-async def _fetch(url: str, proxy: str | None) -> tuple[str, str]:
+async def _fetch(url: str, proxy: str | None, image: bool = False) -> tuple[str, str | bytes]:
     """Итоговый адрес и HTML. Напрямую соединяемся с проверенным IP; через прокси адрес разрешает прокси,
     но имя всё равно проверяем: внутренние адреса не открываем. Каждый редирект проверяется заново."""
     for _ in range(5):
@@ -124,7 +125,9 @@ async def _fetch(url: str, proxy: str | None) -> tuple[str, str]:
                     continue
                 if resp.status_code in BLOCKED or resp.status_code >= 500:
                     raise Refused(f"Сайт не пустил нас (код {resp.status_code}). Проверьте адрес или заполните описание вручную.")
-                if resp.status_code != 200 or "html" not in resp.headers.get("content-type", "html"):
+                kind = resp.headers.get("content-type", "")
+                wrong = ("html" in kind or kind.startswith("text/")) if image else "html" not in (kind or "html")
+                if resp.status_code != 200 or wrong:
                     raise UserError(f"Сайт ответил кодом {resp.status_code} или не отдал страницу. "
                                     "Проверьте адрес или заполните описание вручную.")
                 body = b""
@@ -132,6 +135,8 @@ async def _fetch(url: str, proxy: str | None) -> tuple[str, str]:
                     body += chunk
                     if len(body) > MAX_BYTES:
                         break
+                if image:
+                    return url, body
                 try:
                     return url, body.decode(resp.charset_encoding or "utf-8", "replace")
                 except LookupError:
@@ -263,3 +268,13 @@ async def read_site(url: str) -> tuple[str, list[dict]]:
     if sum(len(t) for _, t in pages) < 200:
         raise UserError("На сайте почти нет текста, который можно прочитать. Заполните описание вручную.")
     return result, inner_links(start, links) + anchors
+
+
+async def read_image(url: str) -> bytes:
+    """Картинка с сайта клиента (иконка) — с теми же проверками адреса и прокси, что и страницы."""
+    return (await _get(url, image=True))[1]
+
+
+async def read_page(url: str) -> tuple[str, str]:
+    """Итоговый адрес и HTML одной страницы."""
+    return await _get(url)
