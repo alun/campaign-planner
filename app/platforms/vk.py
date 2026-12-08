@@ -26,6 +26,40 @@ TITLE_MAX, TEXT_MAX = 40, 90
 # «О рекламодателе» в объявлении: продавец при дистанционной продаже товаров (закон о рекламе), иначе модерация отклонит.
 # Имя поля прочитано из объявления, заполненного в кабинете VK, 08.12.2026
 ABOUT, ABOUT_MAX = "about_company_115", 115
+# Радиус от точки (targetings.geo.local_geo): VK принимает 500–50 000 м, точки заменяют регионы (проверено 08.12.2026)
+RADIUS_MIN, RADIUS_MAX = 500, 50_000
+
+
+def _point(form: dict) -> dict | None:
+    """Точка и радиус из формы плана или None, если выбраны города."""
+    def one(k: str) -> str:
+        return ((form.get(k) or [""])[0]).strip()
+    if one("geo_mode") != "radius":
+        return None
+    try:
+        lat, lng, km = float(one("lat")), float(one("lng")), float(one("radius_km"))
+    except ValueError:
+        raise UserError("Поставьте точку на карте и выберите радиус — или переключитесь на города.")
+    radius = round(km * 1000)
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180) or not RADIUS_MIN <= radius <= RADIUS_MAX:
+        raise UserError(f"Радиус — от {RADIUS_MIN / 1000:g} до {RADIUS_MAX // 1000} км.")
+    return {"lat": round(lat, 6), "lng": round(lng, 6), "radius": radius, "label": " ".join(one("label").split())[:255]}
+
+
+def _geo(s: dict) -> dict:
+    p = s.get("point")
+    if p:
+        return {"local_geo": {"locations": [{k: p[k] for k in ("lat", "lng", "radius", "label")}], "visit_type": "all"}}
+    return {"regions": s["regions"]}
+
+
+def _same_geo(got: dict, s: dict) -> bool:
+    p = s.get("point")
+    if not p:
+        return not got.get("local_geo") and sorted(got.get("regions") or []) == sorted(s["regions"])
+    locs = (got.get("local_geo") or {}).get("locations") or []
+    return not got.get("regions") and len(locs) == 1 and round(locs[0].get("lat", 0), 5) == round(p["lat"], 5) \
+        and round(locs[0].get("lng", 0), 5) == round(p["lng"], 5) and int(locs[0].get("radius") or 0) == p["radius"]
 # пакет «Сайт», оплата за клик; номер не вписываем: у двух таких пакетов VK уже закрыл создание кампаний
 PACKAGE = "or_tt_crossdevice_site_multiformat_all_cpc_conversions"
 UTM = "utm_source=vk&utm_medium=cpc&utm_campaign={{ad_plan_id}}&utm_content={{banner_id}}"
@@ -102,8 +136,9 @@ async def spec(sudo: str, plan: dict, b, marker: str, form: dict, pics: list) ->
     about = " ".join(((form.get("about") or [""])[0]).split())
     if len(about) > ABOUT_MAX:
         raise UserError(f"«О рекламодателе» — до {ABOUT_MAX} символов, сейчас {len(about)}. Сократите.")
+    point = _point(form)
     return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"]), "start": s["start"],
-            "end": s["end"], "regions": await _regions(sudo, city), "minus": s["minus"], "utm": UTM,
+            "end": s["end"], "regions": [] if point else await _regions(sudo, city), "point": point, "minus": s["minus"], "utm": UTM,
             "icon": pics[0].id, "images": [i.id for i in pics], "groups": groups, "about": about}
 
 
@@ -183,7 +218,7 @@ def _banners(g: dict, url_id: int, content: dict[int, dict], about: str = "") ->
 async def _group(sudo: str, s: dict, n: int, g: dict, pkg: int) -> dict:
     seg = await _segment(sudo, f"{s['name']} · {n + 1}"[:255], g["phrases"], s["minus"])
     return {"name": g["name"], "package_id": pkg, "utm": s["utm"], "enable_utm": True,
-            "targetings": {"geo": {"regions": s["regions"]}, "segments": [seg]}}
+            "targetings": {"geo": _geo(s), "segments": [seg]}}
 
 
 def _plan_body(s: dict) -> dict:
@@ -262,7 +297,7 @@ async def check(sudo: str, cid: int, s: dict, geo: dict | None = None) -> list[s
     groups = await _groups(sudo, cid)
     if sorted(g["name"] for g in groups) != sorted(g["name"] for g in s["groups"]):
         out.append("группы объявлений")
-    if any(sorted(((g.get("targetings") or {}).get("geo") or {}).get("regions") or []) != sorted(s["regions"]) for g in groups):
+    if any(not _same_geo((g.get("targetings") or {}).get("geo") or {}, s) for g in groups):
         out.append("география")
     if any(g.get("utm") != s["utm"] for g in groups):
         out.append("метки UTM")

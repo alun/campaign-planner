@@ -227,6 +227,29 @@ def test_vk_launch_pause_and_guard(monkeypatch):
         assert plan["status"] == "blocked"
 
 
+def test_vk_radius_from_point(monkeypatch):
+    """Радиус от точки вместо городов (ВК-07): local_geo в каждой группе, сверка точки и радиуса."""
+    fake = FakeVK()
+    with TestClient(app) as c:
+        url, p, _ = _setup(c, monkeypatch, fake)
+        page = c.get(url).text
+        assert "Радиус от точки" in page and "Города из описания: Москва" in page
+        geo = {"geo_mode": "radius", "lat": "55.757000", "lng": "37.615000", "label": " Тверская,  1 "}
+        assert "от 0.5 до 50 км" in c.post(url + "/draft", data={**geo, "radius_km": "51"}).text and not _draft(p.id)
+        assert "Поставьте точку" in c.post(url + "/draft", data={**geo, "lat": "", "radius_km": "3"}).text
+        assert "совпали с планом" in c.post(url + "/draft", data={**geo, "radius_km": "42.5"}).text
+        assert "радиус 42,5 км от точки «Тверская, 1»" in c.get(url).text
+    d = _draft(p.id)
+    assert d.spec["point"] == {"lat": 55.757, "lng": 37.615, "radius": 42500, "label": "Тверская, 1"} and d.spec["regions"] == []
+    loc = {"lat": 55.757, "lng": 37.615, "radius": 42500, "label": "Тверская, 1"}
+    assert all(g["targetings"]["geo"] == {"local_geo": {"locations": [loc], "visit_type": "all"}} for g in fake.groups.values())
+    g = next(iter(fake.groups.values()))
+    g["targetings"]["geo"]["local_geo"]["locations"][0] = {**loc, "radius": 3000, "address": ""}  # поменяли в кабинете
+    assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec)) == ["география"]
+    g["targetings"]["geo"] = {"regions": [5506]}
+    assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, d.spec)) == ["география"]
+
+
 def test_vk_rules():
     assert pvk.limit(10000) == 7300 and pvk.least(14) == 678 and pvk.limit(678) == 500 and not pvk.fits(677, 14)
     forty = "Маникюр и педикюр в салоне у дома, запись"[:40]

@@ -1,7 +1,10 @@
 {# Сохранение плана VK (specs/vk-ads.md, ВК-10): кампания создаётся на паузе, объявления сразу уходят на модерацию #}
 <div class="card">
   <h2>Кампания в VK Рекламе</h2>
+  {% set city = (b.keywords or {}).get("city") or (b.profile or {}).get("city") or "" %}
+  {% macro where(spec) %}<p>Где показывать: {% if spec.point %}радиус {{ ("%g"|format(spec.point.radius / 1000)).replace(".", ",") }} км от точки{% if spec.point.label %} «{{ spec.point.label }}»{% endif %}{% else %}{{ city or "вся Россия" }}{% endif %}</p>{% endmacro %}
   {% if d and d.state == "saved" %}
+  {{ where(d.spec) }}
   <p class="ok">✓ Сохранено в кабинете VK, кампания № {{ d.campaign_id }} на паузе. VK проверяет объявления, показов нет.</p>
   {% if d.mismatches %}<p class="warn">В кабинете отличается от вашего плана: {{ d.mismatches|join("; ") }}. Проверьте это в VK Рекламе до запуска.</p>
   {% else %}<p>Бюджет, срок, города, запросы и объявления в кабинете совпали с планом.</p>{% endif %}
@@ -14,10 +17,79 @@
   {% if d %}<p class="warn">{{ d.error }}{% if d.campaign_id %} Кампания № {{ d.campaign_id }} уже есть в кабинете: при повторе сервис добавит только недостающее.{% endif %}</p>{% endif %}
   <p>Сейчас план хранится только у нас. Сервис создаст в вашем кабинете VK кампанию <b>на паузе</b>.</p>
   <p class="warn">После сохранения VK сразу проверит объявления — отдельной отправки на модерацию у VK нет. Показы начнутся только после вашего запуска.</p>
-  <p class="muted">Показываем в лентах ВКонтакте, Одноклассников и в рекламной сети VK людям из городов описания, которые интересовались вашими запросами.
+  <p class="muted">Показываем в лентах ВКонтакте, Одноклассников и в рекламной сети VK людям из выбранного места, которые интересовались вашими запросами.
     Картинки — выбранные выше, в форматах 1:1 и 16:9; иконка — из первой картинки.</p>
   <p class="muted">В VK запишем {{ limit }} ₽ на весь срок, {{ p.days }} дн.: это {{ p.budget }} ₽ минус НДС и запас 10%, вниз до 100 ₽. Ставку ведёт VK.</p>
   <form method="post" action="/plan/{{ p.public_id }}/draft">
+  {% if d %}{{ where(d.spec) }}
+  {% else %}
+  <fieldset class="vk-geo">
+    <legend>Где показывать</legend>
+    <label class="check"><input type="radio" name="geo_mode" value="city" checked> Города из описания: {{ city or "вся Россия" }}</label>
+    <label class="check"><input type="radio" name="geo_mode" value="radius"> Радиус от точки на карте — для кафе, салона, магазина: показы тем, кто рядом</label>
+    <div data-geo-map hidden>
+      <div style="display:flex;gap:8px;margin:8px 0"><input type="text" data-geo-addr placeholder="Адрес, например {{ city or 'Москва' }}, Тверская, 1" style="flex:1">
+        <button type="button" class="btn btn-secondary" data-geo-find>Найти</button></div>
+      <div data-geo-canvas style="height:340px;border-radius:12px;z-index:0"></div>
+      <p class="muted" data-geo-msg aria-live="polite">Перетащите метку или нажмите на карту.</p>
+      <label style="display:flex;align-items:center;gap:12px">Радиус <input type="range" name="radius_km" min="0.5" max="50" step="0.5" value="3" style="flex:1" data-geo-radius> <b data-geo-km>3 км</b></label>
+      <p class="muted">VK: от 0,5 до 50 км. Точка заменяет города: показы только в круге. Для доставки обычно лучше город.</p>
+      <input type="hidden" name="lat" data-geo-lat><input type="hidden" name="lng" data-geo-lng><input type="hidden" name="label" data-geo-label>
+    </div>
+  </fieldset>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+  (() => {
+    const form = document.currentScript.closest("form"), $ = s => form.querySelector(s);
+    const box = $("[data-geo-map]"), msg = $("[data-geo-msg]"), range = $("[data-geo-radius]");
+    let map, marker, circle;
+    const nominatim = "https://nominatim.openstreetmap.org/";
+    const km = () => parseFloat(range.value);
+    const put = (ll, label) => {
+      marker.setLatLng(ll); circle.setLatLng(ll);
+      $("[data-geo-lat]").value = ll.lat.toFixed(6); $("[data-geo-lng]").value = ll.lng.toFixed(6);
+      if (label !== undefined) $("[data-geo-label]").value = label;
+    };
+    const named = async ll => {  // короткое имя точки — чтобы в плане и в VK было видно, что это за место
+      try {
+        const a = (await (await fetch(`${nominatim}reverse?format=json&accept-language=ru&zoom=18&lat=${ll.lat}&lon=${ll.lng}`)).json()).address || {};
+        const label = [[a.road, a.house_number].filter(Boolean).join(", "), a.city || a.town || a.village || ""].filter(Boolean).join(", ");
+        $("[data-geo-label]").value = label; msg.textContent = label || "Точка на карте";
+      } catch { msg.textContent = "Точка на карте"; }
+    };
+    const find = async (q, kind = "") => {
+      const d = await (await fetch(`${nominatim}search?format=json&accept-language=ru&countrycodes=ru&limit=1${kind}&q=${encodeURIComponent(q)}`)).json();
+      return d.length ? {ll: L.latLng(+d[0].lat, +d[0].lon), name: d[0].display_name} : null;
+    };
+    const open = async () => {
+      if (map) return;
+      map = L.map($("[data-geo-canvas]")).setView([55.7558, 37.6173], 11);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "© OpenStreetMap"}).addTo(map);
+      marker = L.marker(map.getCenter(), {draggable: true}).addTo(map);
+      circle = L.circle(map.getCenter(), {radius: km() * 1000, color: "#2688eb", fillOpacity: 0.1}).addTo(map);
+      marker.on("dragend", () => { put(marker.getLatLng()); named(marker.getLatLng()); });
+      map.on("click", e => { put(e.latlng); named(e.latlng); });
+      put(map.getCenter(), "");
+      const town = {{ (city.split(",")[0].strip() if city else "Москва")|tojson }};
+      try { const f = await find(town, "&featureType=city"); if (f) { map.setView(f.ll, 12); put(f.ll, town); } } catch {}
+      msg.textContent = `Центр: ${town}. Найдите адрес или перетащите метку.`;
+    };
+    range.addEventListener("input", () => { $("[data-geo-km]").textContent = `${range.value.replace(".", ",")} км`; circle?.setRadius(km() * 1000); });
+    $("[data-geo-find]").addEventListener("click", async () => {
+      const q = $("[data-geo-addr]").value.trim(); if (!q) return;
+      msg.textContent = "Ищем адрес…";
+      try { const f = await find(q); if (!f) { msg.textContent = "Адрес не найден"; return; }
+        map.setView(f.ll, 13); put(f.ll, q); msg.textContent = f.name; } catch { msg.textContent = "Не удалось найти адрес"; }
+    });
+    $("[data-geo-addr]").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("[data-geo-find]").click(); } });
+    form.querySelectorAll("input[name=geo_mode]").forEach(r => r.addEventListener("change", () => {
+      box.hidden = form.querySelector("input[name=geo_mode]:checked").value !== "radius";
+      if (!box.hidden) open().then(() => map.invalidateSize());
+    }));
+  })();
+  </script>
+  {% endif %}
   {% if d %}{% if d.spec.about %}<p>О рекламодателе: {{ d.spec.about }}</p>{% endif %}
   {% else %}<label>О рекламодателе <span class="muted">— если продаёте товары дистанционно</span>
     <textarea name="about" maxlength="115" rows="2" placeholder="ООО «Ромашка», 630000, Новосибирск, ул. Ленина, 1, ОГРН 1234567890123">{{ about }}</textarea></label>
