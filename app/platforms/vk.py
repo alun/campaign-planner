@@ -385,6 +385,16 @@ async def moderate(sudo: str, cid: int, s: dict) -> str:
     raise UserError("В VK объявления уходят на модерацию сразу при сохранении, отдельно отправлять не нужно.")
 
 
+BUDGET_URL = "https://ads.vk.ru/hq/budget"
+
+
+async def balance(sudo: str) -> float | None:
+    """Баланс кабинета, ₽ без НДС (ВК-19): НДС VK удерживает при пополнении."""
+    info = await vk.call("GET", "/api/v2/user.json", sudo=sudo, params={"fields": "id,account"})
+    value = (info.get("account") or {}).get("balance")
+    return float(value) if value not in (None, "") else None
+
+
 async def start(sudo: str, cid: int, s: dict) -> str:
     from app.platforms.direct import today
     c = await status(sudo, cid)
@@ -392,6 +402,9 @@ async def start(sudo: str, cid: int, s: dict) -> str:
         raise UserError(f"Запустить пока нельзя, статус кампании: {label(c)}.")
     if s["end"] < today().isoformat():
         raise UserError("Срок кампании закончился. Создайте новый план.")
+    money = await balance(sudo)
+    if money is not None and money <= 0:
+        raise UserError(f"На балансе кабинета VK 0 ₽ — показов не будет. Пополните баланс: {BUDGET_URL}")
     await _same(sudo, cid, s)
     await _set(sudo, cid, {"status": "active"})
     return "показы разрешены"

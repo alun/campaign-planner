@@ -158,3 +158,8 @@ async def rename(token: str, cid: int, name: str) -> None:
 async def change(token: str, cid: int, old: dict, new: dict) -> None:
     """Минус-слова, предел цены клика, отключение объявлений."""
     await direct.change(token, cid, old, new)
+
+
+async def balance(token: str) -> float | None:
+    """Баланс кабинета перед запуском читаем только у VK; в Директе деньги на общем счёте — не проверяем."""
+    return None

@@ -38,6 +38,7 @@ class FakeVK:
     def __init__(self):
         self.plans, self.groups, self.banners, self.calls = {}, {}, {}, []
         self.ord, self.uploads, self.segments, self.lists = True, [], [], []
+        self.balance = "1500.5"
 
     def _banners(self, gid, items):
         if not self.ord:
@@ -107,7 +108,7 @@ class FakeVK:
             pid = params["_ad_group__ad_plan_id"]
             return {"items": [b for b in self.banners.values() if self.groups[b["ad_group_id"]]["ad_plan_id"] == pid]}
         if path == "/api/v2/user.json":
-            return {"id": 1, "account": {"type": "juridical", "balance": "0"}}
+            return {"id": 1, "account": {"type": "juridical", "balance": self.balance}}
         if path == "/api/v2/statistics/ad_plans/summary.json":
             return {"items": [{"id": params["id"], "total": {"base": {"spent": "8000"}}}]}
         raise AssertionError(f"неожиданный запрос {method} {path}")
@@ -216,6 +217,11 @@ def test_vk_launch_pause_and_guard(monkeypatch):
         assert "статус кампании: На модерации" in r.text  # до одобрения не запускаем
         for b in fake.banners.values():
             b["moderation_status"] = "allowed"
+        fake.balance = "0"  # без денег — не запускаем: показов не будет
+        assert "Пополнить баланс" in c.get(url + "/campaign/part/actions").text
+        assert "0 ₽" in c.post(url + "/campaign/launch", data={"sure": "yes"}).text and next(iter(fake.plans.values()))["status"] == "blocked"
+        fake.balance = "1500.5"
+        assert "Баланс кабинета VK: 1\u00a0500 ₽" in c.get(url + "/campaign/part/actions").text
         c.post(url + "/campaign/launch", data={"sure": "yes"})
         (plan,) = fake.plans.values()
         assert plan["status"] == "active"

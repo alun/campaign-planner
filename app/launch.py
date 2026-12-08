@@ -115,7 +115,7 @@ class Reads:
             pf, conn = self.pf, self.conn
             coro = {"status": lambda: pf.status(conn, cid), "ads": lambda: pf.ad_statuses(conn, cid),
                     "wrong": lambda: pf.check(conn, cid, self.d.spec, self.d.geo),
-                    "marking": lambda: pf.marking_read(conn)}[name]()
+                    "marking": lambda: pf.marking_read(conn), "balance": lambda: pf.balance(conn)}[name]()
             task = self.tasks[name] = asyncio.create_task(coro)
             task.add_done_callback(lambda x: x.cancelled() or x.exception())  # ошибку покажет блок, а не лог «never retrieved»
         return self.tasks[name]
@@ -127,7 +127,7 @@ class Reads:
 
 LOADS: dict[str, tuple[float, int, Reads]] = {}
 LOAD_TTL = 120
-PARTS = {"status": ("status",), "check": ("wrong",), "ads": ("ads",), "actions": ("status", "ads", "wrong", "marking")}
+PARTS = {"status": ("status",), "check": ("wrong",), "ads": ("ads",), "actions": ("status", "ads", "wrong", "marking", "balance")}
 
 
 def _remember(reads: Reads) -> str:
@@ -147,7 +147,7 @@ async def show(request: Request, plan_id: str):
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
     p, b, d, pf, acc = found
     reads = Reads(pf, pf.conn(acc), d)
-    for name in ("status", "ads", "wrong", "marking"):
+    for name in ("status", "ads", "wrong", "marking", "balance"):
         reads.get(name)
     return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=_events(d.id), names=NAMES,
                   approved=d.spec.get("approved") or p.budget, load=_remember(reads), geo_lazy=remote.enabled())
@@ -166,7 +166,8 @@ async def show_part(request: Request, plan_id: str, part: str, load: str = ""):
     try:
         got = dict(zip(PARTS[part], await reads(*PARTS[part])))
         c = got.get("status")
-        ctx = {"c": c, "ads": got.get("ads"), "wrong": got.get("wrong"), "unmarked": "marking" in got and not got["marking"]}
+        ctx = {"c": c, "ads": got.get("ads"), "wrong": got.get("wrong"), "unmarked": "marking" in got and not got["marking"],
+               "balance": got.get("balance")}
         if c:
             events = _events(d.id)
             ctx.update(label=pf.label(c), risk=c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events))
