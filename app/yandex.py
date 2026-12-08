@@ -111,6 +111,24 @@ async def metrika_goals(access_token: str, counter: int) -> list[dict]:
     return [{"id": g["id"], "name": g["name"]} for g in resp.json().get("goals", []) if g.get("status", "Active") == "Active"]
 
 
+async def metrika_utm(access_token: str, counter: int, goals: list[int], source: str, campaign: str,
+                      date1: str, date2: str) -> list[dict]:
+    """Достижения целей по визитам с utm_source=source и utm_campaign=campaign: по дням и utm_content.
+    Отчёт Reports API Метрики (stat/v1/data); [{"date", "content", "conversions"}]. Для VK utm_content — номер объявления."""
+    if not goals:
+        return []
+    params = {"ids": counter, "date1": date1, "date2": date2, "limit": 10000, "accuracy": "full",
+              "metrics": ",".join(f"ym:s:goal{g}reaches" for g in goals),
+              "dimensions": "ym:s:date,ym:s:UTMContent",
+              "filters": f"ym:s:UTMSource=='{source}' AND ym:s:UTMCampaign=='{campaign}'"}
+    async with httpx.AsyncClient(timeout=60) as client:
+        resp = await client.get(f"{METRIKA_API}/stat/v1/data", params=params, headers={"Authorization": f"OAuth {access_token}"})
+    if resp.status_code != 200:
+        raise YandexError(f"Метрика вернула HTTP {resp.status_code}")
+    return [{"date": r["dimensions"][0].get("name"), "content": r["dimensions"][1].get("name") or "",
+             "conversions": int(sum(m or 0 for m in r["metrics"]))} for r in resp.json().get("data", [])]
+
+
 async def metrika_counters(access_token: str) -> list[dict]:
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.get(

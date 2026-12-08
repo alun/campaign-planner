@@ -39,6 +39,7 @@ class FakeVK:
         self.plans, self.groups, self.banners, self.calls = {}, {}, {}, []
         self.ord, self.uploads, self.segments, self.lists = True, [], [], []
         self.balance = "1500.5"
+        self.days, self.stat_params = {}, None
 
     def _banners(self, gid, items):
         if not self.ord:
@@ -111,6 +112,9 @@ class FakeVK:
             return {"id": 1, "account": {"type": "juridical", "balance": self.balance}}
         if path == "/api/v2/statistics/ad_plans/summary.json":
             return {"items": [{"id": params["id"], "total": {"base": {"spent": "8000"}}}]}
+        if path == "/api/v2/statistics/banners/day.json":  # формат по справке VK, вживую не проверен
+            self.stat_params = params
+            return {"items": [{"id": int(i), "rows": self.days.get(int(i), [])} for i in params["id"].split(",")]}
         raise AssertionError(f"неожиданный запрос {method} {path}")
 
 
@@ -315,6 +319,44 @@ def test_vk_icon_from_site_and_upload(monkeypatch):
     with TestClient(app) as c:
         _login(c, 999999)
         assert c.get(url + "/icon.png").status_code == 404  # чужая иконка не отдаётся
+
+
+def test_vk_stats(monkeypatch):
+    """Статистика VK вслепую (ВК-20, ВК-21): цифры по дням и объявлениям из VK, обращения — из Метрики по меткам VK."""
+    from app import stats as stats_mod
+    from app import yandex
+    fake = FakeVK()
+    with TestClient(app) as c:
+        url, p, _ = _setup(c, monkeypatch, fake)
+        c.post(url + "/draft")
+        d = _draft(p.id)
+        with get_session() as s:
+            row = s.get(Draft, d.id)
+            row.spec = {**row.spec, "start": "2026-12-01", "end": "2026-12-20", "counter": 555}
+            s.commit()
+        first, second = sorted(fake.banners)[:2]
+        fake.days = {first: [{"date": "2026-12-02", "base": {"shows": 100, "clicks": 10, "spent": "100"}},
+                             {"date": "2026-12-03", "base": {"shows": 50, "clicks": 5, "spent": "50"}}],
+                     second: [{"date": "2026-12-02", "base": {"shows": 30, "clicks": 1, "spent": "10"}}]}
+        asked = {}
+
+        async def utm(token, counter, goals, source, campaign, date1, date2):
+            asked.update(token=token, counter=counter, goals=goals, source=source, campaign=campaign, date1=date1)
+            return [{"date": "2026-12-02", "content": str(first), "conversions": 2}, {"date": "2026-12-03", "content": "", "conversions": 1}]
+
+        async def goals(token, counter):
+            return [{"id": 7, "name": "Заявка"}]
+        monkeypatch.setattr(pvk, "metrika_token", lambda user_id: "mtok")
+        monkeypatch.setattr(yandex, "metrika_utm", utm)
+        monkeypatch.setattr(stats_mod.yandex, "metrika_goals", goals)
+        monkeypatch.setattr("app.platforms.direct.today", lambda: __import__("datetime").date(2026, 12, 5))
+        c.post(url + "/stats/goals", data={"goal": "7"})
+        page = c.get(url + "/stats").text
+    assert fake.stat_params["date_from"] == "2026-12-01" and fake.stat_params["date_to"] == "2026-12-05"
+    assert asked == {"token": "mtok", "counter": 555, "goals": [7], "source": "vk", "campaign": str(d.campaign_id), "date1": "2026-12-01"}
+    assert "Данные VK Рекламы" in page and "<b>180</b>показов" in page and "<b>16</b>кликов" in page and "<b>3</b>обращений" in page
+    assert "195 ₽" in page  # 160 ₽ без НДС × 1,22
+    assert "Маникюр у дома" in page and "Запрос" not in page and "Внести в Директ" not in page and "пока не предлагает" in page
 
 
 def test_vk_rules():

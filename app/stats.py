@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import adjust, direct, yandex
+from app import adjust, direct, platforms, yandex
 from app.business import read_form
 from app.db import Draft, Stat, get_session
 from app.errors import UserError
@@ -66,14 +66,17 @@ def net(data: dict) -> dict:
     return {**data, **{k: cut(data[k]) for k in ("days", "ads", "queries")}}
 
 
-def advice(spec: dict, st: Stat) -> list[dict]:
-    """Без выбранных целей нельзя сказать, что обращений нет, поэтому ничего не предлагаем."""
+def advice(spec: dict, st: Stat, platform: str | None = None) -> list[dict]:
+    """Без выбранных целей нельзя сказать, что обращений нет, поэтому ничего не предлагаем.
+    Для VK правки пока не предлагаем: предела цены клика у него нет, запросов в отчётах тоже (ВК-23)."""
+    if platform == platforms.VK:
+        return []
     return adjust.recommend(current(spec), net(st.data), st.log) if st.data and st.goals else []
 
 
-async def _refresh(stat_id: int, pf, conn, d: Draft, keep: set[str], goals: list[int]) -> None:
+async def _refresh(stat_id: int, pf, conn, d: Draft, keep: set[str], goals: list[int], metrika: str | None = None) -> None:
     try:
-        values = {"data": await pf.stats(conn, d.campaign_id, d.spec, keep, goals), "fetched_at": datetime.now(timezone.utc)}
+        values = {"data": await pf.stats(conn, d.campaign_id, d.spec, keep, goals, metrika), "fetched_at": datetime.now(timezone.utc)}
     except UserError as e:
         values = {"error": str(e)}
     except Exception:
@@ -82,8 +85,8 @@ async def _refresh(stat_id: int, pf, conn, d: Draft, keep: set[str], goals: list
     _set(stat_id, state="ready", **values)
 
 
-async def _goals(token: str, spec: dict) -> list[dict]:
-    return await yandex.metrika_goals(token, spec["counter"]) if spec.get("counter") else []
+async def _goals(token: str | None, spec: dict) -> list[dict]:
+    return await yandex.metrika_goals(token, spec["counter"]) if spec.get("counter") and token else []
 
 
 @router.get("/plan/{plan_id}/stats")
@@ -93,14 +96,17 @@ async def show(request: Request, plan_id: str):
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
     p, b, d, pf, acc = found
     st, goals, problem = _stat(d.id), [], None
+    metrika = pf.metrika_token(b.user_id)
+    if d.spec.get("counter") and not metrika:
+        problem = "Метрика читается через Яндекс: подключите кабинет Директа в настройках, чтобы видеть цели и обращения."
     try:
-        goals = await _goals(pf.conn(acc), d.spec)
+        goals = await _goals(metrika, d.spec)
     except Exception:
         problem = "Метрика не ответила, список целей сейчас не показать."
     ctx = {}
     if st.data:
-        ctx = {"t": adjust.totals(st.data), "recs": advice(d.spec, st), "last": (adjust.active(st.log) or [None])[-1]}
-    return render(request, "stats.html", user=current_user(request), p=p, b=b, d=d, stat=st, goals=goals, problem=problem, approved=d.spec.get("approved") or p.budget,
+        ctx = {"t": adjust.totals(st.data), "recs": advice(d.spec, st, p.platform), "last": (adjust.active(st.log) or [None])[-1]}
+    return render(request, "stats.html", user=current_user(request), p=p, b=b, d=d, pf=pf, stat=st, goals=goals, problem=problem, approved=d.spec.get("approved") or p.budget,
                   off=d.spec.get("off") or [], describe=adjust.describe, names=adjust.NAMES, min_clicks=adjust.MIN_CLICKS, **ctx)
 
 
@@ -116,7 +122,7 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
         goals = st.goals
         if action == "goals":
             try:
-                known = {g["id"] for g in await _goals(token, d.spec)}
+                known = {g["id"] for g in await _goals(pf.metrika_token(b.user_id), d.spec)}
             except Exception:
                 return error_page(request, "Метрика не ответила", "Попробуйте выбрать цели позже.")
             goals = sorted(known & {int(x) for x in form.get("goal", []) if x.isascii() and x.isdigit()})
@@ -124,7 +130,8 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
                 return error_page(request, "Слишком много целей", f"Выберите не больше {MAX_GOALS}.")
         # цифры по прежним целям к новым не относятся
         if _take(st, st.version, "running", goals=goals, **({"data": None} if goals != st.goals else {})):
-            tasks.add_task(_refresh, st.id, pf, token, d, adjust.protected(d.spec["groups"], (b.keywords or {}).get("profile_text", "")), goals)
+            tasks.add_task(_refresh, st.id, pf, token, d, adjust.protected(d.spec["groups"], (b.keywords or {}).get("profile_text", "")), goals,
+                           pf.metrika_token(b.user_id))
         return back
     if (form.get("version") or [""])[0] != str(st.version):
         return error_page(request, "Данные обновились", "Вернитесь к статистике и посмотрите свежие предложения.")
@@ -138,7 +145,7 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
         if not fetched or datetime.now(timezone.utc) - fetched > FRESH:
             return error_page(request, "Цифры устарели", "Обновите статистику и посмотрите предложения ещё раз.")
         wanted = (form.get("id") or [""])[0]
-        rec = next((r for r in advice(d.spec, st) if r["id"] == wanted and "key" in r), None)
+        rec = next((r for r in advice(d.spec, st, p.platform) if r["id"] == wanted and "key" in r), None)
         if not rec:
             return error_page(request, "Правку применить нельзя", "Её больше нет в предложениях. Обновите страницу.")
     if current(d.spec)[rec["key"]] != rec["before"]:

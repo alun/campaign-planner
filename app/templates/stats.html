@@ -4,19 +4,19 @@
 {{ style() }}
 {% set tab = "stats" %}{% include "_campaign_head.html" %}
 {% if stat.error %}<div class="card"><p class="warn">{{ stat.error }}</p></div>{% endif %}
-{% if stat.state != "ready" %}<div class="card"><p>{{ "Запрашиваем отчёты в Директе, это может занять несколько минут." if stat.state == "running" else "Вносим правку в кабинет." }} Страница обновится сама.</p></div>
+{% if stat.state != "ready" %}<div class="card"><p>{{ ("Запрашиваем статистику " ~ pf.WHERE ~ ", это может занять несколько минут.") if stat.state == "running" else "Вносим правку в кабинет." }} Страница обновится сама.</p></div>
 <script>poll(5000)</script>{% endif %}
 <div class="card"><h2>Цели Метрики</h2>
   {% if problem %}<p class="warn">{{ problem }}</p>
-  {% elif not d.spec.counter %}<p class="warn">У кампании нет счётчика Метрики, поэтому обращения посчитать нельзя.</p>
+  {% elif not d.spec.counter %}<p class="warn">У кампании нет счётчика Метрики, поэтому обращения посчитать нельзя.{% if p.platform == "vk_ads" %} Счётчик подбирается по адресу сайта при сохранении плана, если подключён кабинет Директа (через него сервис читает Метрику).{% endif %}</p>
   {% elif not goals %}<p class="warn">В счётчике № {{ d.spec.counter }} нет целей. Добавьте их в Метрике: звонок, заявка, переход в мессенджер.</p>{% include "_metrika_help.html" %}
   {% else %}<p class="muted">Что считать обращением. Это действия на сайте, а не подтверждённые продажи: клик по телефону не значит, что позвонили.</p>
   <form method="post" action="/plan/{{ p.public_id }}/stats/goals">
     {% for g in goals %}<label class="check"><input type="checkbox" name="goal" value="{{ g.id }}"{% if g.id in stat.goals %} checked{% endif %}> {{ g.name }}</label>{% endfor %}
     <button class="btn btn-secondary" type="submit">Сохранить цели</button></form>{% endif %}
 </div>
-<div class="card"><h2>Данные Директа</h2>
-  {% if stat.fetched_at and stat.data %}<p class="muted">Обновлено {{ stat.fetched_at.strftime("%d.%m %H:%M") }} UTC. Суммы с НДС. Директ показывает статистику с задержкой, в кабинете цифры могут быть новее.</p>{% endif %}
+<div class="card"><h2>Данные {{ "VK Рекламы" if p.platform == "vk_ads" else "Директа" }}</h2>
+  {% if stat.fetched_at and stat.data %}<p class="muted">Обновлено {{ stat.fetched_at.strftime("%d.%m %H:%M") }} UTC. Суммы с НДС. {{ pf.TITLE }} показывает статистику с задержкой, в кабинете цифры могут быть новее.{% if p.platform == "vk_ads" %} Обращения — цели Метрики по переходам из этой кампании VK (метка utm_source=vk).{% endif %}</p>{% endif %}
   {% if stat.state == "ready" %}<form method="post" action="/plan/{{ p.public_id }}/stats/refresh"><button class="btn btn-secondary" type="submit">{{ "Обновить" if stat.data else "Запросить статистику" }}</button></form>{% endif %}
   {% if t %}
   {% if not stat.data.days %}<p>Показов ещё не было.</p>{% else %}
@@ -29,13 +29,15 @@
   {{ chart("Клики по дням", "clicks", "", stat.data.days) }}{{ chart("Расход по дням", "cost", " ₽", stat.data.days) }}
   <details><summary>Таблица по дням</summary><table><tr><th>День</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
   {% for x in stat.data.days %}<tr><td>{{ x.date[8:] }}.{{ x.date[5:7] }}</td><td class="n">{{ x.shows }}</td><td class="n">{{ x.clicks }}</td><td class="n">{{ "%.0f"|format(x.cost) }}</td>{% if stat.goals %}<td class="n">{{ x.conversions }}</td>{% endif %}</tr>{% endfor %}</table></details>
-  <details><summary>Объявления и запросы</summary><table><tr><th>Объявление</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
+  <details><summary>{{ "Объявления" if p.platform == "vk_ads" else "Объявления и запросы" }}</summary><table><tr><th>Объявление</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
   {% for a in stat.data.ads %}<tr><td>{{ stat.data.groups[a.group].ads[a.ad].title if a.group is not none else "Не из плана, № " ~ a.id }}{% if [a.group, a.ad] in off %} <span class="tag">отключено</span>{% endif %}</td><td class="n">{{ a.shows }}</td><td class="n">{{ a.clicks }}</td><td class="n">{{ "%.0f"|format(a.cost) }}</td>{% if stat.goals %}<td class="n">{{ a.conversions }}</td>{% endif %}</tr>{% endfor %}</table>
-  <table><tr><th>Запрос</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
-  {% for q in stat.data.queries[:50] %}<tr><td>{{ q.query }}</td><td class="n">{{ q.shows }}</td><td class="n">{{ q.clicks }}</td><td class="n">{{ "%.0f"|format(q.cost) }}</td>{% if stat.goals %}<td class="n">{{ q.conversions }}</td>{% endif %}</tr>{% endfor %}</table></details>
+  {% if p.platform != "vk_ads" %}<table><tr><th>Запрос</th><th class="n">Показы</th><th class="n">Клики</th><th class="n">Расход, ₽</th>{% if stat.goals %}<th class="n">Обращения</th>{% endif %}</tr>
+  {% for q in stat.data.queries[:50] %}<tr><td>{{ q.query }}</td><td class="n">{{ q.shows }}</td><td class="n">{{ q.clicks }}</td><td class="n">{{ "%.0f"|format(q.cost) }}</td>{% if stat.goals %}<td class="n">{{ q.conversions }}</td>{% endif %}</tr>{% endfor %}</table>{% endif %}</details>
   {% endif %}{% endif %}
 </div>
-{% if t and stat.data.days %}<div class="card"><h2>Что предлагаем</h2>
+{% if t and stat.data.days and p.platform == "vk_ads" %}<div class="card"><h2>Что предлагаем</h2>
+  <p class="muted">Для VK сервис пока не предлагает правок: ставку ведёт VK, а запросов, по которым показали объявление, VK не отдаёт. Слабое объявление можно остановить в кабинете VK.</p></div>
+{% elif t and stat.data.days %}<div class="card"><h2>Что предлагаем</h2>
   {% if not stat.goals %}<p class="warn">Выберите цели: без них не видно обращений, поэтому ничего не предлагаем.</p>
   {% elif t.clicks < min_clicks %}<p class="warn">Мало данных: кликов {{ t.clicks }}, для выводов нужно от {{ min_clicks }}. Ничего не меняем.</p>
   {% elif not recs %}<p>Предложений нет.</p>{% endif %}

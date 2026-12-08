@@ -72,6 +72,13 @@ ISSUES = {"NO_MONEY": "на балансе кабинета нет денег", 
 _package: dict = {}
 
 
+def metrika_token(user_id: int) -> str | None:
+    """Метрика — через Яндекс: токен подключённого кабинета Директа (он выдан и на Метрику)."""
+    from app.platforms import direct as yandex_direct
+    acc = yandex_direct.account(user_id)
+    return yandex_direct.conn(acc) if acc else None
+
+
 def account(user_id: int) -> VkAccount | None:
     with get_session() as s:
         return s.scalar(select(VkAccount).where(VkAccount.user_id == user_id, VkAccount.status == "connected"))
@@ -137,10 +144,17 @@ async def spec(sudo: str, plan: dict, b, marker: str, form: dict, pics: list) ->
     if len(about) > ABOUT_MAX:
         raise UserError(f"«О рекламодателе» — до {ABOUT_MAX} символов, сейчас {len(about)}. Сократите.")
     point = _point(form)
+    counter = None  # счётчик Метрики сайта — для обращений по меткам VK; без подключённого Яндекса его нет
+    if token := metrika_token(b.user_id):
+        from app.platforms.direct import _counter
+        try:
+            counter = await _counter(token, b.url)
+        except UserError:
+            counter = None
     return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"]), "start": s["start"],
             "end": s["end"], "regions": [] if point else await _regions(sudo, city), "point": point, "minus": s["minus"], "utm": UTM,
             "icon": "business" if b.icon_from not in (None, "not_found") else pics[0].id,
-            "images": [i.id for i in pics], "groups": groups, "about": about}
+            "images": [i.id for i in pics], "groups": groups, "about": about, "counter": counter}
 
 
 # --- сохранение
@@ -364,8 +378,60 @@ async def spent(sudo: str, cid: int) -> float:
     return float(base.get("spent") or 0) * VAT
 
 
-async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int]) -> dict:
-    raise UserError("Статистика VK Рекламы в сервисе пока не показывается: смотрите её в кабинете VK.")
+def _where(s: dict, groups: list[dict], banners: list[dict]) -> dict[int, tuple[int, int]]:
+    """Номер объявления VK → (группа, объявление) плана: по имени группы и паре заголовок–текст."""
+    names = {g["id"]: g.get("name") for g in groups}
+    out = {}
+    for b in banners:
+        tb = b.get("textblocks") or {}
+        pair = ((tb.get("title_40_vkads") or {}).get("text"), (tb.get("text_90") or {}).get("text"))
+        for n, g in enumerate(s["groups"]):
+            if g["name"] != names.get(b.get("ad_group_id")):
+                continue
+            k = next((k for k, a in enumerate(g["ads"]) if (a["title"], a["text"]) == pair), None)
+            if k is not None:
+                out[b["id"]] = (n, k)
+    return out
+
+
+async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int], metrika: str | None = None) -> dict:
+    """Цифры в том же виде, что у Директа (app/reports.py). Показы, клики, расход — статистика VK по дням и объявлениям
+    (расход × НДС); обращения — цели Метрики по визитам с utm_source=vk этой кампании, по объявлениям — через
+    utm_content={{banner_id}} (ВК-20, ВК-21). Запросов, как в Директе, у VK нет."""
+    from app.platforms.direct import today
+    end = min(today().isoformat(), s["end"])
+    banners = await _banner_rows(sudo, cid)
+    metrics = ("shows", "clicks", "cost", "conversions")
+    zero = dict.fromkeys(metrics, 0)
+    days: dict[str, dict] = {}
+    by_ad: dict[int, dict] = {b["id"]: {**zero} for b in banners}
+    if banners and s["start"] <= end:
+        items = (await vk.call("GET", "/api/v2/statistics/banners/day.json", sudo=sudo, params={
+            "id": ",".join(str(b["id"]) for b in banners), "date_from": s["start"], "date_to": end, "metrics": "base"})).get("items") or []
+        for item in items:
+            for row in item.get("rows") or []:
+                base = row.get("base") or {}
+                got = {"shows": int(base.get("shows") or 0), "clicks": int(base.get("clicks") or 0),
+                       "cost": float(base.get("spent") or 0) * VAT}
+                day = days.setdefault(row["date"], {"date": row["date"], **zero})
+                ad = by_ad.setdefault(int(item["id"]), {**zero})
+                for m, v in got.items():
+                    day[m] += v
+                    ad[m] += v
+    if goals and metrika and s.get("counter") and s["start"] <= end:
+        try:
+            reached = await yandex.metrika_utm(metrika, s["counter"], goals, "vk", str(cid), s["start"], end)
+        except Exception:
+            raise UserError("Метрика не отдала обращения по VK. Попробуйте обновить позже.")
+        for r in reached:
+            days.setdefault(r["date"], {"date": r["date"], **zero})["conversions"] += r["conversions"]
+            if r["content"].isdigit() and int(r["content"]) in by_ad:
+                by_ad[int(r["content"])]["conversions"] += r["conversions"]
+    where = _where(s, await _groups(sudo, cid), banners)
+    ads = [{"group": where.get(bid, (None, None))[0], "ad": where.get(bid, (None, None))[1], "id": bid, **row}
+           for bid, row in by_ad.items()]
+    return {"days": sorted(days.values(), key=lambda r: r["date"]), "ads": ads, "queries": [], "keep": sorted(keep),
+            "groups": [{"name": g["name"], "phrases": g["phrases"], "ads": g["ads"]} for g in s["groups"]]}
 
 
 # --- действия владельца

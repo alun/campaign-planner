@@ -98,7 +98,14 @@ async def spent(token: str, cid: int) -> float:
     return await reports.spent(token, cid)
 
 
-async def stats(token: str, cid: int, s: dict, keep: set[str], goals: list[int]) -> dict:
+def metrika_token(user_id: int) -> str | None:
+    """Токен кабинета Директа выдан и на Метрику."""
+    acc = account(user_id)
+    return conn(acc) if acc else None
+
+
+async def stats(token: str, cid: int, s: dict, keep: set[str], goals: list[int], metrika: str | None = None) -> dict:
+    """Цели Метрики Директ отдаёт в своих отчётах сам, отдельный токен Метрики не нужен."""
     return await reports.stats(token, cid, s, keep, goals)
 
 
