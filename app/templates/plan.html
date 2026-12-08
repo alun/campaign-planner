@@ -255,18 +255,58 @@
   {% set shown = (ready if not d else pics|selectattr("id", "in", d.spec.images or [])|list) %}
   {% set flat = [] %}{% for g in p.ads.groups %}{% for a in variants(g) %}{% set _ = flat.append((a, g.url or b.url)) %}{% endfor %}{% endfor %}
   {% if shown and flat %}
+  {% set icon_id = (d.spec.images[0] if d and d.spec.images else (shown|selectattr("chosen")|map(attribute="id")|first)) %}
+  {% macro vk_icon(size=36) %}<img data-vk-icon src="{% if icon_id %}/plan/{{ p.public_id }}/images/{{ icon_id }}.jpg?kind=square{% endif %}" width="{{ size }}" height="{{ size }}" alt="" class="vk-icon">{% endmacro %}
+  {% if is_vk %}<style>
+  .vk-set{display:contents}
+  .vk-set[hidden]{display:none}
+  .vk-ad{background:#fff;border-radius:12px;box-shadow:0 0 0 1px #e5e5ea;overflow:hidden;font-size:14px;color:#000}
+  .vk-head{display:flex;gap:10px;align-items:center;padding:10px 12px}
+  .vk-icon{border-radius:50%;object-fit:cover;flex:none;background:#e5e5ea}
+  .vk-meta{min-width:0;flex:1}
+  .vk-title{font-weight:600;font-size:15px;line-height:1.25}
+  .vk-one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .vk-mark{color:#818c99;font-size:13px}
+  .vk-dots{color:#99a2ad;letter-spacing:1px}
+  .vk-pic{width:100%;height:auto;display:block}
+  .vk-cta{background:#2d81e0;color:#fff;padding:8px 12px;display:flex;justify-content:space-between;font-size:14px}
+  .vk-cta span{font-size:20px;line-height:1}
+  .vk-text{padding:10px 12px;line-height:1.3}
+  .vk-compact .vk-head{align-items:flex-start;padding:14px}
+  .vk-compact .vk-text{padding:4px 0 0;color:#000}
+  .vk-row{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
+  .vk-btn{border:1px solid #2d81e0;color:#2d81e0;border-radius:8px;padding:4px 18px}
+  </style>{% endif %}
   <div id="previews"{% if not d and not shown|selectattr("chosen")|list %} hidden{% endif %}>
   <h3>Так объявление может выглядеть {{ "в ленте VK" if is_vk else "на сайте-партнёре" }}</h3>
-  <p class="muted">По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает {{ "VK" if is_vk else "Директ" }}.</p>
+  <p class="muted">{% if is_vk %}По примеру на каждую выбранную картинку, с объявлением её группы: лента с картинкой 16:9, лента с квадратом и компактный формат. Иконка в кружке — первая выбранная картинка. Формат под место показа выбирает VK.{% else %}По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает Директ.{% endif %}</p>
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;align-items:start">
   {% for im in shown %}
     {% set g = p.ads.groups[im.ad_group] if im.ad_group is not none and im.ad_group < p.ads.groups|length else none %}
     {% set a, url = (variants(g)[0], g.url or b.url) if g and variants(g) else flat[loop.index0 % flat|length] %}
+    {% if is_vk %}
+    <div data-preview="{{ im.id }}" class="vk-set"{% if not d and not im.chosen %} hidden{% endif %}>
+      {% for kind in ("wide", "square") %}
+      <div class="vk-ad">
+        <div class="vk-head">{{ vk_icon() }}<div class="vk-meta"><div class="vk-title vk-one">{{ a.title }}</div><div class="vk-mark">Реклама · 0+</div></div><span class="vk-dots">···</span></div>
+        <img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind={{ kind }}" width="{{ 16 if kind == 'wide' else 1 }}" height="{{ 9 if kind == 'wide' else 1 }}" alt="" class="vk-pic" loading="lazy">
+        <div class="vk-cta">Перейти <span>›</span></div>
+        <div class="vk-text">{{ a.text }}</div>
+      </div>
+      {% endfor %}
+      <div class="vk-ad vk-compact">
+        <div class="vk-head">{{ vk_icon(48) }}<div class="vk-meta"><div class="vk-title">{{ a.title }}</div>
+          <div class="vk-row"><span class="vk-btn">Перейти</span><span class="vk-mark">Реклама · 0+</span></div>
+          <div class="vk-text vk-one">{{ a.text }}</div></div></div>
+      </div>
+    </div>
+    {% else %}
     <div data-preview="{{ im.id }}" style="border:1px solid #e5e5ea;border-radius:10px;overflow:hidden"{% if not d and not im.chosen %} hidden{% endif %}>
       <img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="" style="width:100%;height:auto;display:block" loading="lazy">
       <div style="padding:10px"><div style="font-weight:600">{{ a.title }}</div><div style="font-size:14px">{{ a.text }}</div>
       <div class="muted" style="font-size:12px">Реклама · {{ url }}</div></div>
     </div>
+    {% endif %}
   {% endfor %}
   </div></div>
   {% if not d %}<script>
@@ -275,6 +315,8 @@
     const sync = () => {
       const on = new Set([...form.querySelectorAll('input[name=image]:checked')].map(i => i.value));
       box.querySelectorAll("[data-preview]").forEach(c => { c.hidden = !on.has(c.dataset.preview); });
+      const first = form.querySelector('input[name=image]:checked');  // иконка VK — первая выбранная
+      if (first) box.querySelectorAll("[data-vk-icon]").forEach(i => { i.src = `${form.action.replace(/choose$/, "")}${first.value}.jpg?kind=square`; });
       box.hidden = !on.size;
     };
     form?.addEventListener("change", sync);
