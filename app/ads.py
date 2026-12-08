@@ -264,3 +264,18 @@ def from_form(form: dict[str, list[str]], old: dict, base: str,
     if links and not LINKS[0] <= len(links) <= LINKS[1]:
         errors.append(f"быстрых ссылок нужно от {LINKS[0]} до {LINKS[1]} или ни одной")
     return {"groups": groups, "callouts": callouts, "sitelinks": links}, errors
+
+
+FIX = llm.obj(title=llm.STR, text=llm.STR, why=llm.STR, owner_action=llm.STR)
+
+
+async def fix(prof: dict, kw: dict, ad: dict, others: list[dict], reasons: str, platform: str = "vk_ads") -> dict:
+    """Исправленный вариант отклонённого объявления (specs/vk-ads.md, ВК-14): {title, text, why, owner_action, problem}.
+    problem — что не так с предложением по правилам площадки; владелец всё равно может поправить его сам."""
+    known, foreign = facts(prof), prof.get("foreign_names", []) + kw.get("brands", [])
+    listing = "\n".join(f"- {o['title']} — {o['text']}" for o in others) or "нет"
+    answer = (await llm.ask("vk_fix", f"Факты:\n{known}\n\nОтклонённое объявление:\nЗаголовок: {ad['title']}\nТекст: {ad['text']}\n\n"
+                                      f"Причины отклонения:\n{reasons or 'VK не указал'}\n\nДругие объявления группы:\n{listing}", FIX)).data
+    new = {"title": _clean(answer["title"]), "text": _clean(answer["text"])}
+    why = None if answer["owner_action"].strip() else pair_problem(new, others, known, foreign, own_caps(prof), LIMITS[platform])
+    return {**new, "why": answer["why"].strip(), "owner_action": answer["owner_action"].strip(), "problem": why}

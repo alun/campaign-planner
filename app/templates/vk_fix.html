@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{# Исправление отклонённого объявления VK (specs/vk-ads.md, ВК-14): предложение модели, владелец правит и подтверждает #}
+{% block content %}
+{% set tab = "status" %}{% include "_campaign_head.html" %}
+<div class="card">
+  <h2>Объявление отклонено</h2>
+  <p class="muted">Группа «{{ group }}»</p>
+  <table><tr><th>Было</th></tr><tr><td><b>{{ ad.title }}</b><br>{{ ad.text }}</td></tr></table>
+  <p><b>Причина VK:</b> {{ ad.reasons or "VK не указал причину. Посмотрите её в кабинете VK, у объявления." }}</p>
+</div>
+<div class="card">
+  {% if fix.owner_action %}
+  <h2>Текстом не исправить</h2>
+  <p class="warn">{{ fix.owner_action }}</p>
+  {% if fix.why %}<p class="muted">{{ fix.why }}</p>{% endif %}
+  <p>Если всё же хотите поменять текст, поправьте его ниже.</p>
+  {% else %}
+  <h2>Предлагаем</h2>
+  {% if fix.why %}<p>{{ fix.why }}</p>{% endif %}
+  {% if fix.problem %}<p class="warn">Проверьте вариант: {{ fix.problem }}</p>{% endif %}
+  {% endif %}
+  <form method="post" action="/plan/{{ p.public_id }}/fix/apply">
+    <input type="hidden" name="banner" value="{{ ad.id }}">
+    <label>Заголовок, до {{ limits[0] }} символов<input name="title" maxlength="{{ limits[0] }}" required value="{{ fix.title }}"></label>
+    <label>Текст, до {{ limits[1] }} символов<textarea name="text" maxlength="{{ limits[1] }}" rows="2" required>{{ fix.text }}</textarea></label>
+    <p class="muted">Числа и названия в тексте вы подтверждаете сами. После отправки VK снова проверит объявление; новый текст станет частью утверждённого плана.</p>
+    <button class="btn btn-ya-plain" type="submit">Исправить и отправить на модерацию</button>
+    <a class="btn btn-link" href="/plan/{{ p.public_id }}/campaign">Отмена</a>
+  </form>
+</div>
+{% endblock %}

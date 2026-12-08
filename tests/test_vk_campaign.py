@@ -105,6 +105,11 @@ class FakeVK:
         if path.startswith("/api/v2/ad_groups/"):
             self._banners(int(path.split("/")[-1].removesuffix(".json")), json["banners"])
             return {}
+        if path.startswith("/api/v2/banners/") and method == "POST":  # правка объявления: VK требует его целиком
+            bid = int(path.split("/")[-1].removesuffix(".json"))
+            assert set(json) == {"content", "textblocks"} and json["content"] and "cta_sites_full" in json["textblocks"]
+            self.banners[bid].update(json, moderation_status="pending", moderation_reasons=[])
+            return {}
         if path == "/api/v2/banners.json":
             pid = params["_ad_group__ad_plan_id"]
             return {"items": [b for b in self.banners.values() if self.groups[b["ad_group_id"]]["ad_plan_id"] == pid]}
@@ -359,6 +364,46 @@ def test_vk_stats(monkeypatch):
     assert "195 ₽" in page  # 160 ₽ без НДС × 1,22
     assert "04.12" not in page  # день без показов не показываем
     assert "Маникюр у дома" in page and "Запрос" not in page and "Внести в Директ" not in page and "пока не предлагает" in page
+
+
+def test_vk_fix_rejected_ad(monkeypatch):
+    """Отклонённое объявление: предложение с учётом причины, правка владельца, повторная модерация (ВК-14)."""
+    from app import llm
+    fake = FakeVK()
+    asked = []
+
+    async def ask(name, user, schema, model=None):
+        asked.append((name, user))
+        if "Нужна лицензия" in user:
+            return llm.Result({"title": "x", "text": "y", "why": "Нужен документ.", "owner_action": "Загрузите лицензию в кабинете VK."}, 0, 0, 0)
+        return llm.Result({"title": "Маникюр рядом с домом", "text": "Запишитесь онлайн на удобное время",
+                           "why": "Убрали обещание, которого нет в фактах.", "owner_action": ""}, 0, 0, 0)
+    monkeypatch.setattr(llm, "ask", ask)
+    with TestClient(app) as c:
+        url, p, _ = _setup(c, monkeypatch, fake)
+        c.post(url + "/draft", data={"about": "ИП Иванов"})
+        d = _draft(p.id)
+        bid = next(b for b, x in fake.banners.items() if x["textblocks"]["title_40_vkads"]["text"] == "Маникюр у дома")
+        other = next(b for b in fake.banners if b != bid)
+        assert "Предложить исправление" not in c.get(url + "/campaign/part/ads").text
+        assert "не отклонено" in c.post(url + "/fix", data={"banner": str(bid)}).text
+        fake.banners[bid].update(moderation_status="banned", moderation_reasons=[{"text": "Преувеличение в тексте"}])
+        assert "Предложить исправление" in c.get(url + "/campaign/part/ads").text
+        page = c.post(url + "/fix", data={"banner": str(bid)}).text
+        assert "Преувеличение в тексте" in page and "Маникюр рядом с домом" in page and "Убрали обещание" in page
+        assert asked[-1][0] == "vk_fix" and "Маникюр у дома" in asked[-1][1] and "Маникюр за час" in asked[-1][1]  # и соседи по группе
+        apply = lambda **kw: c.post(url + "/fix/apply", data={"banner": str(bid), **kw}).text  # noqa: E731
+        assert "длиннее" in apply(title="М" * 41, text="Запишитесь онлайн")
+        assert "не изменился" in apply(title="Маникюр у дома", text="Запишитесь онлайн")
+        apply(title="Маникюр  рядом с домом", text="Запишитесь онлайн на удобное время")
+        b = fake.banners[bid]
+        assert b["moderation_status"] == "pending" and b["textblocks"]["title_40_vkads"]["text"] == "Маникюр рядом с домом"
+        assert b["textblocks"]["about_company_115"] == {"text": "ИП Иванов"} and b["content"]["icon_256x256"]  # остальное не потерялось
+        assert asyncio.run(pvk.check("vkads_owner@vk@1", d.campaign_id, _draft(p.id).spec)) == []  # сверка видит новый текст
+        assert "Исправление объявления" in c.get(url + "/campaign").text
+        fake.banners[other].update(moderation_status="banned", moderation_reasons=[{"text": "Нужна лицензия"}])
+        page = c.post(url + "/fix", data={"banner": str(other)}).text
+        assert "Текстом не исправить" in page and "Загрузите лицензию" in page
 
 
 def test_vk_rules():

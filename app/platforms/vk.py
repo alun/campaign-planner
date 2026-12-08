@@ -357,7 +357,8 @@ def label(c: dict) -> str:
 
 
 async def ad_statuses(sudo: str, cid: int) -> list[dict]:
-    return [{"title": ((b.get("textblocks") or {}).get("title_40_vkads") or {}).get("text") or f"№ {b['id']}",
+    return [{"id": b["id"], "rejected": b.get("moderation_status") == "banned",
+             "title": ((b.get("textblocks") or {}).get("title_40_vkads") or {}).get("text") or f"№ {b['id']}",
              "label": MODERATION.get(b.get("moderation_status"), b.get("moderation_status") or "—"),
              "why": "; ".join(str(r.get("text") or r.get("name") or r) if isinstance(r, dict) else str(r)
                               for r in b.get("moderation_reasons") or [])}
@@ -437,6 +438,32 @@ async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int], 
 
 
 # --- действия владельца
+
+async def banner(sudo: str, cid: int, banner_id: int) -> dict:
+    """Объявление кампании с текстами и причинами отклонения."""
+    rows = await _banner_rows(sudo, cid)
+    found = next((b for b in rows if b["id"] == banner_id), None)
+    if not found:
+        raise NotFound("Объявления нет в кампании: его могли удалить.")
+    tb = found.get("textblocks") or {}
+    return {"id": banner_id, "title": (tb.get("title_40_vkads") or {}).get("text") or "", "text": (tb.get("text_90") or {}).get("text") or "",
+            "rejected": found.get("moderation_status") == "banned", "group_id": found.get("ad_group_id"),
+            "reasons": "; ".join(str(r.get("text") or r.get("name") or r) if isinstance(r, dict) else str(r)
+                                 for r in found.get("moderation_reasons") or [])}
+
+
+async def fix_ad(sudo: str, cid: int, banner_id: int, title: str, text: str) -> None:
+    """Новый заголовок и текст объявления — VK заново отправляет его на модерацию. Объявление уходит целиком: картинки
+    и все текстовые блоки, иначе VK не узнаёт шаблон («At least one pattern must be in package's settings», проверено 08.12.2026)."""
+    rows = (await vk.call("GET", "/api/v2/banners.json", sudo=sudo, params={
+        "_ad_group__ad_plan_id": cid, "fields": "id,content,textblocks", "limit": 200})).get("items") or []
+    b = next((x for x in rows if x["id"] == banner_id), None)
+    if not b:
+        raise NotFound("Объявления нет в кампании: его могли удалить.")
+    blocks = {k: {"text": v.get("text")} for k, v in (b.get("textblocks") or {}).items() if isinstance(v, dict)}
+    blocks |= {"title_40_vkads": {"text": title}, "text_90": {"text": text}}
+    content = {k: {"id": v["id"]} for k, v in (b.get("content") or {}).items() if isinstance(v, dict) and v.get("id")}
+    await vk.call("POST", f"/api/v2/banners/{banner_id}.json", sudo=sudo, json={"content": content, "textblocks": blocks})
 
 async def _same(sudo: str, cid: int, s: dict) -> None:
     wrong = await check(sudo, cid, s)

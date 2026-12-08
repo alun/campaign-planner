@@ -15,7 +15,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
-from app import adjust, keywords, platforms, remote, telegram
+from app import adjust, ads, keywords, platforms, remote, telegram
 from app.business import read_form
 from app.config import settings
 from app.db import Check, Draft, Event, get_session, utcnow
@@ -26,7 +26,8 @@ from app.web import current_user, error_page, render
 log = logging.getLogger("shoutout.launch")
 router = APIRouter()
 NAMES = {"moderate": "Отправка на модерацию", "launch": "Запуск показов", "pause": "Пауза", "limit": "Снижение лимита",
-         "minus": "Минус-слова", "ceiling": "Предел цены клика", "change": "Корректировка", "guard": "Автоматическая пауза"}
+         "minus": "Минус-слова", "ceiling": "Предел цены клика", "change": "Корректировка", "guard": "Автоматическая пауза",
+         "fix": "Исправление объявления"}
 ACTIONS = ("moderate", "launch", "pause", "limit", "minus", "ceiling")
 MAX_CEILING = 10_000
 STALE = timedelta(hours=2)  # проверка идёт раз в час
@@ -228,3 +229,75 @@ async def _undo_launch(pf, conn, d: Draft) -> None:
             _event(d.id, "pause", "показы не включились")
     except UserError as e:
         log.warning("campaign %s: состояние после сбоя неизвестно: %s", d.campaign_id, e)
+
+
+def _place(spec: dict, title: str, text: str) -> tuple[int, int] | None:
+    """Где объявление в утверждённой версии: (группа, номер) по паре заголовок–текст."""
+    return next(((n, k) for n, g in enumerate(spec["groups"]) for k, a in enumerate(g["ads"])
+                 if (a["title"], a["text"]) == (title, text)), None)
+
+
+async def _rejected(request: Request, plan_id: str, raw: str):
+    """Отклонённое объявление VK кампании этого плана и где оно в утверждённой версии — или страница ошибки."""
+    found = _open(request, plan_id)
+    if not found or not hasattr(found[3], "fix_ad"):
+        return None, RedirectResponse(f"/plan/{plan_id}", status_code=303)
+    p, b, d, pf, acc = found
+    if not raw.isdigit():
+        return None, RedirectResponse(f"/plan/{plan_id}/campaign", status_code=303)
+    try:
+        ad = await pf.banner(pf.conn(acc), d.campaign_id, int(raw))
+    except UserError as e:
+        return None, error_page(request, "Объявление не открылось", str(e))
+    if not ad["rejected"]:
+        return None, error_page(request, "Объявление не отклонено", "Исправлять нужно только отклонённые модерацией объявления.")
+    place = _place(d.spec, ad["title"], ad["text"])
+    if not place:
+        return None, error_page(request, "Объявление изменили в кабинете",
+                                "Его текст не совпадает с планом. Исправьте его в кабинете VK или создайте новый план.")
+    return (p, b, d, pf, acc, ad, place), None
+
+
+@router.post("/plan/{plan_id}/fix")
+async def fix_propose(request: Request, plan_id: str):
+    """Предложение исправить отклонённое объявление VK с учётом причины (specs/vk-ads.md, ВК-14). Ничего не меняет."""
+    got, page = await _rejected(request, plan_id, ((await read_form(request)).get("banner") or [""])[0])
+    if page:
+        return page
+    p, b, d, pf, acc, ad, (n, k) = got
+    others = [a for i, a in enumerate(d.spec["groups"][n]["ads"]) if i != k]
+    try:
+        proposal = await ads.fix(b.profile or {}, b.keywords or {}, ad, others, ad["reasons"])
+    except UserError as e:
+        proposal = {"title": ad["title"], "text": ad["text"], "why": "", "owner_action": "", "problem": str(e)}
+    return render(request, "vk_fix.html", user=current_user(request), p=p, b=b, d=d, ad=ad, fix=proposal, group=d.spec["groups"][n]["name"],
+                  limits=ads.LIMITS[p.platform])
+
+
+@router.post("/plan/{plan_id}/fix/apply")
+async def fix_apply(request: Request, plan_id: str, tasks: BackgroundTasks):
+    """Владелец подтвердил новый текст: правим объявление в VK (оно снова уходит на модерацию) и утверждённую версию."""
+    form = await read_form(request)
+    got, page = await _rejected(request, plan_id, (form.get("banner") or [""])[0])
+    if page:
+        return page
+    p, b, d, pf, acc, ad, (n, k) = got
+    new = {"title": " ".join((form.get("title") or [""])[0].split()), "text": " ".join((form.get("text") or [""])[0].split())}
+    others = [a for i, a in enumerate(d.spec["groups"][n]["ads"]) if i != k]
+    # текст подтверждает владелец, поэтому числа и названия в нём не сверяем с фактами — только правила площадки
+    if why := ads.pair_problem(new, others, f"{new['title']} {new['text']}", [], ads.own_caps(b.profile or {}), ads.LIMITS[p.platform]):
+        return error_page(request, "Объявление не исправлено", f"{why}. Вернитесь и поправьте текст.")
+    if (new["title"], new["text"]) == (ad["title"], ad["text"]):
+        return error_page(request, "Текст не изменился", "Поправьте заголовок или текст — иначе VK отклонит объявление снова.")
+    try:
+        await pf.fix_ad(pf.conn(acc), d.campaign_id, ad["id"], new["title"], new["text"])
+    except UserError as e:
+        _event(d.id, "fix_failed", str(e))
+        return error_page(request, "Объявление не исправлено", str(e))
+    groups = [dict(g, ads=[dict(a) for a in g["ads"]]) for g in d.spec["groups"]]
+    groups[n]["ads"][k] = {**groups[n]["ads"][k], **new}
+    save_spec(d.id, groups=groups)
+    result = f"«{ad['title']}» → «{new['title']}», снова на модерации"
+    _event(d.id, "fix", result)
+    tasks.add_task(telegram.send, acc.user_id, f"Кампания № {d.campaign_id}. {NAMES['fix']}: {result}")
+    return RedirectResponse(f"/plan/{plan_id}/campaign", status_code=303)
