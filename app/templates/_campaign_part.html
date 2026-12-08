@@ -4,9 +4,11 @@
 {% else %}
 <h2>{{ label }}</h2>
 {% if c.StatusClarification %}<p>{{ c.StatusClarification }}</p>{% endif %}
+{% if c.State == "SUSPENDED" and label != "На паузе" %}<p><b>Кампания на паузе</b>: показов не будет, пока вы её не запустите.</p>{% endif %}
 {% if risk %}<p class="warn">Запуск вы не подтверждали, а паузы {{ "в VK" if p.platform == "vk_ads" else "в Директе" }} нет: после модерации показы могут начаться. Нажмите «Поставить на паузу».</p>{% endif %}
 {% endif %}
-{% if guard.stale %}<p class="warn">Автопауза {{ "не проверяла кампанию с " ~ guard.at.strftime("%d.%m %H:%M") ~ " UTC" if guard.at else "ещё не проверяла кампанию" }}. {% if c and c.State == "ON" %}Следите за расходом {{ "в VK" if p.platform == "vk_ads" else "в Директе" }} сами или поставьте на паузу.{% endif %}</p>
+{% if guard.stale and c and c.State != "ON" and not guard.at %}<p class="muted">Автопауза проверяет включённые кампании раз в час: проверит эту, когда до неё дойдёт очередь.</p>
+{% elif guard.stale %}<p class="warn">Автопауза {{ "не проверяла кампанию с " ~ guard.at.strftime("%d.%m %H:%M") ~ " UTC" if guard.at else "ещё не проверяла кампанию" }}. {% if c and c.State == "ON" %}Следите за расходом {{ "в VK" if p.platform == "vk_ads" else "в Директе" }} сами или поставьте на паузу.{% endif %}</p>
 {% else %}<p class="muted">Автопауза проверила кампанию {{ guard.at.strftime("%d.%m %H:%M") }} UTC.</p>{% endif %}
 {% if guard.error %}<p class="warn">Последняя проверка автопаузы не удалась: {{ guard.error }}</p>{% endif %}
 
@@ -42,7 +44,7 @@
   <button class="btn btn-ya-plain" type="submit">Запустить</button></form>
 {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
 {% endif %}
-{% if not c or c.Status != "DRAFT" %}
+{% if not c or c.Status != "DRAFT" and c.State != "SUSPENDED" %}
 <form method="post" action="/plan/{{ p.public_id }}/campaign/pause"><button class="btn btn-secondary" type="submit">Поставить на паузу</button></form>
 {% endif %}
 {% endif %}

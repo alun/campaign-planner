@@ -198,6 +198,9 @@ def test_vk_launch_pause_and_guard(monkeypatch):
         c.post(url + "/draft")
         page = c.get(url + "/campaign")
         assert page.status_code == 200 and "Кампания №" in page.text
+        status, actions = c.get(url + "/campaign/part/status").text, c.get(url + "/campaign/part/actions").text
+        assert "На модерации" in status and "Кампания на паузе" in status and "Поставить на паузу" not in actions
+        assert "проверяет включённые кампании" in status  # ещё не проверяла, но и не запущена — без тревоги
         r = c.post(url + "/campaign/launch", data={"sure": "yes"})
         assert "статус кампании: На модерации" in r.text  # до одобрения не запускаем
         for b in fake.banners.values():
