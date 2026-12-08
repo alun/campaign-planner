@@ -4,10 +4,12 @@
 
 Chromium без экрана под Playwright, кадры CDP `Page.startScreencast` идут по WebSocket в `<canvas>`, клики и клавиши
 возвращаются через `Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`. Когда появляется кука `Session_id`
-и страница уходит в Директ, `storage_state` шифруется `TOKEN_ENCRYPTION_KEY` и пишется в `POC_SESSION_DIR`, браузер закрывается.
+и страница уходит в Директ, `storage_state` шифруется `TOKEN_ENCRYPTION_KEY` и уходит в сообщении `done` по WebSocket,
+браузер закрывается. Сам сервер сессий не хранит: выход (`/poc/logout`) и фолбэк (`/poc/geo/apply`) получают сессию
+в теле запроса (`enc`).
 
 ## Запуск локально
-Из корня репозитория (сессии лягут в `private/poc-sessions/`):
+Из корня репозитория (с `POC_SESSION_DIR=private/poc-sessions` копия сессии ляжет и в файл):
 ```bash
 uv run --project poc/remote_browser playwright install chromium
 POC_KEY=<любая строка> TOKEN_ENCRYPTION_KEY=<из .env> \
@@ -34,7 +36,7 @@ POC_KEY=<любая строка> TOKEN_ENCRYPTION_KEY=<из .env> \
 ## Переменные
 - `POC_KEY` — ключ в ссылке; без него страница и WebSocket отвечают отказом.
 - `TOKEN_ENCRYPTION_KEY` — ключ Fernet, тот же, что у токенов сервиса.
-- `POC_SESSION_DIR` — куда писать зашифрованные сессии (по умолчанию `private/poc-sessions`).
+- `POC_SESSION_DIR` — только для локальной отладки: куда дополнительно класть копию сессии. В кластере не задаётся.
 - `POC_RECON_CAMPAIGN`, `POC_RECON_GROUP` — id тестовой кампании и группы для разведки «регион на карте». Не заданы —
   показывается список кампаний.
 

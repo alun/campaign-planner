@@ -5,7 +5,6 @@ import dataclasses
 import json
 import socket
 import threading
-import time
 
 import pytest
 import websockets
@@ -36,8 +35,9 @@ def pod(monkeypatch):
     async def handler(conn):
         seen["keys"].append(conn.request.path)
         async for m in conn:
-            if json.loads(m).get("t") == "finish":
-                await conn.send(json.dumps({"t": "done", "file": "x.enc"}))
+            msg = json.loads(m)
+            if msg.get("t") == "finish":  # под отдаёт сессию в «done»; в тесте её значение задаёт клиент
+                await conn.send(json.dumps({"t": "done", "enc": msg.get("enc", "pod-enc")}))
             else:
                 await conn.send(m)
 
@@ -48,17 +48,12 @@ def pod(monkeypatch):
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
 
-    async def sync(account_id):
-        seen["calls"].append(("sync", account_id))
-        return True
-
     async def logout(enc):
         seen["calls"].append(("logout", enc))
         return True
 
     monkeypatch.setattr(remote, "settings", dataclasses.replace(
         remote.settings, remote_browser=True, remote_browser_key=KEY, poc_url=f"http://127.0.0.1:{port}"))
-    monkeypatch.setattr(remote, "sync_from_poc", sync)
     monkeypatch.setattr(remote, "logout_on_poc", logout)
     yield seen
     loop.call_soon_threadsafe(server.close)
@@ -128,14 +123,56 @@ def test_login_screen_is_proxied_with_server_side_key(pod):
             ws.send_text(json.dumps({"t": "resize", "w": 1, "h": 1}))
             assert json.loads(ws.receive_text())["t"] == "resize"
             ws.send_text(json.dumps({"t": "finish"}))
-            assert json.loads(ws.receive_text())["t"] == "done"
+            assert json.loads(ws.receive_text()) == {"t": "done"}  # сессия в браузер владельца не уходит
     assert pod["keys"] == [f"/poc/ws?key={KEY}"]
-    acc = _account_id(uid)
-    for _ in range(50):  # сессию в БД забирает сам проброс, сразу после «done» от пода
-        if ("sync", acc) in pod["calls"]:
-            break
-        time.sleep(0.02)
-    assert ("sync", acc) in pod["calls"]
+    with get_session() as s:
+        assert s.get(AdAccount, _account_id(uid)).browser_session_enc == "pod-enc"
+
+
+def test_each_owner_gets_own_session(pod):
+    """Второй вход не трогает сессию первого владельца: сессия из «done» пишется тому, кто открыл экран входа."""
+    with TestClient(app) as c:
+        a, b = _owner("rk-a", session=None), _owner("rk-b", session=None)
+        for uid, enc in ((a, "sess-a"), (b, "sess-b")):
+            _login(c, uid)
+            with c.websocket_connect("/yandex/ws") as ws:
+                ws.send_text(json.dumps({"t": "finish", "enc": enc}))
+                assert json.loads(ws.receive_text()) == {"t": "done"}
+    with get_session() as s:
+        assert s.get(AdAccount, _account_id(a)).browser_session_enc == "sess-a"
+        assert s.get(AdAccount, _account_id(b)).browser_session_enc == "sess-b"
+
+
+def test_browser_fallback_sends_owner_session(monkeypatch):
+    """Браузерный фолбэк передаёт поду сессию владельца в теле запроса — под ничего не хранит."""
+    from app import jobs
+    sent = {}
+
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"ok": True, "results": []}
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def post(self, url, params=None, json=None):
+            sent.update(url=url, json=json)
+            return Resp()
+
+    monkeypatch.setattr(remote, "settings", dataclasses.replace(remote.settings, remote_browser=True, remote_browser_key=KEY))
+    monkeypatch.setattr(jobs.httpx, "AsyncClient", Client)
+    asyncio.run(jobs._geo_browser("owner-enc", {"campaign_id": "1", "group_ids": ["2"], "segments": [{"lat": 1}]}))
+    assert sent["url"].endswith("/poc/geo/apply") and sent["json"]["enc"] == "owner-enc"
 
 
 def test_login_screen_refuses_strangers(pod):

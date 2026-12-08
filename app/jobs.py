@@ -113,11 +113,12 @@ def _progress(job_id: int, text: str) -> None:
 
 async def _geo_browser(session_enc: str, p: dict) -> None:
     """Браузерный фолбэк: запись через под (надёжно, но ~минуты). Через сервис пода, не ингресс — таймаут не мешает."""
-    if not await remote.push_to_poc(session_enc):
-        raise RuntimeError("нет сессии")
+    if not remote.enabled():
+        raise RuntimeError("удалённый браузер выключен")
     async with httpx.AsyncClient(timeout=280) as c:
         r = await c.post(f"{settings.poc_url}/poc/geo/apply", params={"key": settings.remote_browser_key},
-                         json={"campaign_id": p["campaign_id"], "group_ids": p["group_ids"], "segments": p["segments"]})
+                         json={"enc": session_enc, "campaign_id": p["campaign_id"], "group_ids": p["group_ids"],
+                               "segments": p["segments"]})
         r.raise_for_status()
         data = r.json()
     if not data.get("ok"):

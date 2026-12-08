@@ -4,9 +4,11 @@
 входом в сервис, а к поду обращается сервер — по внутреннему адресу кластера, снаружи под не опубликован. Живой экран
 входа по QR приложение пробрасывает в под через свой WebSocket.
 
-Приложение — оркестратор: забирает сессию из пода в БД после входа (`sync_from_poc`) и отдаёт свежую поду перед операцией
-(`push_to_poc`), чтобы воркер всегда работал с актуальной сессией и переживал перезапуск пода. Сам blob зашифрован тем же
-`TOKEN_ENCRYPTION_KEY`, что токены; приложение его не расшифровывает, только переносит. Всё под флагом `REMOTE_BROWSER`
+Под сессий не хранит. После входа он отдаёт сессию в сообщении «done» по тому же WebSocket, и приложение пишет её в
+кабинет того владельца, который этот WebSocket открыл (`save_session`); владельцу «done» уходит уже без сессии. Выход и
+браузерный фолбэк получают сессию владельца из БД в теле запроса. Так сессии разных владельцев не смешиваются, а перезапуск
+пода ничего не теряет. Сам blob зашифрован тем же `TOKEN_ENCRYPTION_KEY`, что токены; приложение его не расшифровывает,
+только переносит. Всё под флагом `REMOTE_BROWSER`
 и гейтом Т-0 (`specs/remote-browser.md`).
 """
 
@@ -40,20 +42,8 @@ def _url(path: str) -> str:
     return f"{settings.poc_url}{path}"
 
 
-async def sync_from_poc(account_id: int) -> bool:
-    """Забрать текущую сессию из пода в БД. Возвращает True, если сессия есть."""
-    if not enabled():
-        return False
-    try:
-        async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.get(_url("/poc/session/export"), params={"key": settings.remote_browser_key})
-            r.raise_for_status()
-            enc = r.json().get("enc")
-    except httpx.HTTPError as e:
-        log.warning("sync_from_poc: под недоступен: %s", type(e).__name__)
-        return False
-    if not enc:
-        return False
+def save_session(account_id: int, enc: str) -> bool:
+    """Записать сессию, пришедшую от пода после входа, в кабинет владельца, который открыл экран входа."""
     with get_session() as s:
         acc = s.get(AdAccount, account_id)
         if not acc:
@@ -64,28 +54,13 @@ async def sync_from_poc(account_id: int) -> bool:
     return True
 
 
-async def push_to_poc(enc: str | None) -> bool:
-    """Отдать поду свежую сессию из БД перед операцией. True, если было что отдать и под принял."""
+async def logout_on_poc(enc: str | None) -> bool:
+    """Выйти из Яндекса браузером пода (закрыть сессию на стороне Яндекса). Сессия — в теле запроса, под её не хранит."""
     if not (enabled() and enc):
         return False
     try:
-        async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.post(_url("/poc/session/import"), params={"key": settings.remote_browser_key}, json={"enc": enc})
-            r.raise_for_status()
-    except httpx.HTTPError as e:
-        log.warning("push_to_poc: под недоступен: %s", type(e).__name__)
-        return False
-    return True
-
-
-async def logout_on_poc(enc: str | None) -> bool:
-    """Выйти из Яндекса браузером пода (закрыть сессию на стороне Яндекса) и стереть её в поде."""
-    if not enabled():
-        return False
-    await push_to_poc(enc)
-    try:
         async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(_url("/poc/logout"), params={"key": settings.remote_browser_key})
+            r = await c.post(_url("/poc/logout"), params={"key": settings.remote_browser_key}, json={"enc": enc})
     except httpx.HTTPError as e:
         log.warning("logout_on_poc: под недоступен: %s", type(e).__name__)
         return False
@@ -143,18 +118,9 @@ async def check(request: Request):
             "checked_at": datetime.now(timezone.utc).strftime("%H:%M:%S") + " UTC"}
 
 
-@router.post("/yandex/sync")
-async def sync(request: Request):
-    """После входа забрать сессию из пода в БД. Обычно это делает сам проброс экрана входа; кнопка — на всякий случай."""
-    acc = _account(request)
-    if not acc:
-        return JSONResponse({"error": "no auth"}, status_code=403)
-    return {"saved": await sync_from_poc(acc.id)}
-
-
 @router.post("/yandex/logout")
 async def logout(request: Request):
-    """Выйти из Яндекса и удалить сессию — и в поде, и в БД (иначе приложение снова отдало бы её поду)."""
+    """Выйти из Яндекса и удалить сессию из БД."""
     acc = _account(request)
     if not acc:
         return JSONResponse({"error": "no auth"}, status_code=403)
@@ -181,9 +147,15 @@ async def login_ws(ws: WebSocket):
         async with websockets.connect(url, max_size=None, open_timeout=15) as pod:
             async def to_owner():
                 async for m in pod:
+                    if isinstance(m, str) and '"done"' in m and (msg := json.loads(m)).get("t") == "done":
+                        # Сессия — только в БД этого владельца; в браузер она не уходит
+                        if msg.get("enc") and save_session(acc.id, msg["enc"]):
+                            await ws.send_text(json.dumps({"t": "done"}))
+                        else:
+                            await ws.send_text(json.dumps(
+                                {"t": "status", "text": "Не удалось сохранить вход. Попробуйте ещё раз.", "final": True}))
+                        return
                     await (ws.send_text(m) if isinstance(m, str) else ws.send_bytes(m))
-                    if isinstance(m, str) and '"done"' in m and json.loads(m).get("t") == "done":
-                        await sync_from_poc(acc.id)  # под уже сохранил сессию — сразу в БД
 
             async def to_pod():
                 while True:

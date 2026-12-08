@@ -1,8 +1,10 @@
 """Проверка концепции Т-1: вход в Яндекс через трансляцию браузера (specs/remote-browser.md).
 
 Chromium без экрана на сервере, кадры через CDP Page.startScreencast по WebSocket в <canvas>, ввод обратно
-через Input.dispatch*. После входа storage_state шифруется TOKEN_ENCRYPTION_KEY и пишется в POC_SESSION_DIR.
-Куки, адреса страниц и содержимое сессии в журнал не пишутся.
+через Input.dispatch*. После входа storage_state шифруется TOKEN_ENCRYPTION_KEY и уходит в сообщении «done» тому, кто
+открыл WebSocket (приложению), — под сессии не хранит: выход и браузерный фолбэк получают сессию в теле запроса.
+Так у каждого владельца своя сессия и под не может перепутать их. Куки, адреса страниц и содержимое сессии в журнал не
+пишутся. POC_SESSION_DIR (только для локальной отладки) — дополнительно положить копию в файл.
 
 Режим по умолчанию — QR (mode=qr): сервер сам открывает экран входа по QR-коду, владелец сканирует его приложением
 Яндекса, трансляция и ввод не нужны. Полный интерактивный вход (мышь и клавиатура) — mode=full, запасной вариант.
@@ -29,7 +31,7 @@ from playwright.async_api import BrowserContext, CDPSession, Page, async_playwri
 
 POC_KEY = os.environ["POC_KEY"]
 FERNET = Fernet(os.environ["TOKEN_ENCRYPTION_KEY"].encode())
-SESSION_DIR = Path(os.environ.get("POC_SESSION_DIR", "private/poc-sessions"))
+SESSION_DIR = Path(os.environ["POC_SESSION_DIR"]) if os.environ.get("POC_SESSION_DIR") else None  # копия для отладки
 START_URL = "https://passport.yandex.ru/auth?retpath=https://direct.yandex.ru/"
 LOGIN_TIMEOUT = 600  # секунд без входа — браузер закрывается
 MAX_FPS = 15
@@ -46,9 +48,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("poc")
 app = FastAPI()
 busy = asyncio.Lock()  # один браузер на весь процесс
-def latest_session() -> Path | None:
-    files = sorted(SESSION_DIR.glob("*.enc"), key=lambda p: p.stat().st_mtime, reverse=True)
-    return files[0] if files else None
+
+
+def session_state(payload: dict) -> dict:
+    """Сессия владельца из тела запроса (base64 зашифрованного storage_state). ValueError — нет или не расшифровалась."""
+    enc = payload.get("enc")
+    if not enc:
+        raise ValueError("нет сессии")
+    try:
+        return json.loads(FERNET.decrypt(base64.b64decode(enc)))
+    except Exception as e:
+        raise ValueError("сессия не расшифровалась") from e
 
 
 def session_context_args(browser) -> dict:
@@ -189,14 +199,17 @@ class LoginSession:
             if logged_at is None and now - started > LOGIN_TIMEOUT:
                 return "timeout"
 
-    async def save(self) -> str:
+    async def export(self) -> str:
+        """Зашифрованная сессия (base64) для сообщения «done». На диск пода не пишется, кроме отладочной копии."""
         state = await self.context.storage_state()
-        SESSION_DIR.mkdir(parents=True, exist_ok=True)
-        path = SESSION_DIR / f"session-{time.strftime('%Y%m%d-%H%M%S')}.enc"
-        path.write_bytes(FERNET.encrypt(json.dumps(state).encode()))
-        path.chmod(0o600)
-        log.info("сессия сохранена: %s, кук %d", path.name, len(state["cookies"]))
-        return path.name
+        blob = FERNET.encrypt(json.dumps(state).encode())
+        if SESSION_DIR:
+            SESSION_DIR.mkdir(parents=True, exist_ok=True)
+            path = SESSION_DIR / f"session-{time.strftime('%Y%m%d-%H%M%S')}.enc"
+            path.write_bytes(blob)
+            path.chmod(0o600)
+        log.info("сессия готова, кук %d", len(state["cookies"]))
+        return base64.b64encode(blob).decode()
 
     # --- QR-вход и разведка ---
 
@@ -304,8 +317,7 @@ class LoginSession:
                     result = watcher.result()
                     if result == "logged_in":
                         await self.recon()
-                        name = await self.save()
-                        await self.send({"t": "done", "file": name})
+                        await self.send({"t": "done", "enc": await self.export()})
                     else:
                         await self.send({"t": "status", "text": "Время вышло, браузер закрыт", "final": True})
                     log.info("итог: %s", result)
@@ -326,45 +338,19 @@ async def healthz():
     return "ok"
 
 
-@app.get("/poc/session/export")
-async def session_export(key: str | None = None):
-    """Отдать текущую сессию (зашифрованный blob) приложению — оно кладёт её в БД. Содержимое не расшифровываем."""
-    if not key_ok(key):
-        return JSONResponse({"error": "not found"}, status_code=404)
-    f = latest_session()
-    if not f:
-        return {"enc": None}
-    return {"enc": base64.b64encode(f.read_bytes()).decode()}
-
-
-@app.post("/poc/session/import")
-async def session_import(payload: dict, key: str | None = None):
-    """Положить сессию из БД в под (на каждый запуск задачи приложение шлёт свежую). Blob уже зашифрован тем же ключом."""
-    if not key_ok(key):
-        return JSONResponse({"error": "not found"}, status_code=404)
-    enc = payload.get("enc")
-    if not enc:
-        return JSONResponse({"error": "нет enc"}, status_code=400)
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    path = SESSION_DIR / "imported.enc"
-    path.write_bytes(base64.b64decode(enc))
-    path.chmod(0o600)
-    return {"ok": True}
-
-
 @app.post("/poc/logout")
-async def session_logout(key: str | None = None):
-    """Выйти: закрыть сессию на стороне Яндекса и удалить все сохранённые файлы."""
+async def session_logout(payload: dict, key: str | None = None):
+    """Выйти на стороне Яндекса с сессией из тела запроса. Под ничего не хранит, стирать нечего."""
     if not key_ok(key):
         return JSONResponse({"error": "not found"}, status_code=404)
-    f = latest_session()
-    if not f:
-        return {"ok": True, "note": "сессии не было"}
+    try:
+        state = session_state(payload)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     if busy.locked():
         return JSONResponse({"error": "занято"}, status_code=409)
     async with busy:
         try:
-            state = json.loads(FERNET.decrypt(f.read_bytes()))
             yu = next((c["value"] for c in state["cookies"] if c["name"] == "yandexuid"), "")
             async with async_playwright() as pw:
                 browser = await pw.chromium.launch(channel="chromium", args=["--disable-dev-shm-usage"])
@@ -374,24 +360,18 @@ async def session_logout(key: str | None = None):
                 await page.wait_for_timeout(4000)
                 await browser.close()
         except Exception:
-            log.warning("выход на стороне Яндекса не удался, файлы всё равно удаляем")
-        finally:
-            for p in SESSION_DIR.glob("*.enc"):
-                p.unlink(missing_ok=True)
-        log.info("сессия удалена по кнопке «Выйти»")
+            log.warning("выход на стороне Яндекса не удался")
+            return JSONResponse({"error": "выход не удался"}, status_code=502)
+        log.info("выход на стороне Яндекса выполнен")
     return {"ok": True}
 
 
-async def apply_geo(campaign_id: str, group_ids: list[str], segments: list[dict]) -> list[dict]:
+async def apply_geo(state: dict, campaign_id: str, group_ids: list[str], segments: list[dict]) -> list[dict]:
     """Записать точки «регион на карте» во все группы через сессию. segments: [{lat, lon, radius_m, name}].
 
     На сохранении каждой группы перехватываем UpdateUnifiedAdGroups и подменяем hyperlocalGeoSegments на наши координаты —
     так группа сохраняется сразу с нужными точками. Только тестовый кабинет; реальное действие, см. гейт Т-0.
     """
-    f = latest_session()
-    if not f:
-        raise RuntimeError("нет сессии")
-    state = json.loads(FERNET.decrypt(f.read_bytes()))
     segs = [{
         "segmentType": "REGULAR",
         "points": [{"latitude": float(s["lat"]), "longitude": float(s["lon"])}],
@@ -453,11 +433,15 @@ async def geo_apply(payload: dict, key: str | None = None):
     segments = payload.get("segments") or []
     if not (campaign_id and group_ids and segments):
         return JSONResponse({"error": "нужны campaign_id, group_ids, segments"}, status_code=400)
+    try:
+        state = session_state(payload)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
     if busy.locked():
         return JSONResponse({"error": "занято"}, status_code=409)
     async with busy:
         try:
-            results = await apply_geo(campaign_id, group_ids, segments)
+            results = await apply_geo(state, campaign_id, group_ids, segments)
             return {"results": results, "ok": all(r["ok"] for r in results)}
         except Exception as e:
             log.exception("apply_geo упал")
