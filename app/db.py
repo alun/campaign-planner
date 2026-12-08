@@ -65,26 +65,42 @@ class AdAccount(Base):
     browser_session_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class VkAccount(Base):
-    """Кабинет VK Рекламы по ключам API самого владельца (client_credentials даёт доступ только к своему кабинету).
+class VkService(Base):
+    """Токен кабинета VK Рекламы самого сервиса (ключи — VK_CLIENT_ID/VK_CLIENT_SECRET в .env). Одна строка, id = 1.
 
-    Ключи и токены шифруются, как токены Директа. Токен живёт сутки и обновляется refresh_token: у пары
-    «приложение — пользователь» не больше 5 токенов, поэтому новый запрашиваем только при подключении.
+    Токен живёт сутки и обновляется refresh_token под блокировкой строки: у пары «приложение — кабинет» не больше
+    5 токенов, а после обновления старый перестаёт работать (docs/vk-ads.md).
+    """
+
+    __tablename__ = "vk_service"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cabinet_id: Mapped[str | None] = mapped_column(String(64))
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VkAccount(Base):
+    """Кабинет VK Рекламы владельца, выдавший доступ «Другому кабинету» кабинету сервиса (specs/vk-ads.md, ВК-02).
+
+    pending — владелец сообщил, что выдал доступ, ждём, пока администратор примет его в VK; connected — кабинет найден
+    в user/access.json, запросы идут с ?sudo=username; lost — доступ отозван.
     """
 
     __tablename__ = "vk_accounts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True)
-    # id пользователя VK Рекламы: один кабинет — один пользователь сервиса
+    # ID кабинета VK Рекламы: один кабинет — один пользователь сервиса
     external_id: Mapped[str] = mapped_column(String(64), unique=True)
-    name: Mapped[str] = mapped_column(String(255))
-    client_id: Mapped[str] = mapped_column(String(64))
-    client_secret_enc: Mapped[str] = mapped_column(Text)
-    access_token_enc: Mapped[str] = mapped_column(Text)
-    refresh_token_enc: Mapped[str] = mapped_column(Text)
-    token_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    username: Mapped[str | None] = mapped_column(String(255))
+    name: Mapped[str | None] = mapped_column(String(255))
+    rights: Mapped[str | None] = mapped_column(String(255))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TelegramLink(Base):

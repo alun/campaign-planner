@@ -137,25 +137,50 @@
 </div>
 {% endif %}
 
-<div class="card">
+{% if not vk.off %}
+<div class="card" id="vk">
   <h2>{{ icon("campaigns") }}Кабинет VK Рекламы</h2>
-  {% if vk.account %}
-    <p class="ok">✓ Подключён кабинет <b>{{ vk.account.name }}</b> <span class="muted">№ {{ vk.account.external_id }}</span></p>
-    {% if vk.error %}<p class="warn">{{ vk.error }}</p>{% endif %}
-    <p class="muted">Ключи хранятся зашифрованными. client_id: {{ vk.account.client_id[:4] }}…</p>
-    <details><summary>Заменить ключи</summary>{% include "_vk_keys.html" %}</details>
-    <form method="post" action="/account/vk/disconnect" style="margin-top:12px">
-      <button class="btn btn-link" type="submit">Отключить и удалить ключи</button></form>
-  {% else %}
-    <p>Чтобы сервис мог работать с VK Рекламой, нужны ключи доступа к API вашего кабинета.</p>
-    <ol class="steps">
-      <li>В кабинете <a href="https://ads.vk.ru/hq/settings" target="_blank" rel="noopener">VK Рекламы</a> заполните реквизиты и дождитесь их проверки.</li>
-      <li>«Настройки → Доступ к API → Запросить доступ». После одобрения там появятся client_id и client_secret.</li>
-      <li>Вставьте их сюда. client_secret VK показывает только один раз — скопируйте его сразу.</li>
-    </ol>
-    {% include "_vk_keys.html" %}
+  {% set acc = vk.account %}
+  {% if acc and acc.status == "connected" %}
+    <p class="ok">✓ Подключён кабинет <b>{{ acc.name }}</b> <span class="muted">№ {{ acc.external_id }}</span></p>
+    {% if vk.type %}<p>{{ vk.type|capitalize }}{% if vk.balance is not none %} · баланс {{ vk.balance }} ₽{% endif %}</p>{% endif %}
+  {% elif acc and acc.status == "pending" %}
+    <p class="warn">Ждём подтверждения доступа к кабинету № {{ acc.external_id }}.</p>
+    <p class="muted">Администратор сервиса примет доступ в VK, обычно в рабочее время в течение дня. Кабинет подключится сам,
+      а мы сообщим об этом в Telegram.</p>
+  {% elif acc and acc.status == "limited" %}
+    <p class="warn">Доступ к кабинету № {{ acc.external_id }} выдан не полностью.</p>
+    <p>Откройте <a href="{{ vk.access_url }}" target="_blank" rel="noopener">права доступа</a> в VK Рекламе и выдайте кабинету
+      сервиса полный доступ: кампании и финансы.</p>
+  {% elif acc and acc.status == "lost" %}
+    <p class="warn">Кабинет № {{ acc.external_id }} отозвал доступ у сервиса. Выдайте доступ заново по шагам ниже.</p>
+  {% endif %}
+  {% if vk.error %}<p class="warn">{{ vk.error }}</p>{% endif %}
+  {% if not acc or acc.status in ("lost", "pending") %}
+  <details{% if not acc or acc.status == "lost" %} open{% endif %}><summary>{{ "Как подключить" if not acc else "Шаги ещё раз" }}</summary>
+  <ol class="steps">
+    <li>Откройте <a href="{{ vk.access_url }}" target="_blank" rel="noopener">права доступа в VK Рекламе</a>.</li>
+    <li>«Выдать доступ» → <b>«Другому кабинету»</b> (не «Таргетологу»).</li>
+    <li>ID кабинета: <b id="vk-service">{{ vk.service or "—" }}</b>
+      {% if vk.service %}<button class="btn btn-link" type="button" onclick="navigator.clipboard.writeText('{{ vk.service }}');this.textContent='Скопировано'">Скопировать</button>{% endif %},
+      права — полный доступ. Сохраните.</li>
+    <li>Укажите ID своего кабинета — он в VK Рекламе в «Настройки → Общие» — и нажмите кнопку.</li>
+  </ol>
+  <form method="post" action="/account/vk">
+    <label>ID вашего кабинета VK Рекламы<input name="cabinet_id" inputmode="numeric" autocomplete="off" required
+      value="{{ acc.external_id if acc else '' }}"></label>
+    <button class="btn btn-secondary" type="submit">Я выдал доступ</button>
+  </form>
+  </details>
+  {% endif %}
+  {% if acc %}
+  <form method="post" action="/account/vk/disconnect" style="margin-top:12px">
+    <button class="btn btn-link" type="submit">Отключить</button>
+    <span class="muted">Доступ в самом VK удаляется там же, в <a href="{{ vk.access_url }}" target="_blank" rel="noopener">правах доступа</a>.</span>
+  </form>
   {% endif %}
 </div>
+{% endif %}
 
 <div class="card">
   <h2>{{ icon("bell") }}Telegram</h2>

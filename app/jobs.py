@@ -14,12 +14,13 @@
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import and_, or_, select
 
-from app import direct, direct_session, remote, telegram
+from app import direct, direct_session, remote, telegram, vk
 from app.config import settings
 from app.crypto import decrypt
 from app.db import AdAccount, Draft, Job, get_session
@@ -28,6 +29,7 @@ log = logging.getLogger("shoutout.jobs")
 LEASE = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 POLL = 2.0
+VK_EVERY = 60  # проверка доступов к кабинетам VK; без ожидающих и подключённых кабинетов в VK не ходит
 
 
 def _now() -> datetime:
@@ -221,10 +223,22 @@ async def _run(job: dict) -> None:
         log.warning("задача %s #%s выполнена, но её уже забрал другой воркер — итог не пишу", job["type"], job["id"])
 
 
+async def _vk_tick() -> None:
+    """Раз в минуту: принят ли доступ к кабинетам VK, которые ждут, и не отозван ли у подключённых (specs/vk-ads.md, ВК-03)."""
+    try:
+        await vk.tick()
+    except Exception as e:
+        log.warning("проверка доступов VK не удалась: %s", e)
+
+
 async def loop() -> None:
     log.info("раннер задач запущен")
+    vk_at = 0.0
     while True:
         try:
+            if time.monotonic() - vk_at >= VK_EVERY:
+                vk_at = time.monotonic()
+                await _vk_tick()
             job = _claim()
             if job:
                 await _run(job)

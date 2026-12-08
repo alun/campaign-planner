@@ -83,6 +83,18 @@ async def send(user_id: int, text: str) -> None:
             pass
 
 
+async def admin(text: str) -> bool:
+    """Сообщение администратору сервиса (TELEGRAM_ADMIN_CHAT_ID). Без чата — в журнал, чтобы просьба не потерялась."""
+    if settings.telegram_bot_token and settings.telegram_admin_chat_id:
+        try:
+            await call("sendMessage", chat_id=settings.telegram_admin_chat_id, text=(settings.telegram_prefix + text)[:4000])
+            return True
+        except UserError:
+            pass
+    log.warning("администратору: %s", text)
+    return False
+
+
 @router.post("/account/telegram/check")
 async def check(request: Request):
     user = current_user(request)

@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import itertools
 from datetime import timedelta
 
@@ -7,47 +8,61 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app import vk
+from app import telegram, vk
 from app.crypto import decrypt
-from app.db import User, VkAccount, get_session, utcnow
+from app.db import User, VkAccount, VkService, get_session, utcnow
 from app.main import app
 from tests.test_flow import _login
 
-SECRET = "s" * 246
-_cabinets = itertools.count(1092592946)  # база общая для всех тестов: у каждого свой кабинет
+SERVICE = "1092592946"
+_cabinets = itertools.count(1092594996)  # база общая для всех тестов: у каждого свой кабинет владельца
+_tokens = itertools.count(1)  # и токен сервиса в ней один на все тесты
 
 
 @pytest.fixture
 def fake(monkeypatch):
-    """Кабинет VK в памяти: ключи, слоты токенов и обновление — как ответил живой API 08.12.2026."""
-    state = {"tokens": [], "slots": 5, "calls": [], "user_id": next(_cabinets), "refresh_ok": True}
+    """VK в памяти — как ответил живой API 08.12.2026: доступы в user/access.json появляются только после принятия,
+    ?sudo=<username> ведёт в кабинет владельца, после отзыва — 403 sudo_access_denied."""
+    state = {"grants": {}, "calls": [], "refresh_ok": True, "reject": set(), "msgs": [], "admin": []}
+    monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id="cid", vk_client_secret="sec"))
+    monkeypatch.setitem(vk._checked, "at", 0.0)
 
-    async def post(path, data):
-        state["calls"].append((path, data.get("grant_type")))
+    async def send(method, path, token=None, **kw):
+        state["calls"].append(path)
+        data, params = kw.get("data") or {}, kw.get("params") or {}
         if path.endswith("token/delete.json"):
-            state["tokens"].clear()
             return httpx.Response(204)
-        if data["client_id"] != "cid" or data["client_secret"] != SECRET:
-            return httpx.Response(401, json={"error": "invalid_client", "error_description": "Invalid client id or secret provided"})
-        if data["grant_type"] == "refresh_token":
-            if not state["refresh_ok"] or data["refresh_token"] not in [r for _, r in state["tokens"]]:
+        if path.endswith("token.json"):
+            state["calls"][-1] = f"token:{data['grant_type']}"
+            if data["grant_type"] == "refresh_token" and not state["refresh_ok"]:
                 return httpx.Response(401, json={"error": "invalid_grant"})
-            state["tokens"] = [(f"a{len(state['calls'])}", r) if r == data["refresh_token"] else (a, r) for a, r in state["tokens"]]
-            return httpx.Response(200, json={"access_token": f"a{len(state['calls'])}", "refresh_token": data["refresh_token"],
-                                             "expires_in": 86400})
-        if len(state["tokens"]) >= state["slots"]:
-            return httpx.Response(403, json={"error": "too_many_tokens"})
-        n = len(state["calls"])
-        state["tokens"].append((f"a{n}", f"r{n}"))
-        return httpx.Response(200, json={"access_token": f"a{n}", "refresh_token": f"r{n}", "expires_in": 86400,
-                                         "tokens_left": state["slots"] - len(state["tokens"])})
+            return httpx.Response(200, json={"access_token": f"t{next(_tokens)}", "refresh_token": "r", "expires_in": 86400})
+        if token in state["reject"]:
+            return httpx.Response(401, json={"error": "invalid_token"})
+        if path == "/api/v2/user/access.json":
+            return httpx.Response(200, json={"items": [
+                {"id": i, "sudo_type": g["rights"], "name": "", "status_access": None, "cabinet_name": None,
+                 "user": {"id": int(cab), "username": f"vkads_{cab}@vk@1"}} for i, (cab, g) in enumerate(state["grants"].items())]})
+        if path == "/api/v2/user.json":
+            sudo = params.get("sudo")
+            if not sudo:
+                return httpx.Response(200, json={"id": int(SERVICE)})
+            cab = sudo.removeprefix("vkads_").split("@")[0]
+            if cab not in state["grants"]:
+                return httpx.Response(403, json={"message": "Access denied", "code": "sudo_access_denied"})
+            return httpx.Response(200, json={"id": int(cab), "firstname": "Анна", "lastname": "Иванова",
+                                             "account": {"balance": "1500", "type": "physical"}})
+        return httpx.Response(404, text="Not found")
 
-    async def user(token):
-        if token not in [a for a, _ in state["tokens"]]:
-            raise vk.UserError("VK больше не принимает доступ сервиса. Введите ключи заново.")
-        return {"id": state["user_id"], "firstname": "Анна", "lastname": "Иванова", "status": "active"}
-    monkeypatch.setattr(vk, "_post", post)
-    monkeypatch.setattr(vk, "user", user)
+    async def to_user(user_id, text):
+        state["msgs"].append((user_id, text))
+
+    async def to_admin(text):
+        state["admin"].append(text)
+        return True
+    monkeypatch.setattr(vk, "_send", send)
+    monkeypatch.setattr(telegram, "send", to_user)
+    monkeypatch.setattr(telegram, "admin", to_admin)
     return state
 
 
@@ -64,78 +79,149 @@ def _acc(user_id) -> VkAccount | None:
         return s.scalar(select(VkAccount).where(VkAccount.user_id == user_id))
 
 
-def test_connect_stores_keys_encrypted(fake):
+def _tick():
+    asyncio.run(vk.tick())
+
+
+def test_hidden_without_service_keys(monkeypatch):
+    monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id=None, vk_client_secret=None))
+    with TestClient(app) as c:
+        uid = _user("vk0")
+        _login(c, uid)
+        assert "Кабинет VK Рекламы" not in c.get("/account").text
+        assert "не настроена" in c.post("/account/vk", data={"cabinet_id": "123"}).text
+
+
+def test_grant_accept_connect(fake):
+    cab = str(next(_cabinets))
     with TestClient(app) as c:
         uid = _user("vk1")
         _login(c, uid)
-        assert "Доступ к API" in c.get("/account").text
-        r = c.post("/account/vk", data={"client_id": " cid ", "client_secret": SECRET}, follow_redirects=False)
-        assert r.status_code == 303
-        acc = _acc(uid)
-        assert acc.external_id == str(fake["user_id"]) and acc.name == "Анна Иванова" and acc.client_id == "cid"
-        assert SECRET not in acc.client_secret_enc and decrypt(acc.client_secret_enc) == SECRET
-        assert decrypt(acc.access_token_enc) == fake["tokens"][0][0]
         page = c.get("/account").text
-        assert "Анна Иванова" in page and SECRET not in page and "VK больше не принимает" not in page
-        # открытие настроек не тратит слоты: токен берётся из базы
-        assert len(fake["tokens"]) == 1
+        assert SERVICE in page and "Другому кабинету" in page and "hq/settings/access" in page
+        r = c.post("/account/vk", data={"cabinet_id": f" № {cab} "}, follow_redirects=False)
+        assert r.status_code == 303 and _acc(uid).status == "pending"
+        assert cab in fake["admin"][0] and SERVICE in fake["admin"][0] and "vk1" in fake["admin"][0]
+        assert "Ждём подтверждения" in c.get("/account").text
+        _tick()  # администратор ещё не принял
+        assert _acc(uid).status == "pending" and not fake["msgs"]
+        fake["grants"][cab] = {"rights": ["full_access"]}  # принял
+        _tick()
+        acc = _acc(uid)
+        assert acc.status == "connected" and acc.username == f"vkads_{cab}@vk@1" and acc.name == "Анна Иванова"
+        assert fake["msgs"] == [(uid, f"Кабинет VK Рекламы № {cab} подключён к сервису.")]
+        page = c.get("/account").text
+        assert "Подключён кабинет" in page and "1500 ₽" in page and "Физлицо" in page
+        _tick()  # повторно не сообщаем
+        assert len(fake["msgs"]) == 1
 
 
-def test_wrong_keys_not_saved(fake):
+def test_already_accepted_connects_on_button(fake):
+    cab = str(next(_cabinets))
+    fake["grants"][cab] = {"rights": ["full_access"]}
     with TestClient(app) as c:
         uid = _user("vk2")
         _login(c, uid)
-        r = c.post("/account/vk", data={"client_id": "cid", "client_secret": "wrong"})
-        assert "неверный client_id или client_secret" in r.text and _acc(uid) is None
-        assert "Вставьте оба ключа" in c.post("/account/vk", data={"client_id": "cid"}).text
+        c.post("/account/vk", data={"cabinet_id": cab})
+        assert _acc(uid).status == "connected"
 
 
-def test_full_slots_are_freed(fake):
-    fake["tokens"] = [(f"old{i}", f"rold{i}") for i in range(5)]
+def test_revoked_and_granted_again(fake):
+    cab = str(next(_cabinets))
+    fake["grants"][cab] = {"rights": ["full_access"]}
     with TestClient(app) as c:
         uid = _user("vk3")
         _login(c, uid)
-        c.post("/account/vk", data={"client_id": "cid", "client_secret": SECRET})
-        assert _acc(uid) and len(fake["tokens"]) == 1
-        assert ("/api/v2/oauth2/token/delete.json", None) in fake["calls"]
+        c.post("/account/vk", data={"cabinet_id": cab})
+        del fake["grants"][cab]
+        assert "больше не даёт доступ" in c.get("/account").text  # sudo_access_denied
+        vk._checked["at"] = 0.0
+        _tick()
+        assert _acc(uid).status == "lost" and "отозвал доступ" in fake["msgs"][-1][1]
+        assert "отозвал доступ" in c.get("/account").text
+        fake["grants"][cab] = {"rights": ["full_access"]}
+        vk._checked["at"] = 0.0
+        _tick()
+        assert _acc(uid).status == "connected"
 
 
-def test_cabinet_of_another_user(fake):
+def test_connected_checked_hourly_not_every_minute(fake):
+    cab = str(next(_cabinets))
+    fake["grants"][cab] = {"rights": ["full_access"]}
     with TestClient(app) as c:
-        first, second = _user("vk4"), _user("vk5")
-        _login(c, first)
-        c.post("/account/vk", data={"client_id": "cid", "client_secret": SECRET})
-        _login(c, second)
-        r = c.post("/account/vk", data={"client_id": "cid", "client_secret": SECRET})
-        assert r.status_code == 409 and _acc(second) is None
-
-
-def test_token_refreshed_before_expiry(fake):
-    with TestClient(app) as c:
-        uid = _user("vk6")
+        uid = _user("vk4")
         _login(c, uid)
-        c.post("/account/vk", data={"client_id": "cid", "client_secret": SECRET})
-    assert asyncio.run(vk.token(uid)) == fake["tokens"][0][0]  # свежий — без запросов
+        c.post("/account/vk", data={"cabinet_id": cab})
+    with get_session() as s:  # в общей базе могли остаться ожидающие из других тестов
+        s.query(VkAccount).filter(VkAccount.status != "connected").delete()
+        s.commit()
+    vk._checked["at"] = 0.0
+    _tick()
     calls = len(fake["calls"])
-    with get_session() as s:
-        s.get(VkAccount, _acc(uid).id).token_expires_at = utcnow() + timedelta(minutes=5)
-        s.commit()
-    fresh = asyncio.run(vk.token(uid))
-    assert fake["calls"][calls:] == [("/api/v2/oauth2/token.json", "refresh_token")] and len(fake["tokens"]) == 1
-    assert decrypt(_acc(uid).access_token_enc) == fresh and _acc(uid).token_expires_at.replace(tzinfo=None) > utcnow().replace(tzinfo=None) + timedelta(hours=23)
-    # refresh_token устарел — берём новый токен по ключам
-    fake["refresh_ok"] = False
-    with get_session() as s:
-        s.get(VkAccount, _acc(uid).id).token_expires_at = utcnow()
-        s.commit()
-    assert asyncio.run(vk.token(uid)) == fake["tokens"][-1][0]
-    assert asyncio.run(vk.token(_user("vk7"))) is None
+    _tick()  # прошла минута, не час: подключённые не проверяем
+    assert len(fake["calls"]) == calls
 
 
-def test_disconnect(fake):
+def test_limited_rights(fake):
+    cab = str(next(_cabinets))
+    fake["grants"][cab] = {"rights": ["read_only"]}
+    with TestClient(app) as c:
+        uid = _user("vk5")
+        _login(c, uid)
+        c.post("/account/vk", data={"cabinet_id": cab})
+        assert _acc(uid).status == "limited" and "не полностью" in c.get("/account").text
+        fake["grants"][cab] = {"rights": ["full_access"]}
+        _tick()
+        assert _acc(uid).status == "connected"
+
+
+def test_wrong_input_and_cabinet_of_another_user(fake):
+    cab = str(next(_cabinets))
+    with TestClient(app) as c:
+        first, second = _user("vk6"), _user("vk7")
+        _login(c, first)
+        assert "Укажите ID" in c.post("/account/vk", data={"cabinet_id": "abc"}).text
+        assert "Это ID кабинета сервиса" in c.post("/account/vk", data={"cabinet_id": SERVICE}).text
+        c.post("/account/vk", data={"cabinet_id": cab})
+        _login(c, second)
+        r = c.post("/account/vk", data={"cabinet_id": cab})
+        assert r.status_code == 409 and _acc(second) is None
+        _login(c, first)
+        c.post("/account/vk/disconnect")
+        assert _acc(first) is None
+
+
+def test_reminder_after_three_days(fake):
+    cab = str(next(_cabinets))
     with TestClient(app) as c:
         uid = _user("vk8")
         _login(c, uid)
-        c.post("/account/vk", data={"client_id": "cid", "client_secret": SECRET})
-        c.post("/account/vk/disconnect")
-        assert _acc(uid) is None and "Доступ к API" in c.get("/account").text
+        c.post("/account/vk", data={"cabinet_id": cab})
+    with get_session() as s:
+        s.get(VkAccount, _acc(uid).id).requested_at = utcnow() - timedelta(days=4)
+        s.commit()
+    _tick()
+    _tick()
+    assert sum(cab in t and "ждёт уже" in t for t in fake["admin"]) == 1  # напоминание одно
+    assert any(u == uid and "Проверьте ID" in t for u, t in fake["msgs"])
+
+
+def test_service_token_refreshed_before_expiry(fake):
+    first = asyncio.run(vk.token())
+    calls = list(fake["calls"])
+    assert asyncio.run(vk.token()) == first and fake["calls"] == calls  # свежий — без запросов
+    with get_session() as s:
+        s.get(VkService, 1).token_expires_at = utcnow() + timedelta(minutes=5)
+        s.commit()
+    fresh = asyncio.run(vk.token())
+    assert fake["calls"][len(calls):] == ["token:refresh_token"] and fresh != first
+    with get_session() as s:
+        row = s.get(VkService, 1)
+        assert decrypt(row.access_token_enc) == fresh and fresh not in row.access_token_enc
+        row.token_expires_at = utcnow()
+        s.commit()
+    fake["refresh_ok"] = False  # refresh_token устарел — новый токен по ключам
+    asyncio.run(vk.token())
+    assert fake["calls"][-2:] == ["token:refresh_token", "token:client_credentials"]
+    fake["reject"].add(asyncio.run(vk.token()))  # отозван раньше срока — один раз берём новый
+    assert asyncio.run(vk.call("GET", "/api/v2/user.json"))["id"] == int(SERVICE)
