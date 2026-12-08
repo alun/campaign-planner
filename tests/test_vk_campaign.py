@@ -153,9 +153,9 @@ def test_vk_plan_saved_paused_and_checked(monkeypatch):
         assert p.platform == "vk_ads" and "Прогноза для VK Рекламы нет" in page.text and "Сохранить в VK Рекламе" in page.text
         assert "7300 ₽" in page.text  # 10 000 × 0,9 / 1,22 = 7377 → вниз до 100
         before = c.get(url).text
-        assert "в ленте VK" in before and "формата VK" in before and "Директ" not in before.split('id="images"')[1]
+        assert "в VK" in before and "формата VK" in before and "Директ" not in before.split('id="images"')[1]
         preview = before.split('id="previews"')[1]
-        assert preview.count('class="vk-ad') == 3 and "Перейти" in preview and "data-vk-icon" in preview and "kind=square" in preview
+        assert preview.count('class="vk-ad') == 7 and "Нативный блок" in preview and "Перейти" in preview and "data-vk-icon" in preview and "kind=square" in preview
         assert "совпали с планом" in c.post(url + "/draft").text
         c.post(url + "/name", data={"name": "Весна"})
     (plan,) = fake.plans.values()

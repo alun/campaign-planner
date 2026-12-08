@@ -256,49 +256,65 @@
   {% set flat = [] %}{% for g in p.ads.groups %}{% for a in variants(g) %}{% set _ = flat.append((a, g.url or b.url)) %}{% endfor %}{% endfor %}
   {% if shown and flat %}
   {% set icon_id = (d.spec.images[0] if d and d.spec.images else (shown|selectattr("chosen")|map(attribute="id")|first)) %}
-  {% macro vk_icon(size=36) %}<img data-vk-icon src="{% if icon_id %}/plan/{{ p.public_id }}/images/{{ icon_id }}.jpg?kind=square{% endif %}" width="{{ size }}" height="{{ size }}" alt="" class="vk-icon">{% endmacro %}
+  {% macro vk_icon(cls="vk-icon") %}<img data-vk-icon src="{% if icon_id %}/plan/{{ p.public_id }}/images/{{ icon_id }}.jpg?kind=square{% endif %}" alt="" class="{{ cls }}">{% endmacro %}
   {% if is_vk %}<style>
-  .vk-set{display:contents}
-  .vk-set[hidden]{display:none}
-  .vk-ad{background:#fff;border-radius:12px;box-shadow:0 0 0 1px #e5e5ea;overflow:hidden;font-size:14px;color:#000}
-  .vk-head{display:flex;gap:10px;align-items:center;padding:10px 12px}
-  .vk-icon{border-radius:50%;object-fit:cover;flex:none;background:#e5e5ea}
-  .vk-meta{min-width:0;flex:1}
-  .vk-title{font-weight:600;font-size:15px;line-height:1.25}
-  .vk-one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .vk-mark{color:#818c99;font-size:13px}
-  .vk-dots{color:#99a2ad;letter-spacing:1px}
-  .vk-pic{width:100%;height:auto;display:block}
-  .vk-cta{background:#2d81e0;color:#fff;padding:8px 12px;display:flex;justify-content:space-between;font-size:14px}
-  .vk-cta span{font-size:20px;line-height:1}
-  .vk-text{padding:10px 12px;line-height:1.3}
-  .vk-compact .vk-head{align-items:flex-start;padding:14px}
-  .vk-compact .vk-text{padding:4px 0 0;color:#000}
-  .vk-row{display:flex;justify-content:space-between;align-items:center;margin-top:6px}
-  .vk-btn{border:1px solid #2d81e0;color:#2d81e0;border-radius:8px;padding:4px 18px}
+  /* размеры, шрифты и цвета сняты с предпросмотра в кабинете VK Рекламы 08.12.2026 */
+  .vk-places{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+  .vk-places button{border:1px solid #dce1e6;background:#fff;border-radius:8px;padding:5px 12px;font-size:13px;cursor:pointer}
+  .vk-places button[aria-pressed=true]{background:#2688eb;border-color:#2688eb;color:#fff}
+  .vk-grid{display:grid;grid-template-columns:repeat(auto-fill,280px);gap:16px;align-items:start}
+  .vk-set{display:contents}.vk-set[hidden],.vk-set [data-place][hidden]{display:none}
+  .vk-ad{width:280px;box-sizing:border-box;background:#fff;border-radius:10px;overflow:hidden;color:#000;
+    font:400 15px/20px -apple-system,system-ui,"Helvetica Neue",Roboto,sans-serif;box-shadow:rgba(0,0,0,.04) 0 4px 8px,rgba(0,0,0,.06) 0 0 4px}
+  .vk-ad img{display:block}
+  .vk-pic{width:280px;height:auto}
+  .vk-head{display:flex;align-items:center;padding:12px}
+  .vk-icon{width:32px;height:32px;border-radius:50%;object-fit:cover;flex:none;margin-right:8px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);background:#f0f2f5}
+  .vk-names{min-width:0;flex:1;overflow:hidden}
+  .vk-name{margin:0 0 1px;font-size:12px;font-weight:500;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .vk-mark{color:#818c99;font-size:11px;line-height:14px}
+  .vk-more{color:#99a2ad;padding-left:8px;flex:none}
+  .vk-clamp{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap}
+  .vk-text{margin:12px;font-size:12px;line-height:14px;-webkit-line-clamp:6}
+  .vk-filled{display:flex;align-items:center;justify-content:space-between;height:32px;padding:0 12px;background:#2688eb;color:#fff;font-size:12px;font-weight:500;line-height:14px}
+  .vk-outline{display:block;box-sizing:border-box;height:28px;padding:5px 12px;border:1px solid #2688eb;border-radius:8px;color:#2688eb;font-size:13px;font-weight:500;line-height:16px;text-align:center}
+  .vk-simple{display:flex;align-items:flex-start;padding:12px}
+  .vk-simple .vk-logo{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none;margin-right:12px;background:#f0f2f5}
+  .vk-simple .vk-info{min-width:0;flex:1}
+  .vk-simple h4{margin:2px 0;color:#333;font-size:13px;font-weight:700;line-height:16px;-webkit-line-clamp:2}
+  .vk-simple .vk-bottom{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+  .vk-simple .vk-outline{display:inline-block}
+  .vk-simple .vk-small{margin:2px 0;font-size:11px;line-height:14px;-webkit-line-clamp:2}
+  .vk-native{padding:0 12px 12px}
+  .vk-native .vk-pic{margin:0 -12px 10px}
+  .vk-native .vk-head{padding:0;margin-bottom:8px}
+  .vk-native .vk-small{margin:0 0 8px;font-size:11px;line-height:14px;-webkit-line-clamp:6}
+  .vk-full{height:498px;display:flex;flex-direction:column;justify-content:center;background:#4d4d4d;border-radius:8px}
+  .vk-full .vk-info{padding:24px;text-align:center}
+  .vk-full .vk-icon{margin:0 auto 12px}
+  .vk-full h4{margin:0 0 6px;color:#fff;font-size:13px;font-weight:500;line-height:16px;-webkit-line-clamp:1}
+  .vk-full .vk-small{color:#fff;font-size:11px;line-height:14px;-webkit-line-clamp:3}
+  .vk-full .vk-go{display:inline-block;margin-top:20px;padding:5.5px 16px 6.5px;border-radius:8px;background:#fff;color:#333;font-size:14px;font-weight:500;line-height:18px}
+  .vk-full .vk-disclaimer{margin-top:12px;color:rgba(255,255,255,.48);font-size:9px;line-height:14px}
   </style>{% endif %}
   <div id="previews"{% if not d and not shown|selectattr("chosen")|list %} hidden{% endif %}>
-  <h3>Так объявление может выглядеть {{ "в ленте VK" if is_vk else "на сайте-партнёре" }}</h3>
-  <p class="muted">{% if is_vk %}По примеру на каждую выбранную картинку, с объявлением её группы: лента с картинкой 16:9, лента с квадратом и компактный формат. Иконка в кружке — первая выбранная картинка. Формат под место показа выбирает VK.{% else %}По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает Директ.{% endif %}</p>
-  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;align-items:start">
+  <h3>Так объявление может выглядеть {{ "в VK" if is_vk else "на сайте-партнёре" }}</h3>
+  <p class="muted">{% if is_vk %}По примеру на каждую выбранную картинку, с объявлением её группы, как в предпросмотре кабинета VK. Иконка в кружке — первая выбранная картинка. Место показа и формат выбирает VK.{% else %}По примеру на каждую выбранную картинку, с объявлением её группы. Какую из подходящих картинок показать, решает Директ.{% endif %}</p>
+  {% if is_vk %}<div class="vk-places" role="group" aria-label="Место показа">{% for key, label in (("post", "Пост и колонка"), ("native", "Нативный блок"), ("full", "Полноэкранный блок")) %}<button type="button" data-place-btn="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>{% endfor %}</div>{% endif %}
+  <div {% if is_vk %}class="vk-grid"{% else %}style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;align-items:start"{% endif %}>
   {% for im in shown %}
     {% set g = p.ads.groups[im.ad_group] if im.ad_group is not none and im.ad_group < p.ads.groups|length else none %}
     {% set a, url = (variants(g)[0], g.url or b.url) if g and variants(g) else flat[loop.index0 % flat|length] %}
     {% if is_vk %}
     <div data-preview="{{ im.id }}" class="vk-set"{% if not d and not im.chosen %} hidden{% endif %}>
-      {% for kind in ("wide", "square") %}
-      <div class="vk-ad">
-        <div class="vk-head">{{ vk_icon() }}<div class="vk-meta"><div class="vk-title vk-one">{{ a.title }}</div><div class="vk-mark">Реклама · 0+</div></div><span class="vk-dots">···</span></div>
-        <img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind={{ kind }}" width="{{ 16 if kind == 'wide' else 1 }}" height="{{ 9 if kind == 'wide' else 1 }}" alt="" class="vk-pic" loading="lazy">
-        <div class="vk-cta">Перейти <span>›</span></div>
-        <div class="vk-text">{{ a.text }}</div>
-      </div>
+      {% set head %}<div class="vk-head">{{ vk_icon() }}<div class="vk-names"><div class="vk-name">{{ a.title }}</div><div class="vk-mark">Реклама · 0+</div></div><svg class="vk-more" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M13 6.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3m-5 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3m-5 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3"/></svg></div>{% endset %}
+      {% for kind in ("wide", "square") %}{% set pic %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind={{ kind }}" width="280" height="{{ 157 if kind == 'wide' else 280 }}" alt="" class="vk-pic" loading="lazy">{% endset %}
+      <div class="vk-ad" data-place="post">{{ head }}{{ pic }}<div class="vk-filled">Перейти <svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true"><path fill="currentColor" d="M7.227 8 3.864 4.636a.9.9 0 0 1 1.272-1.272l4 4a.9.9 0 0 1 0 1.272l-4 4a.9.9 0 0 1-1.272-1.272z"/></svg></div><div class="vk-text vk-clamp">{{ a.text }}</div></div>
+      <div class="vk-ad vk-native" data-place="native" hidden>{{ pic }}{{ head }}<div class="vk-small vk-clamp">{{ a.text }}</div><span class="vk-outline">Перейти</span></div>
+      <div class="vk-ad vk-full" data-place="full" hidden>{{ pic }}<div class="vk-info">{{ vk_icon() }}<h4 class="vk-clamp">{{ a.title }}</h4><div class="vk-small vk-clamp">{{ a.text }}</div><span class="vk-go">Перейти</span><div class="vk-disclaimer">Реклама · 0+</div></div></div>
       {% endfor %}
-      <div class="vk-ad vk-compact">
-        <div class="vk-head">{{ vk_icon(48) }}<div class="vk-meta"><div class="vk-title">{{ a.title }}</div>
-          <div class="vk-row"><span class="vk-btn">Перейти</span><span class="vk-mark">Реклама · 0+</span></div>
-          <div class="vk-text vk-one">{{ a.text }}</div></div></div>
-      </div>
+      <div class="vk-ad vk-simple" data-place="post">{{ vk_icon("vk-logo") }}<div class="vk-info"><h4 class="vk-clamp">{{ a.title }}</h4>
+        <div class="vk-bottom"><span class="vk-outline">Перейти</span><span class="vk-mark">Реклама · 0+</span></div><div class="vk-small vk-clamp">{{ a.text }}</div></div></div>
     </div>
     {% else %}
     <div data-preview="{{ im.id }}" style="border:1px solid #e5e5ea;border-radius:10px;overflow:hidden"{% if not d and not im.chosen %} hidden{% endif %}>
@@ -309,6 +325,12 @@
     {% endif %}
   {% endfor %}
   </div></div>
+  {% if is_vk %}<script>
+  document.querySelectorAll("[data-place-btn]").forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll("[data-place-btn]").forEach(x => x.setAttribute("aria-pressed", x === b));
+    document.querySelectorAll("#previews [data-place]").forEach(c => { c.hidden = c.dataset.place !== b.dataset.placeBtn; });
+  }));
+  </script>{% endif %}
   {% if not d %}<script>
   (() => {
     const box = document.getElementById("previews"), form = document.querySelector('form[action$="/images/choose"]');
