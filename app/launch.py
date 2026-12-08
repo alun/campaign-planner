@@ -9,19 +9,18 @@ import asyncio
 import logging
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import select
 
-from app import adjust, direct, forecast, keywords, marking, remote, telegram, yandex
+from app import adjust, keywords, platforms, remote, telegram
 from app.business import read_form
 from app.config import settings
-from app.crypto import decrypt
-from app.db import AdAccount, Business, Check, Draft, Event, Plan, get_session, utcnow
+from app.db import Check, Draft, Event, get_session, utcnow
 from app.errors import UserError
-from app.plan import _account, _draft, _find
+from app.plan import _draft, _find
 from app.web import current_user, error_page, render
 
 log = logging.getLogger("shoutout.launch")
@@ -57,50 +56,12 @@ def launched(events: list[Event]) -> bool:
     return bool(last and last.action == "launch")
 
 
-def today():
-    return datetime.now(timezone(timedelta(hours=3))).date()
+today = platforms.direct.today
 
 
-async def moderate(token: str, cid: int, s: dict) -> str:
-    if s["start"] <= today().isoformat():
-        raise UserError("Дата начала прошла или сегодня, поэтому показы могли бы пойти сразу после модерации. Создайте новый план.")
-    if not await marking.read(token):
-        raise UserError(marking.MISSING)
-    await _same(token, cid, s)
-    drafts = await direct.draft_ads(token, cid)
-    if drafts:
-        await direct.moderate(token, drafts)
-    # черновик на паузу не ставится, поэтому пауза сразу после отправки; дата начала в будущем даёт запас времени
-    await direct.switch(token, cid, "suspend")
-    return f"объявлений отправлено: {len(drafts)}, кампания на паузе"
-
-
-async def start(token: str, cid: int, s: dict) -> str:
-    c = await direct.status(token, cid)
-    if c["Status"] != "ACCEPTED":
-        raise UserError(f"Запустить пока нельзя, статус кампании: {yandex.campaign_label(c)}.")
-    if s["end"] < today().isoformat():
-        raise UserError("Срок кампании закончился. Создайте новый план.")
-    await _same(token, cid, s)
-    await direct.switch(token, cid, "resume")
-    return "показы разрешены"
-
-
-async def _same(token: str, cid: int, s: dict) -> None:
-    wrong = await direct.check(token, cid, s)
-    if wrong:
-        raise UserError("В кабинете отличается от утверждённого: " + "; ".join(wrong) + ". Верните как было или создайте новый план.")
-
-
-async def lower(token: str, d: Draft, approved: int, budget: int) -> str:
-    days = (datetime.fromisoformat(d.spec["end"]) - datetime.fromisoformat(d.spec["start"])).days + 1
-    if not 0 < budget < approved:
-        raise UserError(f"Новая сумма должна быть меньше {approved} ₽. Увеличить можно только новым планом.")
-    if direct.limit(budget) < forecast.MIN_PER_DAY * days:
-        raise UserError(f"Директ не примет меньше {int(-(-forecast.MIN_PER_DAY * days * direct.VAT // direct.RESERVE))} ₽ на {days} дн.")
-    new = {**d.spec, "limit": direct.limit(budget), "approved": budget}
-    await direct.set_limit(token, d.campaign_id, new)
-    save_spec(d.id, limit=new["limit"], approved=budget)
+async def lower(pf, conn, d: Draft, approved: int, budget: int) -> str:
+    values = await pf.lower(conn, d.campaign_id, d.spec, approved, budget)
+    save_spec(d.id, **values)
     return f"{approved} ₽ → {budget} ₽"
 
 
@@ -112,7 +73,7 @@ def save_spec(draft_id: int, **values) -> None:
         s.commit()
 
 
-async def edit(token: str, d: Draft, key: str, raw: str) -> str:
+async def edit(pf, conn, d: Draft, key: str, raw: str) -> str:
     if key == "ceiling":
         raw = raw.replace(" ", "")
         if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_CEILING:
@@ -127,31 +88,34 @@ async def edit(token: str, d: Draft, key: str, raw: str) -> str:
     before = d.spec[key]
     if after == before:
         return "без изменений"
-    await direct.change(token, d.campaign_id, d.spec, {**d.spec, key: after})
+    await pf.change(conn, d.campaign_id, d.spec, {**d.spec, key: after})
     save_spec(d.id, **{key: after})
     return f"{adjust.describe(key, before, [])} → {adjust.describe(key, after, [])}"
 
 
-def _open(request: Request, plan_id: str) -> tuple[Plan, Business, Draft, AdAccount] | None:
+def _open(request: Request, plan_id: str):
+    """План, бизнес, черновик, площадка и доступ к кабинету — если черновик сохранён в подключённом сейчас кабинете."""
     found = _find(request, plan_id)
     d = _draft(found[0].id) if found else None
-    acc = _account(found[1]) if found else None
+    pf = platforms.of(found[0]) if found else None
+    acc = pf.account(found[1].user_id) if found else None
     ok = d and d.state == "saved" and d.campaign_id and acc and acc.external_id == d.account_id
-    return (*found, d, acc) if ok else None
+    return (*found, d, pf, acc) if ok else None
 
 
 class Reads:
-    """Чтения из Директа для одной открытой страницы. Запускаются по первому запросу и делятся между блоками."""
+    """Чтения из кабинета для одной открытой страницы. Запускаются по первому запросу и делятся между блоками."""
 
-    def __init__(self, token: str, d: Draft):
-        self.token, self.d, self.tasks, self.loop = token, d, {}, asyncio.get_running_loop()
+    def __init__(self, pf, conn, d: Draft):
+        self.pf, self.conn, self.d, self.tasks, self.loop = pf, conn, d, {}, asyncio.get_running_loop()
 
     def get(self, name: str) -> asyncio.Task:
         if name not in self.tasks:
             cid = self.d.campaign_id
-            coro = {"status": lambda: direct.status(self.token, cid), "ads": lambda: direct.ad_statuses(self.token, cid),
-                    "wrong": lambda: direct.check(self.token, cid, self.d.spec, self.d.geo),
-                    "marking": lambda: marking.read(self.token)}[name]()
+            pf, conn = self.pf, self.conn
+            coro = {"status": lambda: pf.status(conn, cid), "ads": lambda: pf.ad_statuses(conn, cid),
+                    "wrong": lambda: pf.check(conn, cid, self.d.spec, self.d.geo),
+                    "marking": lambda: pf.marking_read(conn)}[name]()
             task = self.tasks[name] = asyncio.create_task(coro)
             task.add_done_callback(lambda x: x.cancelled() or x.exception())  # ошибку покажет блок, а не лог «never retrieved»
         return self.tasks[name]
@@ -181,8 +145,8 @@ async def show(request: Request, plan_id: str):
     found = _open(request, plan_id)
     if not found:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
-    p, b, d, acc = found
-    reads = Reads(decrypt(acc.access_token_enc), d)
+    p, b, d, pf, acc = found
+    reads = Reads(pf, pf.conn(acc), d)
     for name in ("status", "ads", "wrong", "marking"):
         reads.get(name)
     return render(request, "campaign.html", user=current_user(request), p=p, b=b, d=d, events=_events(d.id), names=NAMES,
@@ -194,10 +158,10 @@ async def show_part(request: Request, plan_id: str, part: str, load: str = ""):
     found = _open(request, plan_id)
     if not found or part not in PARTS:
         return Response(status_code=404)
-    p, b, d, acc = found
+    p, b, d, pf, acc = found
     kept = LOADS.get(load)
     fits = kept and kept[1] == d.id and kept[2].loop is asyncio.get_running_loop()
-    reads = kept[2] if fits else Reads(decrypt(acc.access_token_enc), d)  # другой процесс или старая вкладка
+    reads = kept[2] if fits else Reads(pf, pf.conn(acc), d)  # другой процесс или старая вкладка
     ctx: dict = {}
     try:
         got = dict(zip(PARTS[part], await reads(*PARTS[part])))
@@ -205,7 +169,7 @@ async def show_part(request: Request, plan_id: str, part: str, load: str = ""):
         ctx = {"c": c, "ads": got.get("ads"), "wrong": got.get("wrong"), "unmarked": "marking" in got and not got["marking"]}
         if c:
             events = _events(d.id)
-            ctx.update(label=yandex.campaign_label(c), risk=c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events))
+            ctx.update(label=pf.label(c), risk=c["Status"] != "DRAFT" and c["State"] in ("ON", "OFF") and not launched(events))
     except UserError as e:
         ctx["problem"] = str(e)
     return render(request, "_campaign_part.html", part=part, p=p, d=d, guard=checked(d.id), enabled=settings.launch_enabled,
@@ -217,13 +181,13 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
     found = _open(request, plan_id)
     if not found or action not in ACTIONS:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
-    p, _, d, acc = found
+    p, _, d, pf, acc = found
     if action in ("moderate", "launch") and not settings.launch_enabled:
         return error_page(request, "Пока недоступно", "Модерация и запуск на этом сервере выключены.", status=403)
     form = await read_form(request)
     if action in ("moderate", "launch") and (form.get("sure") or [""])[0] != "yes":
         return error_page(request, "Нужно подтверждение", "Вернитесь и поставьте отметку, что вы согласны.")
-    token = decrypt(acc.access_token_enc)
+    conn = pf.conn(acc)
 
     def tell(result: str) -> None:
         tasks.add_task(telegram.send, acc.user_id, f"Кампания{f' «{p.name}»' if p.name else ''} № {d.campaign_id}. {NAMES[action]}: {result}")
@@ -231,24 +195,24 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
         _event(d.id, action, "запрошен")
     try:
         if action == "moderate":
-            result = await moderate(token, d.campaign_id, d.spec)
+            result = await pf.moderate(conn, d.campaign_id, d.spec)
         elif action == "launch":
-            result = await start(token, d.campaign_id, d.spec)
+            result = await pf.start(conn, d.campaign_id, d.spec)
         elif action == "pause":
-            await direct.switch(token, d.campaign_id, "suspend")
+            await pf.suspend(conn, d.campaign_id)
             result = "кампания на паузе"
         elif action in ("minus", "ceiling"):
-            result = await edit(token, d, action, (form.get(action) or [""])[0])
+            result = await edit(pf, conn, d, action, (form.get(action) or [""])[0])
         else:
             raw = (form.get("budget") or [""])[0].replace(" ", "")
             if not raw.isascii() or not raw.isdigit():
                 raise UserError("Введите сумму целым числом рублей.")
-            result = await lower(token, d, d.spec.get("approved") or p.budget, int(raw))
+            result = await lower(pf, conn, d, d.spec.get("approved") or p.budget, int(raw))
     except UserError as e:
         # неудачный запуск — не решение показывать; неудачная пауза не должна его отменять
         _event(d.id, "launch_failed" if action == "launch" else f"{action}_failed", str(e))
         if action == "launch":
-            await _undo_launch(token, d)
+            await _undo_launch(pf, conn, d)
         tell(f"не получилось. {e}")
         return error_page(request, f"{NAMES[action]}: не получилось", str(e))
     _event(d.id, action, result)
@@ -256,10 +220,10 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
     return RedirectResponse(f"/plan/{plan_id}/campaign", status_code=303)
 
 
-async def _undo_launch(token: str, d: Draft) -> None:
-    """После сбоя сверяемся с Директом: если показы всё-таки не включились, решение о запуске снимаем."""
+async def _undo_launch(pf, conn, d: Draft) -> None:
+    """После сбоя сверяемся с кабинетом: если показы всё-таки не включились, решение о запуске снимаем."""
     try:
-        if (await direct.status(token, d.campaign_id))["State"] != "ON":
+        if (await pf.status(conn, d.campaign_id))["State"] != "ON":
             _event(d.id, "pause", "показы не включились")
     except UserError as e:
         log.warning("campaign %s: состояние после сбоя неизвестно: %s", d.campaign_id, e)

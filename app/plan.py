@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import ads, direct, direct_session, forecast, images, jobs, keywords, profile, remote, telegram, topics, yandex
+from app import ads, direct, direct_session, forecast, images, jobs, keywords, platforms, profile, remote, telegram, topics
 from app.business import outdated, own, read_form
 from app.crypto import decrypt
 from app.db import AdAccount, Business, Draft, Image, Plan, get_session
@@ -101,15 +101,23 @@ async def _task(plan_id: int, b: Business, budget: int, days: int) -> None:
         s.commit()
 
 
-async def _statuses(acc: AdAccount | None, drafts: list[Draft]) -> tuple[dict[int, dict], str | None]:
-    """Состояние кампаний в Директе. Директ не ответил — список всё равно показываем."""
-    cids = [d.campaign_id for d in drafts if acc and d.account_id == acc.external_id]
-    if not cids:
-        return {}, None
-    try:
-        return await direct.statuses(decrypt(acc.access_token_enc), cids), None
-    except UserError as e:
-        return {}, str(e).removesuffix(f" {direct.AGAIN}")
+async def _statuses(user_id: int, rows: list[tuple[Plan, Draft]]) -> tuple[dict[tuple[str, int], str], str | None]:
+    """Состояние кампаний в кабинетах площадок: (площадка, номер) → подпись. Кабинет не ответил — список всё равно
+    показываем."""
+    labels, problems = {}, []
+    for name in {p.platform for p, _ in rows}:
+        pf = platforms.get(name)
+        acc = pf.account(user_id)
+        cids = [d.campaign_id for p, d in rows if p.platform == name and acc and d.account_id == acc.external_id]
+        if not cids:
+            continue
+        try:
+            found = await pf.statuses(pf.conn(acc), cids)
+        except UserError as e:
+            problems.append(str(e).removesuffix(f" {pf.AGAIN}"))
+            continue
+        labels.update({(name, cid): pf.label(c) for cid, c in found.items()})
+    return labels, " ".join(problems) or None
 
 
 @router.get("/business/{business_id}/campaigns")
@@ -121,9 +129,10 @@ async def campaigns(request: Request, business_id: str):
         rows = s.execute(select(Plan, Draft).outerjoin(Draft, Draft.plan_id == Plan.id)
                          .where(Plan.business_id == b.id).order_by(Plan.id.desc())).all()
     acc = _account(b)
-    live, problem = await _statuses(acc, [d for _, d in rows if d and d.state == "saved" and d.campaign_id])
+    labels, problem = await _statuses(b.user_id, [(p, d) for p, d in rows if d and d.state == "saved" and d.campaign_id])
+    accounts = {name: platforms.get(name).account(b.user_id) for name in {p.platform for p, _ in rows}}
     return render(request, "campaigns.html", user=current_user(request), b=b, rows=rows, account=acc, problem=problem,
-                  labels={cid: yandex.campaign_label(c) for cid, c in live.items()}, outdated=outdated(b),
+                  labels=labels, accounts=accounts, outdated=outdated(b),
                   running=any(p.state == "running" or d and d.state == "running" for p, d in rows))
 
 
@@ -377,30 +386,22 @@ def _keep_hashes(draft_id: int, per_group: list[list[str]]) -> None:
         s.commit()
 
 
-async def _save_draft(d: Draft, token: str) -> None:
+async def _save_draft(d: Draft, pf, conn) -> None:
     try:
         ids = d.spec.get("images") or []
         with get_session() as s:
             chosen = list(s.scalars(select(Image).where(Image.id.in_(ids)).order_by(Image.n)))
         # черновик, начатый до привязки картинок к группам: все картинки ко всем группам
         spec = {**d.spec, "groups": [{**g, "images": g.get("images", ids)} for g in d.spec["groups"]]}
-        wrong = await direct.save(token, spec, lambda cid: _set_draft(d.id, campaign_id=cid),
+        wrong = await pf.save(conn, spec, lambda cid: _set_draft(d.id, campaign_id=cid),
                                   {i.id: images.files(i) for i in chosen}, lambda h: _keep_hashes(d.id, h))
         values = {"state": "saved", "error": None, "mismatches": wrong}
     except UserError as e:
         values = {"state": "failed", "error": str(e)}
     except Exception:
         log.exception("draft %s failed", d.id)
-        values = {"state": "failed", "error": f"Что-то пошло не так. {direct.AGAIN}"}
+        values = {"state": "failed", "error": f"Что-то пошло не так. {pf.AGAIN}"}
     _set_draft(d.id, **values)
-
-
-async def _counter(token: str, url: str) -> int | None:
-    try:
-        found = [c for c in await yandex.metrika_counters(token) if direct.host(c.get("site") or "") == direct.host(url)]
-    except Exception:
-        raise UserError("Метрика не ответила, поэтому счётчик не подключить. Попробуйте ещё раз.")
-    return found[0]["id"] if len(found) == 1 else None
 
 
 @router.post("/plan/{plan_id}/draft")
@@ -411,7 +412,8 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
     p, b = found
     form = await read_form(request)
     back = RedirectResponse(f"/plan/{p.public_id}", status_code=303)
-    acc, d = _account(b), _draft(p.id)
+    pf = platforms.of(p)
+    acc, d = pf.account(b.user_id), _draft(p.id)
     if not acc:
         return error_page(request, "Кабинет не подключён", "Подключите его в настройках.")
     if p.state != "ready" or not p.ads or (d and d.state != "failed"):
@@ -428,19 +430,15 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
         empty = [g["name"] for g in p.ads["groups"] if not direct.variants(g)]
         if empty:
             return error_page(request, "Не хватает объявлений", "Напишите хотя бы одно объявление для групп: " + ", ".join(empty))
-        token = decrypt(acc.access_token_enc)
-        try:
-            counter = await _counter(token, b.url)
-        except UserError as e:
-            return error_page(request, "Черновик не сохранён", str(e))
-        plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days, "name": p.name}
         have = images.of_plan(p.id)
         pics = [i for i in have if i.chosen and i.state == "ready"]
         if any(i.state == "running" for i in have):
             return error_page(request, "Картинки ещё рисуются", "Дождитесь картинок или сохраните черновик, когда они будут готовы.")
-        spec = direct.spec(plan, b.url, b.keywords, secrets.token_hex(3), counter,
-                           networks=(form.get("networks") or ["yes"])[0] != "no")
-        spec["groups"] = [{**g, "images": [i.id for i in images.for_group(pics, n)]} for n, g in enumerate(spec["groups"])]
+        plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days, "name": p.name}
+        try:
+            spec = await pf.spec(pf.conn(acc), plan, b, secrets.token_hex(3), form, pics)
+        except UserError as e:
+            return error_page(request, "Черновик не сохранён", str(e))
         d = Draft(plan_id=p.id, account_id=acc.external_id, state="running", spec={**spec, "images": [i.id for i in pics]})
         try:
             with get_session() as s:
@@ -455,5 +453,5 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
             s.commit()
         if not n:
             return back
-    tasks.add_task(_save_draft, d, decrypt(acc.access_token_enc))
+    tasks.add_task(_save_draft, d, pf, pf.conn(acc))
     return back

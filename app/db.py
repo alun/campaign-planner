@@ -135,13 +135,15 @@ class Business(Base):
 
 
 class Plan(Base):
-    """План кампании: бюджет, прогноз и объявления до отправки в Директ."""
+    """План кампании одной площадки: бюджет, прогноз и объявления до отправки в кабинет."""
 
     __tablename__ = "plans"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_public_id)
     business_id: Mapped[int] = mapped_column(ForeignKey("businesses.id"), index=True)
+    # площадка (app/platforms): yandex_direct | vk_ads
+    platform: Mapped[str] = mapped_column(String(32), default="yandex_direct", server_default="yandex_direct")
     state: Mapped[str] = mapped_column(String(32))  # running | ready
     error: Mapped[str | None] = mapped_column(Text)
     budget: Mapped[int]  # ₽, сколько утвердил владелец
@@ -153,17 +155,17 @@ class Plan(Base):
 
 
 class Draft(Base):
-    """Черновик плана в Директе. Один на план; spec — утверждённая версия, она не меняется."""
+    """Черновик плана в кабинете площадки плана. Один на план; spec — утверждённая версия, она не меняется."""
 
     __tablename__ = "drafts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     plan_id: Mapped[int] = mapped_column(ForeignKey("plans.id"), unique=True)
-    account_id: Mapped[str] = mapped_column(String(64))  # ClientId кабинета
+    account_id: Mapped[str] = mapped_column(String(64))  # кабинет площадки: ClientId Директа, ID кабинета VK
     state: Mapped[str] = mapped_column(String(32))  # running | failed | saved
     error: Mapped[str | None] = mapped_column(Text)
     spec: Mapped[dict] = mapped_column(JSON)
-    campaign_id: Mapped[int | None] = mapped_column(BigInteger)
+    campaign_id: Mapped[int | None] = mapped_column(BigInteger)  # кампания в кабинете площадки
     mismatches: Mapped[list | None] = mapped_column(JSON)
     # «Регион на карте», заданный через сервис: {segments:[...], region_ids:[...], at}. Сверяем с ним, а не с городами плана
     geo: Mapped[dict | None] = mapped_column(JSON)

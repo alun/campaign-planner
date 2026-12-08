@@ -8,9 +8,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import adjust, direct, reports, yandex
+from app import adjust, direct, yandex
 from app.business import read_form
-from app.crypto import decrypt
 from app.db import Draft, Stat, get_session
 from app.errors import UserError
 from app.launch import _event, _open, save_spec
@@ -72,9 +71,9 @@ def advice(spec: dict, st: Stat) -> list[dict]:
     return adjust.recommend(current(spec), net(st.data), st.log) if st.data and st.goals else []
 
 
-async def _refresh(stat_id: int, token: str, d: Draft, keep: set[str], goals: list[int]) -> None:
+async def _refresh(stat_id: int, pf, conn, d: Draft, keep: set[str], goals: list[int]) -> None:
     try:
-        values = {"data": await reports.stats(token, d.campaign_id, d.spec, keep, goals), "fetched_at": datetime.now(timezone.utc)}
+        values = {"data": await pf.stats(conn, d.campaign_id, d.spec, keep, goals), "fetched_at": datetime.now(timezone.utc)}
     except UserError as e:
         values = {"error": str(e)}
     except Exception:
@@ -92,10 +91,10 @@ async def show(request: Request, plan_id: str):
     found = _open(request, plan_id)
     if not found:
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
-    p, b, d, acc = found
+    p, b, d, pf, acc = found
     st, goals, problem = _stat(d.id), [], None
     try:
-        goals = await _goals(decrypt(acc.access_token_enc), d.spec)
+        goals = await _goals(pf.conn(acc), d.spec)
     except Exception:
         problem = "Метрика не ответила, список целей сейчас не показать."
     ctx = {}
@@ -110,8 +109,8 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
     found = _open(request, plan_id)
     if not found or action not in ("refresh", "goals", "apply", "undo"):
         return RedirectResponse(f"/plan/{plan_id}", status_code=303)
-    p, b, d, acc = found
-    token, form, st = decrypt(acc.access_token_enc), await read_form(request), _stat(d.id)
+    p, b, d, pf, acc = found
+    token, form, st = pf.conn(acc), await read_form(request), _stat(d.id)
     back = RedirectResponse(f"/plan/{plan_id}/stats", status_code=303)
     if action in ("refresh", "goals"):
         goals = st.goals
@@ -125,7 +124,7 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
                 return error_page(request, "Слишком много целей", f"Выберите не больше {MAX_GOALS}.")
         # цифры по прежним целям к новым не относятся
         if _take(st, st.version, "running", goals=goals, **({"data": None} if goals != st.goals else {})):
-            tasks.add_task(_refresh, st.id, token, d, adjust.protected(d.spec["groups"], (b.keywords or {}).get("profile_text", "")), goals)
+            tasks.add_task(_refresh, st.id, pf, token, d, adjust.protected(d.spec["groups"], (b.keywords or {}).get("profile_text", "")), goals)
         return back
     if (form.get("version") or [""])[0] != str(st.version):
         return error_page(request, "Данные обновились", "Вернитесь к статистике и посмотрите свежие предложения.")
@@ -149,7 +148,7 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
     now = datetime.now(timezone.utc).strftime("%d.%m %H:%M UTC")
     journal, error = st.log, None
     try:
-        await direct.change(token, d.campaign_id, d.spec, {**d.spec, rec["key"]: rec["after"]})
+        await pf.change(token, d.campaign_id, d.spec, {**d.spec, rec["key"]: rec["after"]})
         save_spec(d.id, **{rec["key"]: rec["after"]})
         if action == "undo":
             journal = [{**x, "undone": now} if x is done[-1] else x for x in st.log]

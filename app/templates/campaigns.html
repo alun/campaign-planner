@@ -27,7 +27,8 @@
 </div>
 {% for p, d in rows %}
 {% set saved = d and d.state == "saved" %}
-<a class="card item" href="/plan/{{ p.public_id }}{{ "/campaign" if saved and account and account.external_id == d.account_id }}">
+{% set acc = accounts[p.platform] %}{% set label = labels.get((p.platform, d.campaign_id)) if saved else none %}
+<a class="card item" href="/plan/{{ p.public_id }}{{ "/campaign" if saved and acc and acc.external_id == d.account_id }}">
   <span><b>{{ p.name or "%s ₽ на %d дн."|format(p.budget|money, p.days) }}</b><br>
     <span class="muted">{% if p.name %}{{ p.budget|money }} ₽ на {{ p.days }} дн. · {% endif %}создана {{ p.created_at.strftime("%d.%m.%Y") }}{% if saved %} · № {{ d.campaign_id }}{% if d.spec.start and d.spec.end %} · показы {{ d.spec.start|day }}–{{ d.spec.end|day }}{% endif %}{% if d.spec.approved and d.spec.approved != p.budget %} · снижена до {{ d.spec.approved|money }} ₽{% endif %}{% endif %}</span></span>
   {% if p.state == "running" %}<span class="tag tag-plain">готовится</span>
@@ -35,8 +36,8 @@
   {% elif not d %}<span class="tag tag-plain">не сохранён в Директе</span>
   {% elif d.state == "running" %}<span class="tag tag-plain">сохраняется в Директе</span>
   {% elif not saved %}<span class="tag">не удалось сохранить в Директе</span>
-  {% elif not account or account.external_id != d.account_id %}<span class="tag">в другом кабинете</span>
-  {% elif d.campaign_id in labels %}<span class="tag {{ "tag-ok" if labels[d.campaign_id] == "Включена" else "tag" if labels[d.campaign_id].startswith("Откл") else "tag-plain" }}">{{ labels[d.campaign_id] }}</span>
+  {% elif not acc or acc.external_id != d.account_id %}<span class="tag">в другом кабинете</span>
+  {% elif label %}<span class="tag {{ "tag-ok" if label == "Включена" else "tag" if label.startswith("Откл") else "tag-plain" }}">{{ label }}</span>
   {% elif problem %}<span class="tag tag-plain">состояние неизвестно</span>
   {% else %}<span class="tag">не найдена в кабинете</span>{% endif %}
 </a>
