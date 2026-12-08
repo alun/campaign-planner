@@ -202,7 +202,8 @@ async def act(request: Request, plan_id: str, action: str, tasks: BackgroundTask
     elif action == "choose":
         chosen = {int(x) for x in form.get("image", []) if x.isdigit()} & {i.id for i in have if i.state == "ready"}
         picked = [i for i in have if i.id in chosen]
-        crowded = [g["name"] for n, g in enumerate(p.ads["groups"]) if len(for_group(picked, n)) > MAX_CHOSEN]
+        # у объявления в Директе до пяти файлов; в VK у объявления одна картинка, лишние просто не войдут
+        crowded = [] if p.platform == "vk_ads" else [g["name"] for n, g in enumerate(p.ads["groups"]) if len(for_group(picked, n)) > MAX_CHOSEN]
         if crowded:
             return error_page(request, "Слишком много картинок", f"У объявления в Директе до пяти файлов, поэтому к каждой группе — "
                               f"не больше {MAX_CHOSEN} картинок вместе с общими. Многовато для: " + ", ".join(crowded) + ".")

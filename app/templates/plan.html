@@ -221,9 +221,34 @@
     </div>
   {% endfor %}
   </div>
-  {% if ready and not busy %}<p class="muted">Картинка покажется только рядом с объявлениями своей группы, общая — со всеми. К каждой группе — до {{ max_pics }} картинок вместе с общими.</p>
-  <button class="btn btn-secondary" type="submit">Сохранить выбор</button>{% endif %}
+  {% if ready and not busy %}<p class="muted">Картинка покажется только рядом с объявлениями своей группы, общая — со всеми. {% if is_vk %}У объявления VK одна картинка: картинки группы раздаются её объявлениям по очереди.{% else %}К каждой группе — до {{ max_pics }} картинок вместе с общими.{% endif %}</p>
+  <button class="btn btn-secondary" type="submit" data-choose-save>Сохранить выбор</button>{% endif %}
+  <p class="muted" data-choose-state aria-live="polite"></p>
   </form>
+  <script>
+  // выбор записывается сразу по галочке: иначе превью показывает выбранное, а черновик уходит без картинок
+  (() => {
+    const form = document.querySelector('form[action$="/images/choose"]');
+    if (!form) return;
+    const state = form.querySelector("[data-choose-state]"), button = form.querySelector("[data-choose-save]");
+    if (button) button.hidden = true;
+    form.addEventListener("change", async (e) => {
+      if (e.target.name !== "image" || !e.isTrusted) return;  // своё событие ниже — только для превью
+      state.textContent = "Сохраняем выбор…";
+      try {
+        const r = await fetch(form.action, {method: "POST", body: new URLSearchParams(new FormData(form)), redirect: "manual"});
+        if (r.type === "opaqueredirect" || r.ok) { state.textContent = "Выбор сохранён."; return; }
+        const page = new DOMParser().parseFromString(await r.text(), "text/html");
+        e.target.checked = !e.target.checked;
+        state.textContent = (page.querySelector(".card p") || {}).textContent || "Выбор не сохранён. Попробуйте ещё раз.";
+      } catch {
+        e.target.checked = !e.target.checked;
+        state.textContent = "Выбор не сохранён: нет связи с сервисом.";
+      }
+      e.target.dispatchEvent(new Event("change", {bubbles: true}));  // превью — по фактическому выбору
+    });
+  })();
+  </script>
   {% elif d and d.spec.images %}<p>{{ "В кампанию VK" if is_vk else "В черновик" }} ушло картинок: {{ d.spec.images|length }}.</p>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">{% for im in pics if im.id in d.spec.images %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="{{ im.idea }}, 16:9" style="width:200px;height:auto;border-radius:6px"><img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" width="1" height="1" alt="{{ im.idea }}, квадрат" style="width:112px;height:auto;border-radius:6px">{% endfor %}</div>
   {% elif d %}<p class="muted">{{ "Кампания сохранена" if is_vk else "Черновик сохранён" }} без картинок.</p>{% endif %}
