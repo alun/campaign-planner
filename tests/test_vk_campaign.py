@@ -181,7 +181,7 @@ def test_vk_retry_after_missing_marking_data_does_not_duplicate(monkeypatch):
     with TestClient(app) as c:
         url, p, _ = _setup(c, monkeypatch, fake)
         page = c.post(url + "/draft").text
-        assert "данные рекламодателя для маркировки" in page and "уже есть в кабинете" in page
+        assert "Реквизиты и документы" in page and "уже есть в кабинете" in page
         assert len(fake.plans) == 1 and len(fake.groups) == 2 and not fake.banners
         fake.ord = True  # владелец заполнил данные в VK
         assert "совпали с планом" in c.post(url + "/draft").text

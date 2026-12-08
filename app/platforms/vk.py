@@ -301,16 +301,11 @@ async def ad_statuses(sudo: str, cid: int) -> list[dict]:
             for b in await _banner_rows(sudo, cid)]
 
 
-async def marking_read(sudo: str) -> dict | None:
-    """Данные для маркировки (ВК-18). У физлица — ord_user.json; у юрлица и ИП реквизиты проверяет VK, через API
-    их не прочитать, поэтому считаем заполненными: без них VK сам не примет объявление (ord_data_required)."""
-    info = await vk.call("GET", "/api/v2/user.json", sudo=sudo, params={"fields": "id,account"})
-    if (info.get("account") or {}).get("type") != "physical":
-        return {"type": "juridical"}
-    try:
-        return await vk.call("GET", "/api/v2/ord_user.json", sudo=sudo) or None
-    except NotFound:
-        return None
+async def marking_read(sudo: str) -> dict:
+    """Данные для маркировки. Без реквизитов в кабинете («Реквизиты и документы»: ФИО и ИНН физлица, данные ИП
+    или юрлица) VK не создаёт объявления (ord_data_required), значит у созданной кампании они есть.
+    ord_user.json их не показывает: 404 и после заполнения формы (проверено 08.12.2026)."""
+    return {"filled": True}
 
 
 async def spent(sudo: str, cid: int) -> float:
