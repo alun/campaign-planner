@@ -151,6 +151,10 @@ async def lower(token: str, cid: int, s: dict, approved: int, budget: int) -> di
     return values
 
 
+async def rename(token: str, cid: int, name: str) -> None:
+    await direct.rename(token, cid, name)
+
+
 async def change(token: str, cid: int, old: dict, new: dict) -> None:
     """Минус-слова, предел цены клика, отключение объявлений."""
     await direct.change(token, cid, old, new)

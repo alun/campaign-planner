@@ -356,13 +356,14 @@ async def rename(request: Request, plan_id: str):
     if d and d.state != "saved":
         return error_page(request, "Название не изменено", "Черновик сейчас сохраняется в Директ. Переименуйте, когда он сохранится.")
     if d and name != p.name:
-        acc = _account(b)
+        pf = platforms.of(p)
+        acc = pf.account(b.user_id)
         if not acc or acc.external_id != d.account_id:
-            return error_page(request, "Название не изменено", "Кампания в другом кабинете Директа. Подключите его, чтобы переименовать.")
+            return error_page(request, "Название не изменено", f"Кампания в другом кабинете ({pf.TITLE}). Подключите его, чтобы переименовать.")
         marker = d.spec.get("marker") or d.spec["name"].rsplit(" · ", 1)[-1]
         new = direct.campaign_name(b.url, marker, name)
         try:
-            await direct.rename(decrypt(acc.access_token_enc), d.campaign_id, new)
+            await pf.rename(pf.conn(acc), d.campaign_id, new)
         except UserError as e:
             return error_page(request, "Название не изменено", str(e))
         _set_draft(d.id, spec={**d.spec, "name": new})

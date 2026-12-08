@@ -152,8 +152,12 @@ def test_vk_plan_saved_paused_and_checked(monkeypatch):
         url, p, page = _setup(c, monkeypatch, fake)
         assert p.platform == "vk_ads" and "Прогноза для VK Рекламы нет" in page.text and "Сохранить в VK Рекламе" in page.text
         assert "7300 ₽" in page.text  # 10 000 × 0,9 / 1,22 = 7377 → вниз до 100
+        before = c.get(url).text
+        assert "в ленте VK" in before and "формата VK" in before and "Директ" not in before.split('id="images"')[1]
         assert "совпали с планом" in c.post(url + "/draft").text
+        c.post(url + "/name", data={"name": "Весна"})
     (plan,) = fake.plans.values()
+    assert plan["name"].startswith("Весна · ")
     assert plan["status"] == "blocked" and plan["budget_limit"] == "7300" and plan["autobidding_mode"] == "max_goals"
     assert plan["date_end"] > plan["date_start"] and "budget_limit_day" not in plan
     groups = list(fake.groups.values())

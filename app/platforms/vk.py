@@ -336,6 +336,10 @@ async def _set(sudo: str, cid: int, values: dict) -> None:
     await vk.call("POST", f"/api/v2/ad_plans/{cid}.json", sudo=sudo, json=values)
 
 
+async def rename(sudo: str, cid: int, name: str) -> None:
+    await _set(sudo, cid, {"name": name})
+
+
 async def moderate(sudo: str, cid: int, s: dict) -> str:
     raise UserError("В VK объявления уходят на модерацию сразу при сохранении, отдельно отправлять не нужно.")
 
