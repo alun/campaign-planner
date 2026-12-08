@@ -144,6 +144,7 @@
   {% if acc and acc.status == "connected" %}
     <p class="ok">✓ Подключён кабинет <b>{{ acc.name }}</b> <span class="muted">№ {{ acc.external_id }}</span></p>
     {% if vk.type %}<p>{{ vk.type|capitalize }}{% if vk.balance is not none %} · баланс {{ vk.balance }} ₽{% endif %}</p>{% endif %}
+    <p class="muted">{% if acc.client_id %}Своими ключами API · Client ID <code>{{ acc.client_id }}</code> · секрет сохранён{% else %}Через доступ кабинету сервиса{% endif %}</p>
   {% elif acc and acc.status == "pending" %}
     <p class="warn">Ждём подтверждения доступа к кабинету № {{ acc.external_id }}.</p>
     <p class="muted">Администратор сервиса примет доступ в VK, обычно в рабочее время в течение дня. Кабинет подключится сам,
@@ -159,8 +160,9 @@
     <p class="warn">Кабинет № {{ acc.external_id }} отозвал доступ у сервиса. Выдайте доступ заново по шагам ниже.</p>
   {% endif %}
   {% if vk.error %}<p class="warn">{{ vk.error }}</p>{% endif %}
-  {% if not acc or acc.status in ("lost", "pending", "missing") %}
-  <details{% if not acc or acc.status in ("lost", "missing") %} open{% endif %}><summary>{{ "Как подключить" if not acc else "Шаги ещё раз" }}</summary>
+  {% set by_keys = acc and acc.client_id %}
+  {% if vk.grant and (not acc or not by_keys and acc.status in ("lost", "pending", "missing")) %}
+  <details{% if not acc and not vk.own or acc and acc.status in ("lost", "missing") %} open{% endif %}><summary>{{ ("Как подключить" if not vk.own else "Через доступ кабинету сервиса") if not acc else "Шаги ещё раз" }}</summary>
   <ol class="steps">
     <li>Откройте <a href="{{ vk.access_url }}" target="_blank" rel="noopener">права доступа в VK Рекламе</a>.</li>
     <li>«Выдать доступ» → <b>«Другому кабинету»</b> (не «Таргетологу»).</li>
@@ -176,10 +178,28 @@
   </form>
   </details>
   {% endif %}
+  {% if vk.own %}
+  <details{% if not acc and not vk.grant %} open{% endif %}><summary>{{ "Заменить ключи" if by_keys else ("Как подключить" if not vk.grant and not acc else "Подключить своими ключами API вместо доступа" if acc and acc.status == "connected" else "Своими ключами API") }}</summary>
+  {% if not by_keys %}<ol class="steps">
+    <li>Откройте <a href="{{ vk.keys_url }}" target="_blank" rel="noopener">«Настройки → Общие»</a> в VK Рекламе, блок <b>«Доступ к API»</b>.
+      Если ключей ещё нет — «Запросить доступ» и дождитесь одобрения.</li>
+    <li>Скопируйте Client ID и Client secret. Секрет VK показывает один раз — если он потерян, создайте новые ключи.</li>
+    <li>Вставьте их ниже: сервис сразу проверит, что ключи подходят, и подключит кабинет.</li>
+  </ol>{% endif %}
+  <form method="post" action="/account/vk/keys" autocomplete="off">
+    <label>Client ID<input name="client_id" required spellcheck="false" value="{{ acc.client_id if by_keys else '' }}"></label>
+    <label>Client secret<input name="client_secret" type="password" autocomplete="new-password" spellcheck="false"
+      {% if by_keys %}placeholder="сохранён — введите новый, чтобы заменить"{% else %}required{% endif %}></label>
+    {% if by_keys %}<p class="muted">Сохранённый секрет хранится зашифрованным: посмотреть или скопировать его нельзя, только заменить.
+      Оставьте поле пустым, чтобы проверить подключение с сохранённым.</p>{% endif %}
+    <button class="btn btn-secondary" type="submit">{{ "Проверить и сохранить" if by_keys else "Проверить и подключить" }}</button>
+  </form>
+  </details>
+  {% endif %}
   {% if acc %}
   <form method="post" action="/account/vk/disconnect" style="margin-top:12px">
     <button class="btn btn-link" type="submit">Отключить</button>
-    <span class="muted">Доступ в самом VK удаляется там же, в <a href="{{ vk.access_url }}" target="_blank" rel="noopener">правах доступа</a>.</span>
+    <span class="muted">{% if by_keys %}Сервис забудет ключи. Сами ключи в VK остаются — их можно заменить в «Настройки → Общие → Доступ к API».{% else %}Доступ в самом VK удаляется там же, в <a href="{{ vk.access_url }}" target="_blank" rel="noopener">правах доступа</a>.{% endif %}</span>
   </form>
   {% endif %}
 </div>

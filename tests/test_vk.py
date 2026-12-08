@@ -85,12 +85,76 @@ def _tick():
 
 
 def test_hidden_without_service_keys(monkeypatch):
-    monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id=None, vk_client_secret=None))
+    monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id=None, vk_client_secret=None, vk_own_keys=False))
     with TestClient(app) as c:
         uid = _user("vk0")
         _login(c, uid)
         assert "Кабинет VK Рекламы" not in c.get("/account").text
         assert "не настроена" in c.post("/account/vk", data={"cabinet_id": "123"}).text
+        assert "выключено" in c.post("/account/vk/keys", data={"client_id": "a", "client_secret": "b"}).text
+
+
+def test_own_keys_without_service_keys(fake, monkeypatch):
+    """Свои ключи владельца: работают и без ключей кабинета сервиса, проверяются сразу, секрет не показывается."""
+    monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id=None, vk_client_secret=None))
+    cab, other = str(next(_cabinets)), str(next(_cabinets))
+    keys = {"own-id": ("own-secret", cab), "new-id": ("new-secret", cab), "other-id": ("other-secret", other)}
+    issued, owned = [], {}
+    service_send = vk._send
+
+    async def send(method, path, token=None, **kw):
+        data, params = kw.get("data") or {}, kw.get("params") or {}
+        if path.endswith("token.json") and data.get("client_id") in keys:
+            if keys[data["client_id"]][0] != data["client_secret"]:
+                return httpx.Response(401, json={"error": "invalid_client"})
+            t = f"own{len(issued)}"
+            issued.append(t)
+            owned[t] = keys[data["client_id"]][1]
+            return httpx.Response(200, json={"access_token": t, "refresh_token": "r", "expires_in": 86400})
+        if token in owned:
+            assert "sudo" not in params  # свой кабинет — без sudo
+            if path == "/api/v2/user.json":
+                return httpx.Response(200, json={"id": int(owned[token]), "firstname": "Пётр", "lastname": "Сидоров",
+                                                 "account": {"balance": "700", "type": "physical"}})
+        return await service_send(method, path, token, **kw)
+    monkeypatch.setattr(vk, "_send", send)
+    with TestClient(app) as c:
+        uid = _user("vk11")
+        _login(c, uid)
+        page = c.get("/account").text
+        assert "Кабинет VK Рекламы" in page and "Client secret" in page and "Я выдал доступ" not in page
+        assert "не принял" in c.post("/account/vk/keys", data={"client_id": "own-id", "client_secret": "wrong"}).text
+        assert _acc(uid) is None
+        assert "Укажите Client secret" in c.post("/account/vk/keys", data={"client_id": "own-id", "client_secret": ""}).text
+        r = c.post("/account/vk/keys", data={"client_id": " own-id ", "client_secret": "own-secret"}, follow_redirects=False)
+        acc = _acc(uid)
+        assert r.status_code == 303 and acc.status == "connected" and acc.external_id == cab and acc.name == "Пётр Сидоров"
+        assert acc.client_id == "own-id" and "own-secret" not in acc.client_secret_enc and decrypt(acc.client_secret_enc) == "own-secret"
+        page = c.get("/account").text
+        assert "Подключён кабинет" in page and "700 ₽" in page and "секрет сохранён" in page and "own-secret" not in page
+        assert "Заменить ключи" in page and "только заменить" in page
+        before = len(issued)
+        c.post("/account/vk/keys", data={"client_id": "own-id", "client_secret": ""})  # проверить с сохранённым
+        assert len(issued) == before and _acc(uid).status == "connected"  # без нового токена
+        assert "Укажите Client secret" in c.post("/account/vk/keys", data={"client_id": "new-id", "client_secret": ""}).text
+        c.post("/account/vk/keys", data={"client_id": "new-id", "client_secret": "new-secret"})  # заменить
+        acc = _acc(uid)
+        assert acc.client_id == "new-id" and decrypt(acc.client_secret_enc) == "new-secret"
+        # запросы площадки идут токеном кабинета, без sudo; фоновая проверка доступов такой кабинет не трогает
+        from app.platforms import vk as pvk
+        conn = pvk.conn(acc)
+        assert isinstance(conn, vk.Own) and asyncio.run(vk.call("GET", "/api/v2/user.json", sudo=conn))["id"] == int(cab)
+        vk._checked["at"] = 0.0
+        monkeypatch.setattr(vk, "settings", dataclasses.replace(vk.settings, vk_client_id="cid", vk_client_secret="sec"))
+        _tick()
+        assert _acc(uid).status == "connected"
+        second = _user("vk12")
+        _login(c, second)
+        r = c.post("/account/vk/keys", data={"client_id": "own-id", "client_secret": "own-secret"})
+        assert r.status_code == 409 and _acc(second) is None  # кабинет уже у другого пользователя
+        _login(c, uid)
+        c.post("/account/vk/disconnect")
+        assert _acc(uid) is None
 
 
 def test_grant_accept_connect(fake):

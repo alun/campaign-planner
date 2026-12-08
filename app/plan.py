@@ -436,7 +436,7 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
         if b.state != "keywords_ready" or [g["name"] for g in keywords.arrange(b.keywords, p.ads.get("layout"))["groups"]] != [g["name"] for g in p.ads["groups"]]:
             return error_page(request, "Запросы изменились", "После создания плана вы поменяли запросы. Создайте новый план.")
         if why := _banned(b):
-            return error_page(request, "Директ не примет такую рекламу", why)
+            return error_page(request, f"{pf.TITLE} не примет такую рекламу", why)
         if why := _no_region(b):
             return error_page(request, "Не указано, где показывать", why)
         empty = [g["name"] for g in p.ads["groups"] if not direct.variants(g)]

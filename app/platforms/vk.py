@@ -40,8 +40,9 @@ def account(user_id: int) -> VkAccount | None:
         return s.scalar(select(VkAccount).where(VkAccount.user_id == user_id, VkAccount.status == "connected"))
 
 
-def conn(acc: VkAccount) -> str:
-    return acc.username
+def conn(acc: VkAccount) -> "str | vk.Own":
+    """username для ?sudo= (доступ кабинету сервиса) или vk.Own (свои ключи владельца)."""
+    return vk.conn(acc)
 
 
 # --- деньги

@@ -82,11 +82,15 @@ class VkService(Base):
 
 
 class VkAccount(Base):
-    """Кабинет VK Рекламы владельца, выдавший доступ «Другому кабинету» кабинету сервиса (specs/vk-ads.md, ВК-02).
+    """Кабинет VK Рекламы владельца (specs/vk-ads.md, ВК-02). Два способа подключения:
 
-    pending — владелец сообщил, что выдал доступ, ждём, пока администратор примет его в VK; connected — кабинет найден
-    в user/access.json, запросы идут с ?sudo=username; limited — найден, но права неполные; missing — администратор
-    не нашёл приглашения в VK, владелец должен выдать доступ заново; lost — доступ отозван.
+    доступ «Другому кабинету» кабинету сервиса (client_id пуст): pending — владелец сообщил, что выдал доступ, ждём,
+    пока администратор примет его в VK; connected — кабинет найден в user/access.json, запросы идут с ?sudo=username;
+    limited — найден, но права неполные; missing — администратор не нашёл приглашения в VK, владелец должен выдать доступ
+    заново; lost — доступ отозван.
+
+    свои ключи API кабинета (client_id задан): сразу connected после проверки ключей, запросы идут токеном этого
+    кабинета без sudo. Секрет хранится зашифрованным и наружу не отдаётся — его можно только заменить.
     """
 
     __tablename__ = "vk_accounts"
@@ -102,6 +106,11 @@ class VkAccount(Base):
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    client_id: Mapped[str | None] = mapped_column(String(255))
+    client_secret_enc: Mapped[str | None] = mapped_column(Text)
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TelegramLink(Base):

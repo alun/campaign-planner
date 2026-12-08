@@ -1,16 +1,21 @@
-"""VK Реклама: кабинет сервиса и кабинеты владельцев, выдавшие ему доступ (specs/vk-ads.md, ВК-01–ВК-04; docs/vk-ads.md).
+"""VK Реклама: подключение кабинетов владельцев (specs/vk-ads.md, ВК-01–ВК-04; docs/vk-ads.md). Два способа.
 
-У сервиса свой кабинет VK Рекламы, его ключи — VK_CLIENT_ID и VK_CLIENT_SECRET в .env. Владелец в своём кабинете VK
-выдаёт доступ «Другому кабинету» кабинету сервиса и сообщает сервису ID своего кабинета. Администратор принимает
-приглашение в интерфейсе VK (через API нельзя). Сервис раз в минуту, пока кто-то ждёт, читает user/access.json и,
-найдя кабинет, работает в нём с ?sudo=<username>. Непринятые приглашения API не показывает, поэтому без ID от владельца
-сервис не узнает, кого ждать. Проверено на живом API 08.12.2026.
+1. Доступ кабинету сервиса. У сервиса свой кабинет VK Рекламы, его ключи — VK_CLIENT_ID и VK_CLIENT_SECRET в .env.
+   Владелец в своём кабинете VK выдаёт доступ «Другому кабинету» кабинету сервиса и сообщает сервису ID своего кабинета.
+   Администратор принимает приглашение в интерфейсе VK (через API нельзя). Сервис раз в минуту, пока кто-то ждёт, читает
+   user/access.json и, найдя кабинет, работает в нём с ?sudo=<username>. Непринятые приглашения API не показывает,
+   поэтому без ID от владельца сервис не узнает, кого ждать.
+2. Свои ключи API кабинета владельца (VK_OWN_KEYS, по умолчанию включено; ключи сервиса не нужны). Ключи проверяются
+   сразу при вводе; запросы идут токеном этого кабинета без sudo. Секрет хранится зашифрованным, показать его нельзя.
+
+Проверено на живом API 08.12.2026.
 """
 
 import hashlib
 import hmac
 import logging
 import time
+from dataclasses import dataclass
 from datetime import timedelta, timezone
 from urllib.parse import urlsplit
 
@@ -34,6 +39,7 @@ REMIND = timedelta(days=3)  # столько ждём принятия дост�
 RECHECK = 3600  # подключённые кабинеты (не отозван ли доступ) проверяем раз в час, ожидающие — на каждом шаге (раз в минуту)
 FULL = "full_access"
 ACCESS_URL = "https://ads.vk.ru/hq/settings/access"
+KEYS_URL = "https://ads.vk.ru/hq/settings"  # «Общие» → блок «Доступ к API»: client_id виден, секрет VK показывает один раз
 _checked = {"at": 0.0}
 
 
@@ -46,7 +52,27 @@ class AccessLost(UserError):
 
 
 def enabled() -> bool:
+    """Заданы ключи кабинета сервиса: доступен способ «доступ кабинету сервиса»."""
     return bool(settings.vk_client_id and settings.vk_client_secret)
+
+
+def own_keys() -> bool:
+    """Владелец может подключить кабинет своими ключами API."""
+    return settings.vk_own_keys
+
+
+def available() -> bool:
+    return enabled() or own_keys()
+
+
+@dataclass(frozen=True)
+class Own:
+    """Кабинет владельца, подключённый его ключами API: запросы его токеном, без sudo. acc_id — строка vk_accounts."""
+    acc_id: int
+
+
+SERVICE_KEYS = "ключи кабинета сервиса (VK_CLIENT_ID, VK_CLIENT_SECRET)"
+OWN_KEYS = "ключи API вашего кабинета"
 
 
 async def _send(method: str, path: str, token: str | None = None, **kw) -> httpx.Response:
@@ -72,7 +98,7 @@ def _code(body: dict) -> str | None:
     return (err.get("code") if isinstance(err, dict) else err) or body.get("code")
 
 
-async def _token(data: dict) -> dict:
+async def _token(data: dict, who: str = SERVICE_KEYS) -> dict:
     resp = await _send("POST", "/api/v2/oauth2/token.json", data=data)
     body = _body(resp)
     if resp.status_code == 200 and body.get("access_token"):
@@ -80,53 +106,82 @@ async def _token(data: dict) -> dict:
     code = _code(body) or f"HTTP {resp.status_code}"
     log.warning("vk token %s: %s", data["grant_type"], code)  # без ключей и токенов
     if code == "invalid_client":
-        raise UserError("VK не принял ключи кабинета сервиса (VK_CLIENT_ID, VK_CLIENT_SECRET).")
+        raise (AccessLost if who == OWN_KEYS else UserError)(f"VK не принял {who}: проверьте Client ID и Client secret.")
     if resp.status_code == 403:
-        raise LimitReached("У ключей кабинета сервиса заняты все 5 токенов VK.")
+        raise LimitReached(f"У {who.replace('ключи', 'ключей', 1)} заняты все 5 токенов VK."
+                           + (" Их держат другие программы с этими ключами: создайте в VK новые ключи для сервиса."
+                              if who == OWN_KEYS else ""))
     raise UserError(f"VK Реклама не выдала доступ ({code}). Попробуйте ещё раз.")
 
 
-async def _issue() -> dict:
-    """Новый токен. Если слоты заняты — освобождаем их: токены этих ключей есть только у сервиса."""
-    data = {"grant_type": "client_credentials", "client_id": settings.vk_client_id, "client_secret": settings.vk_client_secret}
+async def _issue(cid: str, secret: str, who: str) -> dict:
+    """Новый токен. Если слоты ключей сервиса заняты — освобождаем их: токены этих ключей есть только у сервиса.
+    Чужие слоты не трогаем: ключами владельца могут пользоваться и другие его программы."""
+    data = {"grant_type": "client_credentials", "client_id": cid, "client_secret": secret}
     try:
-        return await _token(data)
+        return await _token(data, who)
     except LimitReached:
-        resp = await _send("POST", "/api/v2/oauth2/token/delete.json",
-                           data={"client_id": settings.vk_client_id, "client_secret": settings.vk_client_secret})
+        if who != SERVICE_KEYS:
+            raise
+        resp = await _send("POST", "/api/v2/oauth2/token/delete.json", data={"client_id": cid, "client_secret": secret})
         if resp.status_code not in (200, 204):
             raise UserError("У ключей кабинета сервиса заняты все 5 токенов VK, освободить их не вышло.")
         log.info("vk: токены кабинета сервиса удалены, чтобы освободить слот")
-        return await _token(data)
+        return await _token(data, who)
 
 
 def _aware(dt):
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt  # SQLite отдаёт время без пояса
 
 
-async def token(force: bool = False) -> str:
-    """Токен кабинета сервиса. Обновление — под блокировкой строки: после refresh старый токен перестаёт работать,
-    а веб, воркер и автопауза не должны обновлять одновременно."""
-    if not enabled():
-        raise UserError("VK Реклама на этом сервере не настроена.")
+def _keep(row, t: dict) -> None:
+    row.access_token_enc = encrypt(t["access_token"])
+    if t.get("refresh_token"):
+        row.refresh_token_enc = encrypt(t["refresh_token"])
+    row.token_expires_at = utcnow() + timedelta(seconds=int(t.get("expires_in") or 86400))
+
+
+async def _fresh(model, row_id: int, force: bool, keys) -> str:
+    """Токен из строки model (VkService или VkAccount). Обновление — под блокировкой строки: после refresh старый токен
+    перестаёт работать, а веб, воркер и автопауза не должны обновлять одновременно. keys(row) → (client_id, secret, who)."""
     with get_session() as s:
-        row = s.get(VkService, 1, with_for_update=True)
+        row = s.get(model, row_id, with_for_update=True)
+        if row is None:
+            raise AccessLost("Кабинет VK Рекламы отключён от сервиса.")
         if not force and row.access_token_enc and row.token_expires_at and _aware(row.token_expires_at) - utcnow() > EARLY:
             return decrypt(row.access_token_enc)
+        cid, secret, who = keys(row)
         t = None
         if row.refresh_token_enc:
             try:
                 t = await _token({"grant_type": "refresh_token", "refresh_token": decrypt(row.refresh_token_enc),
-                                  "client_id": settings.vk_client_id, "client_secret": settings.vk_client_secret})
+                                  "client_id": cid, "client_secret": secret}, who)
+            except LimitReached:
+                raise
             except UserError:
                 t = None  # refresh_token мог устареть: VK удаляет неиспользуемые через месяц
-        t = t or await _issue()
-        row.access_token_enc = encrypt(t["access_token"])
-        if t.get("refresh_token"):
-            row.refresh_token_enc = encrypt(t["refresh_token"])
-        row.token_expires_at = utcnow() + timedelta(seconds=int(t.get("expires_in") or 86400))
+        t = t or await _issue(cid, secret, who)
+        _keep(row, t)
         s.commit()
         return t["access_token"]
+
+
+async def token(force: bool = False) -> str:
+    """Токен кабинета сервиса."""
+    if not enabled():
+        raise UserError("VK Реклама на этом сервере не настроена.")
+    return await _fresh(VkService, 1, force, lambda _: (settings.vk_client_id, settings.vk_client_secret, SERVICE_KEYS))
+
+
+def _own_keys(row: VkAccount) -> tuple[str, str, str]:
+    if not (row.client_id and row.client_secret_enc):
+        raise AccessLost("Кабинет VK Рекламы подключён не ключами API. Подключите его заново в настройках.")
+    return row.client_id, decrypt(row.client_secret_enc), OWN_KEYS
+
+
+async def own_token(acc_id: int, force: bool = False) -> str:
+    """Токен кабинета владельца по его ключам."""
+    return await _fresh(VkAccount, acc_id, force, _own_keys)
 
 
 ORD = ("VK не создаёт объявления, пока в кабинете не заполнены реквизиты рекламодателя для маркировки. Заполните их "
@@ -146,14 +201,17 @@ def codes(body) -> list[str]:
     return []
 
 
-async def call(method: str, path: str, sudo: str | None = None, params: dict | None = None, json: dict | None = None,
-               files: dict | None = None):
-    """Запрос к API от имени кабинета сервиса; sudo — username кабинета владельца, выдавшего доступ."""
-    params = {**(params or {}), **({"sudo": sudo} if sudo else {})}
+async def call(method: str, path: str, sudo: "str | Own | None" = None, params: dict | None = None,
+               json: dict | None = None, files: dict | None = None):
+    """Запрос к API. sudo — кабинет владельца: username (доступ кабинету сервиса, запрос с ?sudo=) или Own (свои ключи
+    владельца, запрос его токеном). Без sudo — от имени кабинета сервиса."""
+    own = sudo if isinstance(sudo, Own) else None
+    get = (lambda force=False: own_token(own.acc_id, force)) if own else token
+    params = {**(params or {}), **({"sudo": sudo} if sudo and not own else {})}
     kw = {"files": files} if files else {"json": json}
-    resp = await _send(method, path, await token(), params=params, **kw)
+    resp = await _send(method, path, await get(), params=params, **kw)
     if resp.status_code == 401:  # токен отозван раньше срока — один раз берём новый
-        resp = await _send(method, path, await token(force=True), params=params, **kw)
+        resp = await _send(method, path, await get(force=True), params=params, **kw)
     body = _body(resp)
     code = _code(body)
     if resp.status_code == 403 and code in ("sudo_access_denied", "sudo_unknown_user"):
@@ -235,6 +293,7 @@ async def tick() -> None:
         return
     with get_session() as s:
         accounts = list(s.scalars(select(VkAccount)))
+    accounts = [a for a in accounts if not a.client_id]  # по своим ключам — не через доступы кабинета сервиса
     waiting = [a for a in accounts if a.status in ("pending", "limited", "missing")]  # missing: вдруг выдаст без кнопки
     hourly = time.monotonic() - _checked["at"] >= RECHECK
     watched = [a for a in accounts if a.status in ("connected", "lost")] if hourly else []
@@ -258,21 +317,27 @@ async def tick() -> None:
             await _remind(acc)
 
 
+def conn(acc: VkAccount) -> "str | Own":
+    """Чем адресовать кабинет владельца в call()."""
+    return Own(acc.id) if acc.client_id else acc.username
+
+
 async def view(user_id: int) -> dict:
     """Что показать в настройках."""
-    if not enabled():
+    if not available():
         return {"off": True}
-    out: dict = {"access_url": ACCESS_URL}
-    try:
-        out["service"] = await service_cabinet()
-    except UserError as e:
-        out["error"] = str(e)
+    out: dict = {"access_url": ACCESS_URL, "grant": enabled(), "own": own_keys(), "keys_url": KEYS_URL}
+    if enabled():
+        try:
+            out["service"] = await service_cabinet()
+        except UserError as e:
+            out["error"] = str(e)
     with get_session() as s:
         out["account"] = s.scalar(select(VkAccount).where(VkAccount.user_id == user_id))
     acc = out["account"]
     if acc and acc.status == "connected":
         try:
-            info = await call("GET", "/api/v2/user.json", sudo=acc.username, params={"fields": "id,account"})
+            info = await call("GET", "/api/v2/user.json", sudo=conn(acc), params={"fields": "id,account"})
             out["balance"] = (info.get("account") or {}).get("balance")
             out["type"] = {"physical": "физлицо", "juridical": "юрлицо или ИП"}.get((info.get("account") or {}).get("type"))
         except UserError as e:
@@ -300,16 +365,14 @@ async def requested(request: Request):
         return error_page(request, "VK Реклама не подключена",
                           "Это ID кабинета сервиса. Укажите ID своего кабинета из «Настройки → Общие» в VK Рекламе.")
     with get_session() as s:
-        if s.scalar(select(VkAccount).where(VkAccount.external_id == cabinet, VkAccount.user_id != me.id)):
-            return error_page(request, "Кабинет VK Рекламы уже подключён другим пользователем сервиса",
-                              "Один кабинет может управляться только из одной учётной записи, иначе бюджеты будут "
-                              "конфликтовать. Войдите под той учётной записью или попросите её владельца отключить кабинет.",
-                              status=409)
+        if _taken(s, cabinet, me.id):
+            return error_page(request, "Кабинет VK Рекламы уже подключён другим пользователем сервиса", TAKEN, status=409)
         acc = s.scalar(select(VkAccount).where(VkAccount.user_id == me.id)) or VkAccount(user_id=me.id)
         if acc.external_id == cabinet and acc.status == "connected":
             return RedirectResponse("/account", status_code=303)
         acc.external_id, acc.status, acc.username, acc.rights, acc.name = cabinet, "pending", None, None, None
         acc.requested_at, acc.reminded_at, acc.connected_at = utcnow(), None, None
+        _forget_keys(acc)
         s.add(acc)
         s.commit()
         login = s.get(User, me.id).login
@@ -323,6 +386,76 @@ async def requested(request: Request):
     except UserError as e:
         log.warning("vk tick: %s", e)
     return RedirectResponse("/account", status_code=303)
+
+
+def _forget_keys(acc: VkAccount) -> None:
+    acc.client_id = acc.client_secret_enc = acc.access_token_enc = acc.refresh_token_enc = None
+    acc.token_expires_at = None
+
+
+def _taken(s, cabinet: str, user_id: int) -> bool:
+    return bool(s.scalar(select(VkAccount).where(VkAccount.external_id == cabinet, VkAccount.user_id != user_id)))
+
+
+TAKEN = ("Один кабинет может управляться только из одной учётной записи, иначе бюджеты будут конфликтовать. "
+         "Войдите под той учётной записью или попросите её владельца отключить кабинет.")
+
+
+@router.post("/account/vk/keys")
+async def keys(request: Request):
+    """Подключение своими ключами API кабинета. Ключи проверяются сразу: получаем токен и читаем кабинет. Пустой секрет —
+    оставить сохранённый (только для того же Client ID): так проверяют подключение заново, не вводя секрет."""
+    me = current_user(request)
+    if not me:
+        return RedirectResponse("/", status_code=303)
+    title = "VK Реклама не подключена"
+    if not own_keys():
+        return error_page(request, title, "Подключение своими ключами на этом сервере выключено.")
+    form = await read_form(request)
+    cid = (form.get("client_id") or [""])[0].strip()
+    secret = (form.get("client_secret") or [""])[0].strip()
+    if not cid or len(cid) > 255 or any(c.isspace() for c in cid) or len(secret) > 1000:
+        return error_page(request, title, "Укажите Client ID из блока «Доступ к API» в «Настройки → Общие» кабинета VK Рекламы.")
+    with get_session() as s:
+        acc = s.scalar(select(VkAccount).where(VkAccount.user_id == me.id))
+        stored = decrypt(acc.client_secret_enc) if acc and acc.client_id == cid and acc.client_secret_enc else None
+        acc_id = acc.id if acc else None
+    if not (secret or stored):
+        return error_page(request, title, "Укажите Client secret — он в VK там же, рядом с Client ID.")
+    fields = {"fields": "id,firstname,lastname,account"}
+    t = None
+    try:
+        if secret:  # новые ключи — новый токен
+            t = await _issue(cid, secret, OWN_KEYS)
+            resp = await _send("GET", "/api/v2/user.json", t["access_token"], params=fields)
+            info = _body(resp)
+            if resp.status_code != 200:
+                raise UserError(f"VK Реклама не показала кабинет по этим ключам ({_code(info) or resp.status_code}).")
+        else:  # проверка сохранённых — сохранённым токеном, не занимая новый слот (их у ключей пять)
+            info = await call("GET", "/api/v2/user.json", sudo=Own(acc_id), params=fields)
+        if not info.get("id"):
+            raise UserError("VK Реклама не показала кабинет по этим ключам.")
+        cabinet = str(info["id"])
+        if enabled() and cabinet == await service_cabinet():
+            raise UserError("Это ключи кабинета сервиса. Укажите ключи своего кабинета VK Рекламы.")
+    except UserError as e:
+        log.info("user %s: ключи vk не подошли: %s", me.id, e)
+        return error_page(request, title, str(e))
+    with get_session() as s:
+        if _taken(s, cabinet, me.id):
+            return error_page(request, "Кабинет VK Рекламы уже подключён другим пользователем сервиса", TAKEN, status=409)
+        acc = s.scalar(select(VkAccount).where(VkAccount.user_id == me.id)) or VkAccount(user_id=me.id)
+        acc.external_id, acc.status, acc.username, acc.rights = cabinet, "connected", None, None
+        acc.name = _name(info)[:255]
+        acc.requested_at, acc.reminded_at, acc.connected_at = utcnow(), None, utcnow()
+        if t:
+            acc.client_id, acc.client_secret_enc = cid, encrypt(secret)
+            acc.refresh_token_enc = None
+            _keep(acc, t)
+        s.add(acc)
+        s.commit()
+    log.info("user %s: кабинет vk %s подключён своими ключами", me.id, cabinet)
+    return RedirectResponse("/account#vk", status_code=303)
 
 
 @router.post("/account/vk/disconnect")
