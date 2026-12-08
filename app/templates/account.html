@@ -152,12 +152,15 @@
     <p class="warn">Доступ к кабинету № {{ acc.external_id }} выдан не полностью.</p>
     <p>Откройте <a href="{{ vk.access_url }}" target="_blank" rel="noopener">права доступа</a> в VK Рекламе и выдайте кабинету
       сервиса полный доступ: кампании и финансы.</p>
+  {% elif acc and acc.status == "missing" %}
+    <p class="warn">Приглашение от кабинета № {{ acc.external_id }} не пришло.</p>
+    <p>Проверьте ID и выдайте доступ ещё раз по шагам ниже — обязательно «Другому кабинету» и именно кабинету сервиса.</p>
   {% elif acc and acc.status == "lost" %}
     <p class="warn">Кабинет № {{ acc.external_id }} отозвал доступ у сервиса. Выдайте доступ заново по шагам ниже.</p>
   {% endif %}
   {% if vk.error %}<p class="warn">{{ vk.error }}</p>{% endif %}
-  {% if not acc or acc.status in ("lost", "pending") %}
-  <details{% if not acc or acc.status == "lost" %} open{% endif %}><summary>{{ "Как подключить" if not acc else "Шаги ещё раз" }}</summary>
+  {% if not acc or acc.status in ("lost", "pending", "missing") %}
+  <details{% if not acc or acc.status in ("lost", "missing") %} open{% endif %}><summary>{{ "Как подключить" if not acc else "Шаги ещё раз" }}</summary>
   <ol class="steps">
     <li>Откройте <a href="{{ vk.access_url }}" target="_blank" rel="noopener">права доступа в VK Рекламе</a>.</li>
     <li>«Выдать доступ» → <b>«Другому кабинету»</b> (не «Таргетологу»).</li>

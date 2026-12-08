@@ -83,15 +83,18 @@ async def send(user_id: int, text: str) -> None:
             pass
 
 
-async def admin(text: str) -> bool:
-    """Сообщение администратору сервиса (TELEGRAM_ADMIN_CHAT_ID). Без чата — в журнал, чтобы просьба не потерялась."""
+async def admin(text: str, buttons: list[tuple[str, str]] = ()) -> bool:
+    """Сообщение администратору сервиса (TELEGRAM_ADMIN_CHAT_ID). Без чата — в журнал, чтобы просьба не потерялась.
+    Кнопки — ссылки (подпись, адрес): бот сообщений не принимает, действие подтверждается на странице сервиса."""
     if settings.telegram_bot_token and settings.telegram_admin_chat_id:
+        extra = {"reply_markup": {"inline_keyboard": [[{"text": t, "url": u}] for t, u in buttons]}} if buttons else {}
         try:
-            await call("sendMessage", chat_id=settings.telegram_admin_chat_id, text=(settings.telegram_prefix + text)[:4000])
+            await call("sendMessage", chat_id=settings.telegram_admin_chat_id,
+                       text=(settings.telegram_prefix + text)[:4000], **extra)
             return True
         except UserError:
             pass
-    log.warning("администратору: %s", text)
+    log.warning("администратору: %s %s", text, " ".join(f"{t}: {u}" for t, u in buttons))
     return False
 
 

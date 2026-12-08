@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2>Приглашение от кабинета VK № {{ acc.external_id }}</h2>
+  {% if acc.status == "missing" %}
+    <p class="ok">✓ Владельцу отправлена подсказка: проверить ID и выдать доступ ещё раз. Когда он снова нажмёт «Я выдал доступ»,
+      придёт новое уведомление.</p>
+  {% elif acc.status == "pending" %}
+    <p>Проверьте <a href="{{ access_url }}" target="_blank" rel="noopener">права доступа</a> под кабинетом сервиса. Если приглашения
+      от кабинета № {{ acc.external_id }} там нет, сообщите владельцу:</p>
+    <form method="post">
+      <input type="hidden" name="t" value="{{ t }}">
+      <button class="btn btn-secondary" type="submit">Приглашения нет — попросить выдать заново</button>
+    </form>
+  {% else %}
+    <p class="ok">Кабинет уже {{ "подключён" if acc.status == "connected" else "найден в доступах" }}, делать ничего не нужно.</p>
+  {% endif %}
+</div>
+{% endblock %}

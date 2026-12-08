@@ -57,8 +57,9 @@ def fake(monkeypatch):
     async def to_user(user_id, text):
         state["msgs"].append((user_id, text))
 
-    async def to_admin(text):
+    async def to_admin(text, buttons=()):
         state["admin"].append(text)
+        state["buttons"] = list(buttons)
         return True
     monkeypatch.setattr(vk, "_send", send)
     monkeypatch.setattr(telegram, "send", to_user)
@@ -225,3 +226,40 @@ def test_service_token_refreshed_before_expiry(fake):
     assert fake["calls"][-2:] == ["token:refresh_token", "token:client_credentials"]
     fake["reject"].add(asyncio.run(vk.token()))  # отозван раньше срока — один раз берём новый
     assert asyncio.run(vk.call("GET", "/api/v2/user.json"))["id"] == int(SERVICE)
+
+
+def test_admin_reports_missing_invitation(fake):
+    cab = str(next(_cabinets))
+    with TestClient(app) as c:
+        uid = _user("vk9")
+        _login(c, uid)
+        c.post("/account/vk", data={"cabinet_id": cab})
+        (label, url), = fake["buttons"]
+        assert label == "Приглашения нет"
+        path, t = url.split("://", 1)[1].split("/", 1)[1].split("?t=")
+        c.cookies.clear()  # администратор открывает ссылку без входа в сервис
+        assert c.get(f"/{path}?t=bad").status_code == 404
+        assert c.post(f"/{path}", data={"t": "bad"}).status_code == 404 and _acc(uid).status == "pending"
+        assert "Приглашения нет" in c.get(f"/{path}?t={t}").text and _acc(uid).status == "pending"  # GET ничего не меняет
+        assert "отправлена подсказка" in c.post(f"/{path}", data={"t": t}).text
+        assert _acc(uid).status == "missing" and "не пришло" in fake["msgs"][-1][1] and fake["msgs"][-1][0] == uid
+        _login(c, uid)
+        assert "не пришло" in c.get("/account").text
+        fake["grants"][cab] = {"rights": ["full_access"]}  # выдал заново и сразу нажал кнопку
+        c.post("/account/vk", data={"cabinet_id": cab})
+        assert _acc(uid).status == "connected"
+        c.cookies.clear()
+        assert c.get(f"/{path}?t={t}").status_code == 404  # ссылка была для прошлой заявки
+
+
+def test_missing_then_accepted_without_button(fake):
+    cab = str(next(_cabinets))
+    with TestClient(app) as c:
+        uid = _user("vk10")
+        _login(c, uid)
+        c.post("/account/vk", data={"cabinet_id": cab})
+        path, t = fake["buttons"][0][1].split("://", 1)[1].split("/", 1)[1].split("?t=")
+        c.post(f"/{path}", data={"t": t})
+    fake["grants"][cab] = {"rights": ["full_access"]}
+    _tick()
+    assert _acc(uid).status == "connected"

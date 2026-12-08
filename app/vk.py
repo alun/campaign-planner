@@ -7,13 +7,16 @@
 сервис не узнает, кого ждать. Проверено на живом API 08.12.2026.
 """
 
+import hashlib
+import hmac
 import logging
 import time
 from datetime import timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import delete, select
 
 from app import telegram
@@ -22,7 +25,7 @@ from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import User, VkAccount, VkService, get_session, utcnow
 from app.errors import UserError
-from app.web import current_user, error_page
+from app.web import current_user, error_page, render
 
 log = logging.getLogger("shoutout.vk")
 router = APIRouter()
@@ -193,7 +196,8 @@ async def _found(acc: VkAccount, grant: dict) -> None:
 async def _remind(acc: VkAccount) -> None:
     cabinet = await service_cabinet()
     await telegram.admin(f"VK Реклама: доступ кабинета № {acc.external_id} ждёт уже {REMIND.days} дня. "
-                         f"Примите его под кабинетом сервиса № {cabinet}: {ACCESS_URL}")
+                         f"Примите его под кабинетом сервиса № {cabinet}: {ACCESS_URL}",
+                         [("Приглашения нет", _missing_url(acc))])
     await telegram.send(acc.user_id, f"Сервис пока не видит доступа к кабинету VK № {acc.external_id}. Проверьте ID и "
                                      f"что доступ выдан через «Выдать доступ → Другому кабинету» кабинету № {cabinet}.")
     with get_session() as s:
@@ -207,7 +211,7 @@ async def tick() -> None:
         return
     with get_session() as s:
         accounts = list(s.scalars(select(VkAccount)))
-    waiting = [a for a in accounts if a.status in ("pending", "limited")]
+    waiting = [a for a in accounts if a.status in ("pending", "limited", "missing")]  # missing: вдруг выдаст без кнопки
     hourly = time.monotonic() - _checked["at"] >= RECHECK
     watched = [a for a in accounts if a.status in ("connected", "lost")] if hourly else []
     if not waiting and not watched:
@@ -287,7 +291,9 @@ async def requested(request: Request):
         login = s.get(User, me.id).login
     log.info("user %s: выдал доступ кабинету сервиса из кабинета vk %s", me.id, cabinet)
     await telegram.admin(f"VK Реклама: {login} выдал доступ кабинету сервиса из кабинета № {cabinet}. "
-                         f"Примите доступ под кабинетом сервиса № {service}: {ACCESS_URL}")
+                         f"Примите доступ под кабинетом сервиса № {service}: {ACCESS_URL}\n"
+                         f"Если приглашения от этого кабинета нет — нажмите «Приглашения нет», владелец получит подсказку.",
+                         [("Приглашения нет", _missing_url(acc))])
     try:
         await tick()  # доступ могли принять раньше, чем владелец нажал кнопку
     except UserError as e:
@@ -304,3 +310,50 @@ def disconnect(request: Request):
             s.execute(delete(VkAccount).where(VkAccount.user_id == me.id))
             s.commit()
     return RedirectResponse("/account", status_code=303)
+
+
+def _sign(acc: VkAccount) -> str:
+    """Подпись ссылки «Приглашения нет»: только для этой заявки — после повторного «Я выдал доступ» старая не действует."""
+    msg = f"vk-missing:{acc.id}:{acc.external_id}:{_aware(acc.requested_at).isoformat()}".encode()
+    return hmac.new(settings.session_secret.encode(), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def _missing_url(acc: VkAccount) -> str:
+    base = urlsplit(settings.yandex_redirect_uri)
+    return f"{base.scheme}://{base.netloc}/vk/missing/{acc.id}?t={_sign(acc)}"
+
+
+def _signed(acc_id: int, t: str) -> VkAccount | None:
+    with get_session() as s:
+        acc = s.get(VkAccount, acc_id)
+    return acc if acc and t and hmac.compare_digest(_sign(acc), t) else None
+
+
+@router.get("/vk/missing/{acc_id}", response_class=HTMLResponse)
+def missing_page(request: Request, acc_id: int, t: str = ""):
+    """Страница из кнопки в Telegram администратора. Ссылку открывают без входа, поэтому действие — только по подписи
+    и только после подтверждения (GET ничего не меняет: ссылку может открыть и предпросмотр)."""
+    acc = _signed(acc_id, t)
+    if not acc:
+        return error_page(request, "Ссылка устарела", "Владелец уже отправил заявку заново или отключил кабинет — "
+                                                       "смотрите последнее сообщение о нём.", status=404)
+    return render(request, "vk_missing.html", acc=acc, t=t, access_url=ACCESS_URL, user=current_user(request))
+
+
+@router.post("/vk/missing/{acc_id}")
+async def missing(request: Request, acc_id: int):
+    """Администратор не нашёл приглашения: просим владельца проверить ID и выдать доступ ещё раз."""
+    t = ((await read_form(request)).get("t") or [""])[0]
+    acc = _signed(acc_id, t)
+    if not acc:
+        return error_page(request, "Ссылка устарела", "Владелец уже отправил заявку заново или отключил кабинет.", status=404)
+    if acc.status == "pending":
+        with get_session() as s:
+            s.get(VkAccount, acc.id).status = "missing"
+            s.commit()
+        log.info("vk: приглашения от кабинета %s нет", acc.external_id)
+        cabinet = await service_cabinet()
+        await telegram.send(acc.user_id, f"Приглашение от кабинета VK Рекламы № {acc.external_id} не пришло. Проверьте ID и "
+                                         f"выдайте доступ «Другому кабинету» кабинету № {cabinet} ({ACCESS_URL}), "
+                                         f"затем снова нажмите «Я выдал доступ» в настройках сервиса.")
+    return render(request, "vk_missing.html", acc=_signed(acc_id, t), t=t, access_url=ACCESS_URL, user=current_user(request))
