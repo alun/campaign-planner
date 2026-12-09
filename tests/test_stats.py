@@ -335,6 +335,10 @@ def test_guard_tells_moderation_result_once(monkeypatch):
     assert f"№ {d.campaign_id} прошла модерацию" in text and f"принято объявлений {len(ads) - 1} из {len(ads)}" in text
     assert "Отклонено 1" in text and "Нет подтверждения на сайте" in text and text.endswith(url)
     assert asyncio.run(guard.tick()) == 0 and len(sent) == 1  # итог — один раз
+    with TestClient(app) as c:
+        _login(c, uid)
+        page = _page(c, url)
+    assert "Итог модерации" in page and "moderated: не получилось" not in page
     with get_session() as s:
         s.add(Event(draft_id=d.id, action="fix", result="снова на модерации"))  # исправили — ждём новый итог
         s.commit()

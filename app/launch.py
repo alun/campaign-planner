@@ -27,7 +27,7 @@ log = logging.getLogger("shoutout.launch")
 router = APIRouter()
 NAMES = {"moderate": "Отправка на модерацию", "launch": "Запуск показов", "pause": "Пауза", "limit": "Снижение лимита",
          "minus": "Минус-слова", "ceiling": "Предел цены клика", "change": "Корректировка", "guard": "Автоматическая пауза",
-         "fix": "Исправление объявления"}
+         "fix": "Исправление объявления", "moderated": "Итог модерации"}
 ACTIONS = ("moderate", "launch", "pause", "limit", "minus", "ceiling")
 MAX_CEILING = 10_000
 STALE = timedelta(hours=2)  # проверка идёт раз в час
