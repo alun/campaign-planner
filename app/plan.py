@@ -170,7 +170,7 @@ async def create(request: Request, business_id: str, tasks: BackgroundTasks):
         per = f"для {max(days, 7)} дней " if platform == platforms.DIRECT else "на кампанию "
         return error_page(request, f"Такой бюджет {pf.TITLE} не примет",
                           f"Срок — от 7 до 90 дней, бюджет — не меньше {pf.least(max(days, 7))} ₽ {per}"
-                          "(с НДС и запасом) и не больше 1 000 000 ₽.")
+                          "(с запасом) и не больше 1 000 000 ₽.")
     with get_session() as s:
         p = Plan(business_id=b.id, state="running", budget=budget, days=days, platform=platform)
         s.add(p)

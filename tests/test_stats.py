@@ -41,7 +41,7 @@ def test_report_waits_in_queue(monkeypatch):
     sent = _answers(monkeypatch, 201, 202, 200)
     assert asyncio.run(reports.fetch("t", "X", 5, ["Date"], [1, 2]))[0]["cost"] == 5
     assert len({p["ReportName"] for p in sent}) == 1  # иначе каждый раз заказывали бы новый отчёт
-    assert sent[0]["Goals"] == ["1", "2"] and sent[0]["IncludeVAT"] == "YES"
+    assert sent[0]["Goals"] == ["1", "2"] and sent[0]["IncludeVAT"] == ("YES" if direct.VAT > 1 else "NO")
     sent = _answers(monkeypatch, 200)
     assert asyncio.run(reports.spent("t", 5)) == 5
     assert "Goals" not in sent[0] and "Conversions" not in sent[0]["FieldNames"]

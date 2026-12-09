@@ -116,7 +116,7 @@ class FakeVK:
         if path == "/api/v2/user.json":
             return {"id": 1, "account": {"type": "juridical", "balance": self.balance}}
         if path == "/api/v2/statistics/ad_plans/summary.json":
-            return {"items": [{"id": params["id"], "total": {"base": {"spent": "8000"}}}]}
+            return {"items": [{"id": params["id"], "total": {"base": {"spent": "9600"}}}]}
         if path == "/api/v2/statistics/banners/day.json":  # формат проверен вживую 08.12.2026 (без показов)
             self.stat_params = params
             return {"items": [{"id": int(i), "rows": self.days.get(int(i), [])} for i in params["id"].split(",")]}
@@ -175,7 +175,7 @@ def test_vk_plan_saved_paused_and_checked(monkeypatch):
     with TestClient(app) as c:
         url, p, page = _setup(c, monkeypatch, fake)
         assert p.platform == "vk_ads" and "Прогноза для VK Рекламы нет" in page.text and "Сохранить в VK Рекламе" in page.text
-        assert "7300 ₽" in page.text  # 10 000 × 0,9 / 1,22 = 7377 → вниз до 100
+        assert f"{pvk.limit(10000)} ₽" in page.text  # 10 000 × 0,9 (÷ 1,22 с НДС) → вниз до 100
         before = c.get(url).text
         assert "в VK" in before and "формата VK" in before and "Директ" not in before.split('id="images"')[1]
         preview = before.split('id="previews"')[1]
@@ -186,7 +186,7 @@ def test_vk_plan_saved_paused_and_checked(monkeypatch):
         c.post(url + "/name", data={"name": "Весна"})
     (plan,) = fake.plans.values()
     assert plan["name"].startswith("Весна · ")
-    assert plan["status"] == "blocked" and plan["budget_limit"] == "7300" and plan["autobidding_mode"] == "max_goals"
+    assert plan["status"] == "blocked" and plan["budget_limit"] == str(pvk.limit(10000)) and plan["autobidding_mode"] == "max_goals"
     assert plan["date_end"] > plan["date_start"] and "budget_limit_day" not in plan
     groups = list(fake.groups.values())
     assert [g["package_id"] for g in groups] == [3232, 3232]  # 3218 закрыт для новых кампаний
@@ -243,7 +243,7 @@ def test_vk_launch_pause_and_guard(monkeypatch):
         c.post(url + "/campaign/launch", data={"sure": "yes"})
         (plan,) = fake.plans.values()
         assert plan["status"] == "active"
-        # потрачено 8000 без НДС = 9760 с НДС ≥ 95% от 10 000 — автопауза
+        # потрачено 9600 без НДС ≥ 95% от 10 000 (с НДС тем более) — автопауза
         asyncio.run(guard.tick())
         assert plan["status"] == "blocked"
         c.post(url + "/campaign/launch", data={"sure": "yes"})
@@ -361,7 +361,7 @@ def test_vk_stats(monkeypatch):
     assert fake.stat_params["date_from"] == "2026-12-01" and fake.stat_params["date_to"] == "2026-12-05"
     assert asked == {"token": "mtok", "counter": 555, "goals": [7], "source": "vk", "campaign": str(d.campaign_id), "date1": "2026-12-01"}
     assert "Данные VK Рекламы" in page and "<b>180</b>показов" in page and "<b>16</b>кликов" in page and "<b>3</b>обращений" in page
-    assert "195 ₽" in page  # 160 ₽ без НДС × 1,22
+    assert f"{round(160 * pvk.VAT)} ₽" in page  # 160 ₽ без НДС, с BUDGET_WITH_VAT=1 × 1,22
     assert "04.12" not in page  # день без показов не показываем
     assert "Маникюр у дома" in page and "Запрос" not in page and "Внести в Директ" not in page and "пока не предлагает" in page
 
@@ -407,7 +407,9 @@ def test_vk_fix_rejected_ad(monkeypatch):
 
 
 def test_vk_rules():
-    assert pvk.limit(10000) == 7300 and pvk.least(14) == 678 and pvk.limit(678) == 500 and not pvk.fits(677, 14)
+    least = 678 if pvk.VAT > 1 else 556
+    assert pvk.limit(10000) == (7300 if pvk.VAT > 1 else 9000) and pvk.least(14) == least
+    assert pvk.limit(least) == 500 and not pvk.fits(least - 1, 14)
     forty = "Маникюр и педикюр в салоне у дома, запись"[:40]
     assert len(forty) == 40 and not ads.pair_problem({"title": forty, "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])
     assert ads.pair_problem({"title": forty + "ь", "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])

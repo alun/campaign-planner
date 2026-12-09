@@ -14,6 +14,7 @@ from app.db import AdAccount, Business, Plan, User, get_session
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 templates.env.filters["money"] = lambda n: f"{n:,}".replace(",", "\u00a0")
 templates.env.filters["day"] = lambda iso: f"{iso[8:10]}.{iso[5:7]}.{iso[:4]}"
+templates.env.globals |= {"vat_in": settings.budget_with_vat, "vat": " с НДС" if settings.budget_with_vat else " без НДС"}
 templates.env.filters["site"] = lambda url: url.split("://")[-1].removeprefix("www.").rstrip("/")
 
 

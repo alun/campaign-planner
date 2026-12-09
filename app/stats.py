@@ -61,7 +61,7 @@ def current(spec: dict) -> dict:
 
 
 def net(data: dict) -> dict:
-    """Предел цены клика в Директе без НДС, поэтому правила считают расход тоже без НДС."""
+    """Предел цены клика в Директе без НДС, поэтому правила считают расход тоже без НДС (если отчёт с НДС — вычитаем)."""
     cut = lambda rows: [{**r, "cost": r["cost"] / direct.VAT} for r in rows]  # noqa: E731
     return {**data, **{k: cut(data[k]) for k in ("days", "ads", "queries")}}
 

@@ -20,7 +20,7 @@ TITLE = "VK Реклама"
 WHERE = "в VK Рекламе"
 AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
 NotFound = vk.NotFound
-RESERVE, VAT = direct.RESERVE, direct.VAT  # как в Директе: лимит — 90% утверждённого и без НДС (ВК-15)
+RESERVE, VAT = direct.RESERVE, direct.VAT  # как в Директе: лимит — 90% утверждённого, без НДС (ВК-15)
 MIN_LIMIT, STEP = 500, 100  # currencies.json, RUB, 08.12.2026: min_budget_limit и budget_limit_step
 TITLE_MAX, TEXT_MAX = 40, 90
 # «О рекламодателе» в объявлении: продавец при дистанционной продаже товаров (закон о рекламе), иначе модерация отклонит.
@@ -373,7 +373,7 @@ async def marking_read(sudo: str) -> dict:
 
 
 async def spent(sudo: str, cid: int) -> float:
-    """Расход с НДС: в кабинете VK он без налога (справка), сравниваем с утверждённой суммой с НДС."""
+    """Расход в тех же единицах, что утверждённая сумма: в кабинете VK он без НДС, с BUDGET_WITH_VAT=1 добавляем налог."""
     items = (await vk.call("GET", "/api/v2/statistics/ad_plans/summary.json", sudo=sudo, params={"id": cid})).get("items") or []
     base = ((items[0].get("total") or {}).get("base") or {}) if items else {}
     return float(base.get("spent") or 0) * VAT
@@ -397,7 +397,7 @@ def _where(s: dict, groups: list[dict], banners: list[dict]) -> dict[int, tuple[
 
 async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int], metrika: str | None = None) -> dict:
     """Цифры в том же виде, что у Директа (app/reports.py). Показы, клики, расход — статистика VK по дням и объявлениям
-    (расход × НДС); обращения — цели Метрики по визитам с utm_source=vk этой кампании, по объявлениям — через
+    (расход — как утверждённая сумма, с НДС или без); обращения — цели Метрики по визитам с utm_source=vk этой кампании, по объявлениям — через
     utm_content={{banner_id}} (ВК-20, ВК-21). Запросов, как в Директе, у VK нет."""
     from app.platforms.direct import today
     end = min(today().isoformat(), s["end"])

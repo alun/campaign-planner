@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import web
-from app import ads, forecast, keywords, llm, profile, regions, site, topics, websearch, wordstat
+from app import ads, direct, forecast, keywords, llm, profile, regions, site, topics, websearch, wordstat
 from app.config import settings
 from app.db import Business, Plan, User, get_session
 from app.errors import UserError
@@ -652,7 +652,7 @@ def test_refused_sitelinks_are_explained(monkeypatch):
 
 
 def test_demand_warning_suggests_days(monkeypatch):
-    # цифры плана 7: 40 000 ₽ на 7 дней, в Директ уходит 29 508 ₽
+    # цифры плана 7: на 7 дней в Директ уходит 29 508 ₽
     monthly = {"shows": 1803, "clicks": 90, "cost": 95201.06}
     f = forecast.estimate(monthly, 29508, 7)
     assert (f["level"], f["full_days"], f["spend"]) == ("demand", 10, 22214)
@@ -668,7 +668,7 @@ def test_demand_warning_suggests_days(monkeypatch):
             s.add(b)
             s.flush()
             plans = [Plan(business_id=b.id, state="ready", budget=n, days=d, forecast={"monthly": {**monthly, "phrases": phrases}})
-                     for n, d in ((40000, 7), (40000, 14), (1000000, 90))]
+                     for n, d in ((-int(-29508.5 * direct.VAT // direct.RESERVE), 7), (40000, 14), (1000000, 90))]
             s.add_all(plans)
             s.commit()
         _login(c, u.id)

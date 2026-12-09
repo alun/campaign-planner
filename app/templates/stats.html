@@ -16,7 +16,7 @@
     <button class="btn btn-secondary" type="submit">Сохранить цели</button></form>{% endif %}
 </div>
 <div class="card"><h2>Данные {{ "VK Рекламы" if p.platform == "vk_ads" else "Директа" }}</h2>
-  {% if stat.fetched_at and stat.data %}<p class="muted">Обновлено {{ stat.fetched_at.strftime("%d.%m %H:%M") }} UTC. Суммы с НДС. {{ pf.TITLE }} показывает статистику с задержкой, в кабинете цифры могут быть новее.{% if p.platform == "vk_ads" %} Обращения — цели Метрики по переходам из этой кампании VK (метка utm_source=vk).{% endif %}</p>{% endif %}
+  {% if stat.fetched_at and stat.data %}<p class="muted">Обновлено {{ stat.fetched_at.strftime("%d.%m %H:%M") }} UTC. Суммы{{ vat }}. {{ pf.TITLE }} показывает статистику с задержкой, в кабинете цифры могут быть новее.{% if p.platform == "vk_ads" %} Обращения — цели Метрики по переходам из этой кампании VK (метка utm_source=vk).{% endif %}</p>{% endif %}
   {% if stat.state == "ready" %}<form method="post" action="/plan/{{ p.public_id }}/stats/refresh"><button class="btn btn-secondary" type="submit">{{ "Обновить" if stat.data else "Запросить статистику" }}</button></form>{% endif %}
   {% if t %}
   {% if not stat.data.days %}<p>Показов ещё не было.</p>{% else %}

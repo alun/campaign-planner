@@ -13,13 +13,15 @@ from urllib.parse import urlsplit
 import httpx
 
 from app import keywords
+from app.config import settings
 from app.errors import UserError
 
 log = logging.getLogger("shoutout.direct")
 URL = "https://api.direct.yandex.com/json/v501"
 AUTO = "---autotargeting"
 MICRO = 1_000_000
-RESERVE, VAT = 0.9, 1.22  # запас 10%; суммы в API считаем без НДС, чтобы с налогом не выйти за утверждённую
+# Запас 10%. Суммы в кабинете без НДС: если владелец вводит сумму с НДС (BUDGET_WITH_VAT=1), налог вычитаем
+RESERVE, VAT = 0.9, (1.22 if settings.budget_with_vat else 1.0)
 UTM = "utm_source=yandex&utm_medium=cpc&utm_campaign={campaign_id}&utm_content={ad_id}&utm_term={keyword}"
 # Автотаргетинг добавляется в группу сам и по умолчанию со всеми категориями
 AUTOTARGETING = {"Categories": {"Exact": "YES", "Narrow": "YES", "Alternative": "NO", "Accessory": "NO", "Broader": "NO"},
@@ -112,7 +114,7 @@ def variants(g: dict) -> list[dict]:
 
 
 def limit(budget: int) -> int:
-    """Сколько рублей записать в Директ, чтобы вместе с НДС не выйти за утверждённую сумму."""
+    """Сколько рублей записать в Директ, чтобы не выйти за утверждённую сумму."""
     return int(budget * RESERVE / VAT)
 
 

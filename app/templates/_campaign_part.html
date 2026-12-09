@@ -40,7 +40,7 @@
 {% endif %}
 {% if c and c.Status == "ACCEPTED" and c.State != "ON" %}
 <h3>Запуск</h3>
-<p>После запуска деньги в кабинете начнут тратиться, до {{ approved|money }} ₽ с НДС.</p>
+<p>После запуска деньги в кабинете начнут тратиться, до {{ approved|money }} ₽{{ vat }}.</p>
 {% if balance is not none %}{% if balance <= 0 %}<p class="warn">На балансе кабинета VK 0 ₽: запустить нельзя, показов не будет. <a href="https://ads.vk.ru/hq/budget" target="_blank" rel="noopener">Пополнить баланс</a></p>
 {% else %}<p class="muted">Баланс кабинета VK: {{ balance|round|int|money }} ₽ без НДС. Когда он кончится, показы остановятся.</p>{% endif %}{% endif %}
 {% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/launch">

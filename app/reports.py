@@ -1,4 +1,4 @@
-"""Статистика из отчётов Директа (Reports API). Деньги — с НДС, чтобы сравнивать с утверждённой суммой."""
+"""Статистика из отчётов Директа (Reports API). Деньги — с НДС или без, как утверждённая сумма (BUDGET_WITH_VAT)."""
 
 import asyncio
 import logging
@@ -33,7 +33,7 @@ async def fetch(token: str, kind: str, cid: int, fields: list[str], goals: list[
     params = {"SelectionCriteria": {"Filter": [{"Field": "CampaignId", "Operator": "IN", "Values": [str(cid)]}]},
               "FieldNames": [*fields, "Impressions", "Clicks", "Cost", *(["Conversions"] if goals else [])],
               "ReportName": f"shoutout-{cid}-{secrets.token_hex(6)}", "ReportType": kind, "DateRangeType": "ALL_TIME",
-              "Format": "TSV", "IncludeVAT": "YES"}
+              "Format": "TSV", "IncludeVAT": "YES" if direct.VAT > 1 else "NO"}
     if goals:
         params |= {"Goals": [str(g) for g in goals], "AttributionModels": ["AUTO"]}
     headers = {"Authorization": f"Bearer {token}", "Accept-Language": "ru", "processingMode": "auto",
