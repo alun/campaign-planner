@@ -229,6 +229,7 @@ def test_guard(monkeypatch, state, spent, limit, stopped):
         # в общей базе тестов лежат и чужие черновики, их кабинеты здесь не существуют
         for other in s.query(Draft).filter(Draft.id != d.id):
             other.state = "failed"
+        s.add(Event(draft_id=d.id, action="launch", result="показы включены"))  # запущенная кампания: итог модерации не нужен
         s.commit()
     sent = _telegram(monkeypatch)
     assert asyncio.run(guard.tick()) == 0
@@ -254,6 +255,7 @@ def test_guard_failure_is_recorded(monkeypatch):
         d = s.query(Draft).join(Plan, Plan.id == Draft.plan_id).filter(Plan.public_id == url.split("/")[2]).one()
         for other in s.query(Draft).filter(Draft.id != d.id):
             other.state = "failed"
+        s.add(Event(draft_id=d.id, action="launch", result="показы включены"))  # запущенная кампания: итог модерации не нужен
         s.commit()
     with TestClient(app) as c:
         _login(c, uid)
@@ -287,6 +289,7 @@ def test_guard_tells_owner_once_when_it_cannot_check(monkeypatch):
         d = s.query(Draft).join(Plan, Plan.id == Draft.plan_id).filter(Plan.public_id == url.split("/")[2]).one()
         for other in s.query(Draft).filter(Draft.id != d.id):
             other.state = "failed"
+        s.add(Event(draft_id=d.id, action="launch", result="показы включены"))  # запущенная кампания: итог модерации не нужен
         s.commit()
 
     async def revoked(token, cid):
@@ -336,3 +339,20 @@ def test_guard_tells_moderation_result_once(monkeypatch):
         s.add(Event(draft_id=d.id, action="fix", result="снова на модерации"))  # исправили — ждём новый итог
         s.commit()
     assert asyncio.run(guard.tick()) == 0 and len(sent) == 2
+
+
+def test_guard_tells_moderation_without_moderate_event(monkeypatch):
+    """VK сам отправляет на модерацию при сохранении: события moderate нет, итог всё равно сообщаем."""
+    fake, uid, url = _saved(monkeypatch, "guard-automod")
+    camp = fake.db["campaigns"][0]
+    camp["Status"], camp["State"] = "ACCEPTED", "SUSPENDED"
+    for a in fake.db["ads"]:
+        a["Status"] = "ACCEPTED"
+    with get_session() as s:
+        d = s.query(Draft).join(Plan, Plan.id == Draft.plan_id).filter(Plan.public_id == url.split("/")[2]).one()
+        for other in s.query(Draft).filter(Draft.id != d.id):
+            other.state = "failed"
+        s.commit()
+    sent = _telegram(monkeypatch)
+    assert asyncio.run(guard.tick()) == 0 and len(sent) == 1 and "прошла модерацию" in sent[0][1]
+    assert asyncio.run(guard.tick()) == 0 and len(sent) == 1

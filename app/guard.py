@@ -38,11 +38,14 @@ REJECTED = "Отклонено"
 
 
 def _waiting(draft_id: int) -> bool:
-    """Отправили на модерацию и ещё не сообщили итог."""
+    """Итог модерации ещё не сообщали. VK отправляет объявления на модерацию сам при сохранении, без события moderate,
+    поэтому ждём и когда событий нет совсем; черновик Директа до отправки — DRAFT, по нему сообщать нечего.
+    Кампании, запущенные раньше, чем появилось это сообщение, пропускаем."""
     with get_session() as s:
-        last = s.scalar(select(Event.action).where(Event.draft_id == draft_id, Event.action.in_((*SENT, "moderated")))
-                        .order_by(Event.id.desc()).limit(1))
-    return last in SENT
+        actions = list(s.scalars(select(Event.action).where(Event.draft_id == draft_id, Event.action.in_((*SENT, "moderated", "launch")))
+                                 .order_by(Event.id.desc())))
+    last = next((a for a in actions if a != "launch"), None)
+    return last in SENT or (last is None and "launch" not in actions)
 
 
 async def moderated(pf, conn, d: Draft, name: str | None, public_id: str) -> str | None:
@@ -96,6 +99,10 @@ async def tick() -> int:
                 if text := await moderated(pf, pf.conn(acc), d, name, public_id):
                     _event(d.id, "moderated", text.split("\n")[0])
                     await telegram.send(user_id, text)
+            except pf.NotFound:
+                pass  # кампанию удалили в кабинете, об этом пишет автопауза ниже
+            except UserError as e:
+                log.warning("guard %s: итог модерации: %s", d.campaign_id, e)
             except Exception:
                 log.exception("guard %s: итог модерации", d.campaign_id)
         why, error = None, None
