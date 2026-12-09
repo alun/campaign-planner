@@ -306,3 +306,33 @@ def test_interrupted_work_is_released():
     with get_session() as s:
         st = s.query(Stat).filter_by(draft_id=987654).one()
         assert st.state == "ready" and "сверьте" in st.error
+
+
+def test_guard_tells_moderation_result_once(monkeypatch):
+    fake, uid, url = _saved(monkeypatch, "guard-moderated")
+    camp, ads = fake.db["campaigns"][0], fake.db["ads"]
+    camp["Status"], camp["State"] = "MODERATION", "SUSPENDED"
+    for a in ads:
+        a["Status"] = "MODERATION"
+    with get_session() as s:
+        d = s.query(Draft).join(Plan, Plan.id == Draft.plan_id).filter(Plan.public_id == url.split("/")[2]).one()
+        for other in s.query(Draft).filter(Draft.id != d.id):
+            other.state = "failed"
+        s.add(Event(draft_id=d.id, action="moderate", result="объявлений отправлено"))
+        s.commit()
+    sent = _telegram(monkeypatch)
+    assert asyncio.run(guard.tick()) == 0 and sent == []  # модерация идёт — молчим
+    camp["Status"] = "ACCEPTED"
+    for a in ads:
+        a["Status"] = "ACCEPTED"
+    ads[0].update(Status="REJECTED", StatusClarification="Нет подтверждения на сайте")
+    assert asyncio.run(guard.tick()) == 0
+    assert len(sent) == 1 and sent[0][0] == uid
+    text = sent[0][1]
+    assert f"№ {d.campaign_id} прошла модерацию" in text and f"принято объявлений {len(ads) - 1} из {len(ads)}" in text
+    assert "Отклонено 1" in text and "Нет подтверждения на сайте" in text and text.endswith(url)
+    assert asyncio.run(guard.tick()) == 0 and len(sent) == 1  # итог — один раз
+    with get_session() as s:
+        s.add(Event(draft_id=d.id, action="fix", result="снова на модерации"))  # исправили — ждём новый итог
+        s.commit()
+    assert asyncio.run(guard.tick()) == 0 and len(sent) == 2

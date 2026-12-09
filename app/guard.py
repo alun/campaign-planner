@@ -1,4 +1,5 @@
 """Автопауза: не вышел ли расход за утверждённое и не поменяли ли бюджет в кабинете. Может только поставить на паузу.
+Заодно сообщает владельцу в Telegram, что модерация закончилась.
 
 Запускается раз в час отдельно от веб-приложения: python -m app.guard (CronJob в Kubernetes или обычный cron).
 """
@@ -6,11 +7,13 @@
 import asyncio
 import logging
 import sys
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
 from app import platforms, telegram
-from app.db import Business, Check, Draft, Plan, get_session, utcnow
+from app.config import settings
+from app.db import Business, Check, Draft, Event, Plan, get_session, utcnow
 from app.errors import UserError
 from app.launch import _event
 
@@ -30,6 +33,37 @@ async def why_stop(pf, conn, d: Draft, approved: int) -> str | None:
     return "в кабинете изменили: " + ", ".join(sorted(changed)) if changed else None
 
 
+SENT = ("moderate", "fix")  # после этих действий объявления на модерации; итог сообщаем один раз — событием moderated
+REJECTED = "Отклонено"
+
+
+def _waiting(draft_id: int) -> bool:
+    """Отправили на модерацию и ещё не сообщили итог."""
+    with get_session() as s:
+        last = s.scalar(select(Event.action).where(Event.draft_id == draft_id, Event.action.in_((*SENT, "moderated")))
+                        .order_by(Event.id.desc()).limit(1))
+    return last in SENT
+
+
+async def moderated(pf, conn, d: Draft, name: str | None, public_id: str) -> str | None:
+    """Сообщение об итоге модерации или None, пока она идёт."""
+    c = await pf.status(conn, d.campaign_id)
+    if c["Status"] not in ("ACCEPTED", "REJECTED"):
+        return None
+    ads = await pf.ad_statuses(conn, d.campaign_id)
+    bad = [a for a in ads if a["label"] == REJECTED]
+    ok = sum(a["label"] in ("Принято", "Допущено, проверка продолжается") for a in ads)
+    base = urlsplit(settings.yandex_redirect_uri)
+    title = f"Кампания{f' «{name}»' if name else ''} № {d.campaign_id}"
+    if c["Status"] == "ACCEPTED":
+        text = f"{title} прошла модерацию: принято объявлений {ok} из {len(ads)}. Показы начнутся после запуска в сервисе."
+    else:
+        text = f"{title} не прошла модерацию."
+    if bad:
+        text += f"\nОтклонено {len(bad)}:\n" + "\n".join(f"— «{a['title']}»" + (f": {a['why']}" if a.get("why") else "") for a in bad)
+    return text + f"\n{base.scheme}://{base.netloc}/plan/{public_id}/campaign"
+
+
 def _done(draft_id: int, error: str | None) -> None:
     """Отметка о проверке. После ошибки время последней удачной не меняем."""
     with get_session() as s:
@@ -45,18 +79,25 @@ async def tick() -> int:
     """Возвращает число кампаний, которые не удалось проверить или остановить."""
     failed = 0
     with get_session() as s:
-        found = s.execute(select(Draft, Plan.budget, Plan.platform, Business.user_id).join(Plan, Plan.id == Draft.plan_id)
+        found = s.execute(select(Draft, Plan.budget, Plan.platform, Business.user_id, Plan.name, Plan.public_id).join(Plan, Plan.id == Draft.plan_id)
                           .join(Business, Business.id == Plan.business_id)
                           .where(Draft.state == "saved", Draft.campaign_id.is_not(None))).all()
         broken_before = {c.draft_id for c in s.scalars(select(Check).where(Check.error.is_not(None)))}
     rows = []
-    for d, budget, platform, user_id in found:  # только в подключённом сейчас кабинете: в чужой доступа нет
+    for d, budget, platform, user_id, name, public_id in found:  # только в подключённом сейчас кабинете: в чужой доступа нет
         pf = platforms.get(platform)
         acc = pf.account(user_id)
         if acc and acc.external_id == d.account_id:
-            rows.append((d, budget, pf, acc, user_id))
+            rows.append((d, budget, pf, acc, user_id, name, public_id))
     lost: dict[int, list[str]] = {}  # владелец → кампании, которые автопауза только что перестала проверять
-    for d, budget, pf, acc, user_id in rows:
+    for d, budget, pf, acc, user_id, name, public_id in rows:
+        if _waiting(d.id):
+            try:  # сбой здесь не мешает автопаузе: спросим ещё раз через час
+                if text := await moderated(pf, pf.conn(acc), d, name, public_id):
+                    _event(d.id, "moderated", text.split("\n")[0])
+                    await telegram.send(user_id, text)
+            except Exception:
+                log.exception("guard %s: итог модерации", d.campaign_id)
         why, error = None, None
         try:
             conn = pf.conn(acc)
