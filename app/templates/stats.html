@@ -4,8 +4,8 @@
 {{ style() }}
 {% set tab = "stats" %}{% include "_campaign_head.html" %}
 {% if stat.error %}<div class="card"><p class="warn">{{ stat.error }}</p></div>{% endif %}
-{% if stat.state != "ready" %}<div class="card"><p>{{ ("Запрашиваем статистику " ~ pf.WHERE ~ ", это может занять несколько минут.") if stat.state == "running" else "Вносим правку в кабинет." }} Страница обновится сама.</p></div>
-<script>poll(5000)</script>{% endif %}
+{% if stat.state not in ("ready", "running") %}<div class="card"><p class="loading">Вносим правку в кабинет. Страница обновится сама.</p></div>{% endif %}
+{% if stat.state != "ready" %}<script>poll(5000)</script>{% endif %}
 <div class="card"><h2>Цели Метрики</h2>
   {% if problem %}<p class="warn">{{ problem }}</p>
   {% elif not d.spec.counter %}<p class="warn">У кампании нет счётчика Метрики, поэтому обращения посчитать нельзя.{% if p.platform == "vk_ads" %} Счётчик подбирается по адресу сайта при сохранении плана, если подключён кабинет Директа (через него сервис читает Метрику).{% endif %}</p>
@@ -17,6 +17,7 @@
 </div>
 <div class="card"><h2>Данные {{ "VK Рекламы" if p.platform == "vk_ads" else "Директа" }}</h2>
   {% if stat.fetched_at and stat.data %}<p class="muted">Обновлено {{ stat.fetched_at.strftime("%d.%m %H:%M") }} UTC. Суммы{{ vat }}. {{ pf.TITLE }} показывает статистику с задержкой, в кабинете цифры могут быть новее.{% if p.platform == "vk_ads" %} Обращения — цели Метрики по переходам из этой кампании VK (метка utm_source=vk).{% endif %}</p>{% endif %}
+  {% if stat.state == "running" %}<p class="loading">Ждём отчёт {{ "VK Рекламы" if p.platform == "vk_ads" else "Директа" }}, обычно это несколько минут. Страница обновится сама.</p>{% endif %}
   {% if stat.state == "ready" %}<form method="post" action="/plan/{{ p.public_id }}/stats/refresh"><button class="btn btn-secondary" type="submit">{{ "Обновить" if stat.data else "Запросить статистику" }}</button></form>{% endif %}
   {% if t %}
   {% if not stat.data.days %}<p>Показов ещё не было.</p>{% else %}

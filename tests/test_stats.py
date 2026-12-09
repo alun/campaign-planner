@@ -106,6 +106,14 @@ def test_real_stats_and_corrections(monkeypatch):
         assert stat().goals == [1]  # чужая цель не принимается
         assert "за обращение" in page and "вакансии" in page and "Внести в Директ" in page
         assert next(q for q in stat().data["queries"])["clicks"] == 8
+        with get_session() as s:
+            s.query(Stat).filter_by(draft_id=draft_id).update({"state": "running"})
+            s.commit()
+        page = c.get(page_url).text
+        assert 'class="loading">Ждём отчёт Директа' in page and "1220 ₽" in page  # старые цифры видны, пока ждём новые
+        with get_session() as s:
+            s.query(Stat).filter_by(draft_id=draft_id).update({"state": "ready"})
+            s.commit()
         # минус-слово
         before = camp["NegativeKeywords"]
         post = lambda action, **kw: c.post(f"{page_url}/{action}", data={"version": stat().version, **kw})  # noqa: E731
