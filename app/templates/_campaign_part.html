@@ -39,7 +39,7 @@
   <button class="btn btn-ya-plain" type="submit">Отправить на модерацию</button></form>
 {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
 {% endif %}
-{% if c and c.Status == "ACCEPTED" and c.State != "ON" %}
+{% if c and c.Status == "ACCEPTED" and c.State == "SUSPENDED" %}
 <h3>Запуск</h3>
 <p>После запуска деньги в кабинете начнут тратиться, до {{ approved|money }} ₽{{ vat }}.</p>
 {% if balance is not none %}{% if balance <= 0 %}<p class="warn">На балансе кабинета VK 0 ₽: запустить нельзя, показов не будет. <a href="https://ads.vk.ru/hq/budget" target="_blank" rel="noopener">Пополнить баланс</a></p>

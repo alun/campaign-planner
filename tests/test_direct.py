@@ -420,8 +420,13 @@ def test_moderation_launch_pause(monkeypatch):
         strategy["CustomPeriodBudget"] = {**right, "SpendLimit": right["SpendLimit"] * 2}
         assert c.post(f"{url}/launch", data={"sure": "yes"}).status_code == 400 and camp["State"] == "SUSPENDED"
         strategy["CustomPeriodBudget"] = right
+        assert "/campaign/launch" in _page(c, url)
         c.post(f"{url}/launch", data={"sure": "yes"})
         assert camp["State"] == "ON" and "не подтверждали" not in _page(c, url)
+        camp["State"] = "OFF"  # сразу после запуска до даты начала Директ отдаёт OFF: кнопки запуска быть не должно
+        page = _page(c, url)
+        assert "/campaign/launch" not in page and "/campaign/pause" in page
+        camp["State"] = "ON"
         c.post(f"{url}/pause")
         assert camp["State"] == "SUSPENDED"
         camp["State"] = "ON"  # включили в кабинете
