@@ -107,6 +107,10 @@
     .side .foot { margin:0; } .side .foot .btn { min-height:44px; }
     main { padding:20px 14px 60px; }
   }
+  .confirm { border:0; border-radius:16px; padding:24px; width:min(440px, 92vw); background:var(--card); color:var(--fg); box-shadow:0 20px 40px rgba(0,0,0,.2); }
+  .confirm::backdrop { background:rgba(0,0,0,.45); }
+  .confirm h3 { margin:0 0 8px; } .confirm p { margin:0 0 20px; }
+  .confirm .actions { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
 </style>
 <script>
   // Пока работает фон, тихо забираем страницу и меняем только то, что изменилось: без перезагрузки, мигания и скачков прокрутки.
@@ -220,5 +224,31 @@
 <header class="plainhead"><a class="brand" href="/">{{ logo() }}Shoutout</a></header>
 <main>{{ self.content() }}</main>
 {% endif %}
+<dialog id="confirm" class="confirm" aria-labelledby="confirm-title">
+  <form method="dialog"><h3 id="confirm-title"></h3><p id="confirm-text"></p>
+  <div class="actions"><button class="btn btn-secondary" value="no" autofocus>Отмена</button><button class="btn btn-ya-plain" value="yes" id="confirm-ok"></button></div></form>
+</dialog>
+<script>
+  // Форма с data-confirm отправляется только после «Да» в окне. Без JS форма уйдёт сразу: подтверждение там — на сервере
+  (() => {
+    const box = document.getElementById("confirm");
+    document.addEventListener("submit", e => {
+      const form = e.target;
+      if (!form.dataset.confirm || form.dataset.confirmed) return;
+      e.preventDefault();
+      const submitter = e.submitter;
+      box.querySelector("#confirm-title").textContent = form.dataset.confirm;
+      box.querySelector("#confirm-text").textContent = form.dataset.confirmText || "";
+      box.querySelector("#confirm-ok").textContent = form.dataset.confirmOk || "Да";
+      box.returnValue = "";
+      box.onclose = () => {
+        if (box.returnValue !== "yes") return;
+        form.dataset.confirmed = "1";
+        form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+      };
+      box.showModal();
+    }, true);
+  })();
+</script>
 </body>
 </html>

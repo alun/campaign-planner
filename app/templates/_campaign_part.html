@@ -33,8 +33,9 @@
 <h3>Модерация</h3>
 {% if unmarked %}<p class="warn">Не заполнены данные рекламодателя для маркировки. <a href="/account">Заполнить в настройках</a></p>{% endif %}
 <p>Директ проверит объявления. Сразу после отправки сервис поставит кампанию на паузу: <b>показы начнутся только после отдельного запуска</b>.</p>
-{% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/moderate">
-  <label class="check"><input type="checkbox" name="sure" value="yes"> Отправить объявления на модерацию</label>
+{% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/moderate" data-confirm="Отправить объявления на модерацию?"
+  data-confirm-text="Директ проверит объявления. Сразу после отправки кампания встанет на паузу: показы начнутся только после отдельного запуска." data-confirm-ok="Отправить">
+  <input type="hidden" name="sure" value="yes">
   <button class="btn btn-ya-plain" type="submit">Отправить на модерацию</button></form>
 {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
 {% endif %}
@@ -43,8 +44,9 @@
 <p>После запуска деньги в кабинете начнут тратиться, до {{ approved|money }} ₽{{ vat }}.</p>
 {% if balance is not none %}{% if balance <= 0 %}<p class="warn">На балансе кабинета VK 0 ₽: запустить нельзя, показов не будет. <a href="https://ads.vk.ru/hq/budget" target="_blank" rel="noopener">Пополнить баланс</a></p>
 {% else %}<p class="muted">Баланс кабинета VK: {{ balance|round|int|money }} ₽ без НДС. Когда он кончится, показы остановятся.</p>{% endif %}{% endif %}
-{% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/launch">
-  <label class="check"><input type="checkbox" name="sure" value="yes"> Запустить показы и тратить бюджет</label>
+{% if enabled and not wrong %}<form method="post" action="/plan/{{ p.public_id }}/campaign/launch" data-confirm="Запустить показы?"
+  data-confirm-text="Деньги в кабинете начнут тратиться, до {{ approved|money }} ₽{{ vat }}. Остановить можно кнопкой «Пауза»." data-confirm-ok="Запустить">
+  <input type="hidden" name="sure" value="yes">
   <button class="btn btn-ya-plain" type="submit">Запустить</button></form>
 {% elif not enabled %}<p class="muted">Модерация и запуск на этом сервере выключены.</p>{% endif %}
 {% endif %}
