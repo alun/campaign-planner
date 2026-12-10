@@ -142,6 +142,9 @@ async def responses(request: Request):
     except ValueError:
         return _error(400, "Неверный запрос.")
     body["model"] = model()
+    # веб-поиск OpenAI: Codex со своим провайдером его модели не передаёт (не знает, что модель умеет искать),
+    # свои инструменты Codex шлёт во входе (additional_tools), поле tools свободно
+    body["tools"] = [t for t in body.get("tools") or [] if t.get("type") != "web_search"] + [{"type": "web_search"}]
     headers = {"Authorization": f"Bearer {settings.openai_api_key}", "Content-Type": "application/json"}
     url = f"{settings.llm_base_url}/responses"
     client = httpx.AsyncClient(timeout=httpx.Timeout(600, connect=20))
@@ -354,7 +357,8 @@ def _touch(user_id: int) -> None:
 
 TOOLS = {"accounts": "Смотрю подключённые кабинеты", "campaigns": "Смотрю кампании", "direct_report": "Собираю отчёт Директа",
          "vk_report": "Собираю статистику VK", "spend": "Считаю расход", "metrika_goals": "Смотрю цели Метрики",
-         "metrika_report": "Собираю отчёт Метрики", "show_chart": "Рисую график", "propose_change": "Готовлю предложение правки"}
+         "metrika_report": "Собираю отчёт Метрики", "show_chart": "Рисую график", "propose_change": "Готовлю предложение правки",
+         "web_search": "Ищу в интернете"}
 COMPACTED = "ИИ-ассистент сократил старую часть разговора, чтобы уместить её в память модели."
 
 
@@ -522,6 +526,9 @@ def event(e: dict) -> dict | None:
             except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 pass
         return out
+    if e.get("type") in ("item.started", "item.completed") and item.get("type") == "web_search":
+        return {"type": "tool", "tool": "web_search", "status": "started" if e["type"] == "item.started" else "done",
+                "text": TOOLS["web_search"]}
     if e.get("type") == "item.completed" and item.get("type") == "agent_message":
         return {"type": "message", "text": item.get("text") or ""}
     if e.get("type") == "turn.completed":

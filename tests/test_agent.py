@@ -63,7 +63,8 @@ def test_llm_proxy(on, monkeypatch):
         assert post(own, stream=True).status_code == 401  # ключ владельца даёт только MCP, не модель
         r = post(pod, stream=True, input="x")
         assert r.status_code == 200 and b"response.completed" in r.content
-        assert sent[-1] == ("http://llm/v1/responses", "Bearer sk-real", {"model": "agent-model", "stream": True, "input": "x"})
+        assert sent[-1] == ("http://llm/v1/responses", "Bearer sk-real", {"model": "agent-model", "stream": True, "input": "x",
+                                                                        "tools": [{"type": "web_search"}]})
         assert agent.used(uid) == 140  # 100 новых + 20 выхода + 200 из кэша с весом 0,1
         _upstream(monkeypatch, b'{"usage": {"input_tokens": 1000, "input_tokens_details": {"cached_tokens": 100}, '
                                b'"output_tokens": 5}}', "application/json")
@@ -169,6 +170,8 @@ def test_codex_events():
         "type": "message", "text": "Привет"}
     assert agent.event({"type": "turn.failed", "error": {"message": "лимит"}}) == {"type": "error", "message": "лимит"}
     assert agent.event({"type": "turn.started"}) is None
+    search = {"type": "item.completed", "item": {"type": "web_search", "query": "site:ozhima.ru"}}
+    assert agent.event(search) == {"type": "tool", "tool": "web_search", "status": "done", "text": "Ищу в интернете"}
 
 
 def test_markdown_lists_after_text():
