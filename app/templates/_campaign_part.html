@@ -20,7 +20,7 @@
 {% elif part == "ads" %}
 {% if problem %}<p class="warn">{{ problem }}</p>
 {% else %}<table><tr><th>Объявление</th><th>Статус</th><th>Пояснение {{ "VK" if p.platform == "vk_ads" else "Директа" }}</th></tr>
-{% for a in ads %}<tr><td>{{ a.title }}</td><td>{{ a.label }}</td><td>{{ a.why or "" }}{% if a.rejected %}
+{% for a in ads %}<tr><td>{{ a.title }}</td><td>{{ a.label }}{% if a.erid %}<br><span class="muted">ERID {{ a.erid }}</span>{% endif %}</td><td>{{ a.why or "" }}{% if a.rejected %}
   <form method="post" action="/plan/{{ p.public_id }}/fix"><input type="hidden" name="banner" value="{{ a.id }}">
   <button class="btn btn-link" type="submit">Предложить исправление</button></form>{% endif %}</td></tr>{% endfor %}</table>{% endif %}
 

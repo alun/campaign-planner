@@ -234,7 +234,8 @@ def test_vk_launch_pause_and_guard(monkeypatch):
         r = c.post(url + "/campaign/launch", data={"sure": "yes"})
         assert "статус кампании: На модерации" in r.text  # до одобрения не запускаем
         for b in fake.banners.values():
-            b["moderation_status"] = "allowed"
+            b.update(moderation_status="allowed", ord_marker=f"2Vtz{b['id']}")  # ERID — после одобрения
+        assert "ERID 2Vtz" in c.get(url + "/campaign/part/ads").text
         fake.balance = "0"  # без денег — не запускаем: показов не будет
         assert "Пополнить баланс" in c.get(url + "/campaign/part/actions").text
         assert "0 ₽" in c.post(url + "/campaign/launch", data={"sure": "yes"}).text and next(iter(fake.plans.values()))["status"] == "blocked"

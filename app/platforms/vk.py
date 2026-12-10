@@ -259,7 +259,7 @@ async def _groups(sudo: str, cid: int) -> list[dict]:
 async def _banner_rows(sudo: str, cid: int) -> list[dict]:
     return (await vk.call("GET", "/api/v2/banners.json", sudo=sudo, params={
         "_ad_group__ad_plan_id": cid, "_status__ne": "deleted", "limit": 200,
-        "fields": "id,ad_group_id,status,moderation_status,moderation_reasons,textblocks"})).get("items") or []
+        "fields": "id,ad_group_id,status,moderation_status,moderation_reasons,textblocks,ord_marker"})).get("items") or []
 
 
 async def save(sudo: str, s: dict, on_campaign, images: dict | None = None, on_images=None) -> list[str]:
@@ -358,7 +358,8 @@ def label(c: dict) -> str:
 
 
 async def ad_statuses(sudo: str, cid: int) -> list[dict]:
-    return [{"id": b["id"], "rejected": b.get("moderation_status") == "banned",
+    """erid — маркер ОРД (ERID): VK присваивает его объявлению после одобрения (ord_marker, проверено 10.12.2026)."""
+    return [{"id": b["id"], "rejected": b.get("moderation_status") == "banned", "erid": b.get("ord_marker") or "",
              "title": ((b.get("textblocks") or {}).get("title_40_vkads") or {}).get("text") or f"№ {b['id']}",
              "label": MODERATION.get(b.get("moderation_status"), b.get("moderation_status") or "—"),
              "why": "; ".join(str(r.get("text") or r.get("name") or r) if isinstance(r, dict) else str(r)
