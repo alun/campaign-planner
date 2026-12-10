@@ -53,6 +53,32 @@ def used(user_id: int) -> int:
     return row.tokens if row else 0
 
 
+LIMIT_OVER = "Дневной лимит агента исчерпан. Он обновится в 00:00 по Москве."
+
+
+def budget(user_id: int) -> dict:
+    """Остаток дневного лимита для батарейки: процент и примерное число вопросов по среднему расходу реплики."""
+    limit = settings.agent_user_budget
+    spent = used(user_id)
+    left = max(limit - spent, 0)
+    today = datetime.now(MSK).replace(hour=0, minute=0, second=0, microsecond=0)
+    week = (today - timedelta(days=6)).date().isoformat()
+    with get_session() as s:
+        def turns(since: datetime) -> int:
+            return s.scalar(select(func.count()).select_from(AgentMessage)
+                            .join(AgentConversation, AgentMessage.conversation_id == AgentConversation.id)
+                            .where(AgentConversation.user_id == user_id, AgentMessage.role == "user",
+                                   AgentMessage.created_at >= since.astimezone(timezone.utc))) or 0
+        n, tokens = turns(today), spent
+        if not n:  # сегодня ещё не спрашивали — средний расход за неделю
+            n = turns(today - timedelta(days=6))
+            tokens = s.scalar(select(func.coalesce(func.sum(AgentUsage.tokens), 0))
+                              .where(AgentUsage.user_id == user_id, AgentUsage.day >= week)) or 0
+    per_turn = tokens / n if n and tokens else None
+    return {"used": spent, "limit": limit, "left": left, "percent": round(100 * left / limit) if limit else 0,
+            "turns": int(left // per_turn) if per_turn else None}
+
+
 def _spend(user_id: int, tokens: int) -> None:
     ins = pg_insert if engine.dialect.name == "postgresql" else sqlite_insert
     stmt = ins(AgentUsage).values(user_id=user_id, day=_today(), tokens=tokens, requests=1)
@@ -557,7 +583,8 @@ def page(request: Request, c: str | None = None):
     conv = conversation(user.id, c)
     feed = messages(conv.id) if conv else []
     shown = mcp.charts(user.id, [m.data["id"] for m in feed if m.role == "chart" and m.data])
-    return render(request, "agent.html", user=user, conv=conv, convs=conversations(user.id), feed=feed, md=md, charts=shown)
+    return render(request, "agent.html", user=user, conv=conv, convs=conversations(user.id), feed=feed, md=md, charts=shown,
+                  budget=budget(user.id), limit_over=LIMIT_OVER)
 
 
 @router.post("/agent/turn")
@@ -573,6 +600,9 @@ async def turn_endpoint(request: Request):
     message = str(body.get("message") or "").strip()[:4000]
     if not message:
         return _error(400, "Пустое сообщение.")
+    if used(user.id) >= settings.agent_user_budget:  # под не будим: прокси всё равно откажет
+        lines = [{"type": "error", "message": LIMIT_OVER}, {"type": "budget", **budget(user.id)}]
+        return StreamingResponse(iter([json.dumps(x, ensure_ascii=False) + "\n" for x in lines]), media_type="application/x-ndjson")
     conv = conversation(user.id, body.get("conversation"))
     if conv is None:
         with get_session() as s:
@@ -592,6 +622,7 @@ async def turn_endpoint(request: Request):
             log.exception("agent turn user=%s failed", user.id)
             _add(conv.id, "error", "Агент не ответил. Попробуйте ещё раз.")
             yield json.dumps({"type": "error", "message": "Агент не ответил. Попробуйте ещё раз."}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "budget", **budget(user.id)}, ensure_ascii=False) + "\n"
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 

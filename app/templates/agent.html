@@ -2,6 +2,12 @@
 {% block content %}
 <div class="agent-head">
   <h1>Агент <span class="tag tag-plain">эксперимент</span></h1>
+  {% set level = "low" if budget.percent < 20 else "mid" if budget.percent <= 50 else "ok" %}
+  <div class="battery {{ level }}" id="battery" tabindex="0" role="img" data-limit-over="{{ limit_over }}"
+       aria-label="{{ budget.percent }}%">
+    <span class="cell"><i style="width:{{ budget.percent }}%"></i></span><b>{{ budget.percent }}%</b>
+    <span class="tip"></span>
+  </div>
   <div class="agent-actions">
     {% if convs %}
     <details class="convs">
@@ -39,6 +45,7 @@
     {% endfor %}
   </div>
   <form class="composer" id="composer">
+    <p class="note warn over" id="over"{% if budget.left > 0 %} hidden{% endif %}>{{ limit_over }}</p>
     <textarea id="message" rows="2" maxlength="4000" placeholder="Спросите агента…" required></textarea>
     <button class="btn btn-ya-plain" type="submit" id="send">Отправить</button>
   </form>
@@ -53,6 +60,15 @@
   .agent-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
   .agent-head h1 { margin:0; font-size:26px; } .agent-head .tag { font-size:12px; vertical-align:middle; }
   .agent-actions { display:flex; gap:10px; align-items:center; }
+  .battery { position:relative; display:inline-flex; align-items:center; gap:6px; margin-right:auto; margin-left:4px; font-size:14px; outline-offset:4px; }
+  .battery .cell { position:relative; width:30px; height:15px; border:2px solid currentColor; border-radius:4px; padding:1px; color:var(--muted); }
+  .battery .cell::after { content:""; position:absolute; right:-5px; top:3px; width:3px; height:5px; border-radius:0 2px 2px 0; background:currentColor; }
+  .battery i { display:block; height:100%; border-radius:2px; background:var(--ok); }
+  .battery.mid i { background:#d28e05; } .battery.low i { background:#d92d20; } .battery.low b { color:#d92d20; }
+  .battery .tip { display:none; position:absolute; top:calc(100% + 8px); left:0; z-index:6; width:max-content; max-width:280px; padding:8px 10px;
+    background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.08); font-size:13px; font-weight:400; color:var(--fg); }
+  .battery:hover .tip, .battery:focus .tip { display:block; }
+  .composer { flex-wrap:wrap; } .composer .over { flex-basis:100%; margin:0; } .composer textarea { flex:1; width:auto; }
   .convs { position:relative; } .convs summary { cursor:pointer; padding:10px 14px; border-radius:10px; background:var(--line); font-weight:600; list-style:none; }
   .convs-list { position:absolute; right:0; top:calc(100% + 6px); z-index:5; width:min(360px, 90vw); max-height:60vh; overflow-y:auto; padding:6px;
     background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.08); }
@@ -82,6 +98,26 @@
   const feed = document.getElementById("feed"), form = document.getElementById("composer"), box = document.getElementById("message"),
         send = document.getElementById("send");
   let conversation = {{ (conv.public_id if conv else "")|tojson }}, status = null;
+  const battery = document.getElementById("battery"), over = document.getElementById("over");
+  const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many;
+  function showBudget(b) {
+    const pct = Math.max(0, Math.min(100, b.percent));
+    battery.className = "battery " + (pct < 20 ? "low" : pct <= 50 ? "mid" : "ok");
+    battery.querySelector("i").style.width = pct + "%";
+    battery.querySelector("b").textContent = pct + "%";
+    const turns = b.turns === null || b.turns === undefined || b.left <= 0 ? "" :
+      ` — примерно ${b.turns} ${plural(b.turns, "вопрос", "вопроса", "вопросов")}`;
+    const text = b.left <= 0 ? battery.dataset.limitOver : `Осталось ${pct}% дневного лимита агента${turns}. Обновится в 00:00 по Москве.`;
+    battery.querySelector(".tip").textContent = text;
+    battery.setAttribute("aria-label", text);
+    const out = b.left <= 0;
+    over.hidden = !out;
+    box.disabled = send.disabled = out;
+    document.querySelectorAll(".hint").forEach(h => h.disabled = out);
+  }
+  let exhausted = false;
+  showBudget({{ budget|tojson }});
+  exhausted = {{ "true" if budget.left <= 0 else "false" }};
 
   const add = (cls, html, text) => {
     document.getElementById("empty")?.remove();
@@ -134,14 +170,15 @@
           } else if (e.type === "message") { clearStatus(); add("msg agent", e.html); setStatus("Агент думает…"); }
           else if (e.type === "note") add("note", undefined, e.text);
           else if (e.type === "error") { clearStatus(); add("note warn", undefined, e.message); }
+          else if (e.type === "budget") { exhausted = e.left <= 0; showBudget(e); }
         }
       }
     } catch {
       add("note warn", undefined, "Связь с агентом прервалась. Обновите страницу: ответ, если он был, сохранится в разговоре.");
     } finally {
       clearStatus();
-      box.disabled = send.disabled = false;
-      box.focus();
+      box.disabled = send.disabled = exhausted;
+      if (!exhausted) box.focus();
     }
   }
 

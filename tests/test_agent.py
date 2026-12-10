@@ -251,13 +251,13 @@ def test_chat_history_and_restore(on, monkeypatch):
         _login(c, uid)
         ev = _chat(c, "Как дела?")
         conv_id = ev[0]["id"]
-        assert [e["type"] for e in ev] == ["conversation", "tool", "tool", "message", "done"] and ev[2]["chart"]["id"] == "ch1"
+        assert [e["type"] for e in ev] == ["conversation", "tool", "tool", "message", "done", "budget"] and ev[2]["chart"]["id"] == "ch1"
         conv = agent.conversation(uid, conv_id)
         assert conv.thread_id == "00000001-aaaa" and conv.title == "Как дела?" and conv.session_size == len(pod.files[conv.thread_id])
         assert [m.role for m in agent.messages(conv.id)] == ["user", "tool", "chart", "agent"]
 
         ev = _chat(c, "сожми разговор", conv_id)  # Codex сжал разговор: изложение сохраняется, в ленте — служебная строка
-        assert ev[-1] == {"type": "note", "text": agent.COMPACTED}
+        assert ev[-2] == {"type": "note", "text": agent.COMPACTED} and ev[-1]["type"] == "budget"
         conv = agent.conversation(uid, conv_id)
         assert conv.summary == "## Контекст\nпекарня" and pod.turns[-1]["thread_id"] == "00000001-aaaa"
         with get_session() as s:
@@ -324,3 +324,31 @@ def test_old_conversations_are_forgotten(on):
             s.commit()
         assert agent.forget_old() >= 1
         assert [x.title for x in agent.conversations(uid)] == ["new"]
+
+
+def test_budget_battery(on, monkeypatch):
+    with TestClient(app) as c:
+        uid = _user("battery")
+        _login(c, uid)
+        assert agent.budget(uid) == {"used": 0, "limit": 1000, "left": 1000, "percent": 100, "turns": None}
+        page = c.get("/agent").text
+        assert 'id="battery"' in page and "100%" in page and 'id="over" hidden' in page
+        agent._spend(uid, 300)
+        with get_session() as s:
+            conv = AgentConversation(user_id=uid, title="t")
+            s.add(conv)
+            s.commit()
+            s.add_all([AgentMessage(conversation_id=conv.id, role="user", text="a"),
+                       AgentMessage(conversation_id=conv.id, role="user", text="b")])
+            s.commit()
+        assert agent.budget(uid) == {"used": 300, "limit": 1000, "left": 700, "percent": 70, "turns": 4}  # по 150 на вопрос
+        agent._spend(uid, 800)  # реплика вышла за лимит: остаток 0, не минус
+        b = agent.budget(uid)
+        assert (b["left"], b["percent"]) == (0, 0)
+        page = c.get("/agent").text
+        assert 'id="over" hidden' not in page and agent.LIMIT_OVER in page
+        called = []
+        monkeypatch.setattr(agent, "turn", lambda *a: called.append(a))
+        lines = [json.loads(x) for x in c.post("/agent/turn", json={"message": "ещё"}).text.splitlines()]
+        assert lines[0] == {"type": "error", "message": agent.LIMIT_OVER} and lines[1]["type"] == "budget"
+        assert not called and agent.conversations(uid)[0].title == "t"  # под не будим, разговор не создаём
