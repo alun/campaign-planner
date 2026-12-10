@@ -200,7 +200,7 @@
   {% else %}
     <span class="off">{{ icon("business") }}Бизнес</span><span class="off">{{ icon("keywords") }}Поисковые запросы</span><span class="off">{{ icon("campaigns") }}Кампании</span>
   {% endif %}
-  {% if nav.agent %}{{ link("agent", "/agent", "Агент", "эксперимент") }}{% endif %}
+  {% if nav.agent %}{{ link("agent", "/agent", "ИИ-ассистент", "эксперимент") }}{% endif %}
   </nav>
   <div class="foot">
     <div class="who"><b>{{ user.name or user.login }}</b>{% if user.name and user.name != user.login %}<small class="muted">{{ user.login }}</small>{% endif %}</div>

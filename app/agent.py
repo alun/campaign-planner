@@ -1,4 +1,4 @@
-"""Агент (specs/agent.md, Т-2): прокси модели для Codex в поде и поды агентов пользователей.
+"""ИИ-ассистент (specs/agent.md, Т-2): прокси модели для Codex в поде и поды агентов пользователей.
 
 Прокси: под ходит в модель через /agent/llm/v1 с ключом пода; приложение подставляет свой ключ модели (OPENAI_API_KEY),
 пускает только AGENT_MODEL и считает токены пользователя за сутки. Ключ модели в под не попадает.
@@ -53,7 +53,7 @@ def used(user_id: int) -> int:
     return row.tokens if row else 0
 
 
-LIMIT_OVER = "Дневной лимит агента исчерпан. Он обновится в 00:00 по Москве."
+LIMIT_OVER = "Дневной лимит ИИ-ассистента исчерпан. Он обновится в 00:00 по Москве."
 
 
 def budget(user_id: int) -> dict:
@@ -117,7 +117,7 @@ async def responses(request: Request):
     if not settings.openai_api_key:
         return _error(503, "Языковая модель не настроена.")
     if used(user.id) >= settings.agent_user_budget:
-        return _error(429, "Дневной лимит агента исчерпан. Попробуйте завтра.")
+        return _error(429, "Дневной лимит ИИ-ассистента исчерпан. Попробуйте завтра.")
     try:
         body = await request.json()
     except ValueError:
@@ -166,7 +166,7 @@ SA = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 LABEL = "app=shoutout-agent"
 READY_SECONDS = 120
 POD_PORT = 8080
-BUSY = "Агент ещё отвечает на прошлый вопрос. Дождитесь ответа."
+BUSY = "ИИ-ассистент ещё отвечает на прошлый вопрос. Дождитесь ответа."
 
 
 def pods_on() -> bool:
@@ -229,7 +229,7 @@ def _ready(pod: dict) -> str | None:
 async def _create(user_id: int) -> None:
     listed = (await kube("GET", f"{_ns()}/pods?labelSelector={LABEL}")).json().get("items") or []
     if len(listed) >= settings.agent_max_pods:
-        raise UserError("Агент сейчас занят с другими пользователями. Попробуйте через несколько минут.")
+        raise UserError("ИИ-ассистент сейчас занят с другими пользователями. Попробуйте через несколько минут.")
     key = mcp.issue_key(user_id, "pod", days=1)
     name = pod_name(user_id)
     await kube("DELETE", f"{_ns()}/secrets/{name}")
@@ -264,7 +264,7 @@ async def _ensure(user_id: int) -> str:
         r = await kube("GET", f"{_ns()}/pods/{name}")
         if r.status_code == 404:
             if created:
-                raise UserError("Агент не запустился. Попробуйте ещё раз.")
+                raise UserError("ИИ-ассистент не запустился. Попробуйте ещё раз.")
             await _create(user_id)
             created = True
         elif r.status_code == 200:
@@ -274,12 +274,12 @@ async def _ensure(user_id: int) -> str:
             if (pod.get("status") or {}).get("phase") in ("Failed", "Succeeded"):
                 await stop(user_id)
                 if created:
-                    raise UserError("Агент не запустился. Попробуйте ещё раз.")
+                    raise UserError("ИИ-ассистент не запустился. Попробуйте ещё раз.")
                 continue
         else:
             raise RuntimeError(f"pod get {r.status_code}")
         await asyncio.sleep(2)
-    raise UserError("Агент запускается слишком долго. Попробуйте ещё раз через минуту.")
+    raise UserError("ИИ-ассистент запускается слишком долго. Попробуйте ещё раз через минуту.")
 
 
 async def stop(user_id: int) -> None:
@@ -337,7 +337,7 @@ def _touch(user_id: int) -> None:
 TOOLS = {"accounts": "Смотрю подключённые кабинеты", "campaigns": "Смотрю кампании", "direct_report": "Собираю отчёт Директа",
          "vk_report": "Собираю статистику VK", "spend": "Считаю расход", "metrika_goals": "Смотрю цели Метрики",
          "metrika_report": "Собираю отчёт Метрики", "show_chart": "Рисую график"}
-COMPACTED = "Агент сократил старую часть разговора, чтобы уместить её в память модели."
+COMPACTED = "ИИ-ассистент сократил старую часть разговора, чтобы уместить её в память модели."
 
 
 def md(text: str) -> str:
@@ -509,9 +509,9 @@ def event(e: dict) -> dict | None:
     if e.get("type") in ("turn.failed", "error"):
         err = e.get("error") or {}
         return {"type": "error", "message": (err.get("message") if isinstance(err, dict) else None) or e.get("message")
-                or "Агент не смог ответить."}
+                or "ИИ-ассистент не смог ответить."}
     if e.get("type") == "exit":
-        return {"type": "error", "message": "Агент прервал ответ. Попробуйте ещё раз."}
+        return {"type": "error", "message": "ИИ-ассистент прервал ответ. Попробуйте ещё раз."}
     return None
 
 
@@ -531,7 +531,7 @@ async def turn(user_id: int, conv_id: int, message: str):
         async with c.stream("POST", f"http://{ip}:{POD_PORT}/turn", headers={"x-agent-key": key},
                             json={"message": prompt, "thread_id": thread}) as r:
             if r.status_code != 200:
-                text = BUSY if r.status_code == 409 else "Агент не ответил. Попробуйте ещё раз."
+                text = BUSY if r.status_code == 409 else "ИИ-ассистент не ответил. Попробуйте ещё раз."
                 _add(conv_id, "error", text)
                 yield {"type": "error", "message": text}
                 return
@@ -620,8 +620,8 @@ async def turn_endpoint(request: Request):
             yield json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False) + "\n"
         except Exception:
             log.exception("agent turn user=%s failed", user.id)
-            _add(conv.id, "error", "Агент не ответил. Попробуйте ещё раз.")
-            yield json.dumps({"type": "error", "message": "Агент не ответил. Попробуйте ещё раз."}, ensure_ascii=False) + "\n"
+            _add(conv.id, "error", "ИИ-ассистент не ответил. Попробуйте ещё раз.")
+            yield json.dumps({"type": "error", "message": "ИИ-ассистент не ответил. Попробуйте ещё раз."}, ensure_ascii=False) + "\n"
         yield json.dumps({"type": "budget", **budget(user.id)}, ensure_ascii=False) + "\n"
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 

@@ -270,7 +270,7 @@ def test_chat_history_and_restore(on, monkeypatch):
         assert pod.files[conv.thread_id].startswith(saved)
 
         page = c.get(f"/agent?c={conv_id}").text
-        assert "Как дела?" in page and "Ответ на:" in page and "Удалить разговор" in page and "Агент" in page
+        assert "Как дела?" in page and "Ответ на:" in page and "Удалить разговор" in page and "ИИ-ассистент" in page
         _login(c, other)  # чужой разговор не открывается
         page = c.get(f"/agent?c={conv_id}").text
         assert "Как дела?" not in page and "Удалить разговор" not in page

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="agent-head">
-  <h1>Агент <span class="tag tag-plain">эксперимент</span></h1>
+  <h1>ИИ-ассистент <span class="tag tag-plain">эксперимент</span></h1>
   {% set level = "low" if budget.percent < 20 else "mid" if budget.percent <= 50 else "ok" %}
   <div class="battery {{ level }}" id="battery" tabindex="0" role="img" data-limit-over="{{ limit_over }}"
        aria-label="{{ budget.percent }}%">
@@ -26,7 +26,7 @@
   <div class="feed" id="feed" aria-live="polite">
     {% if not feed %}
     <div class="empty" id="empty">
-      <p>Спросите о своей рекламе: агент видит кабинеты Директа и VK и Метрику, считает и рисует графики.
+      <p>Спросите о своей рекламе: ИИ-ассистент видит кабинеты Директа и VK и Метрику, считает и рисует графики.
         Менять что-либо в кабинетах он не может.</p>
       <div class="hints">
         {% for h in ["Как дела у рекламы за последнюю неделю?", "Куда уходят деньги в Директе?", "Хватит ли бюджета до конца кампании?", "Нарисуй расход по дням за две недели", "Откуда приходят заявки?"] %}
@@ -46,7 +46,7 @@
   </div>
   <form class="composer" id="composer">
     <p class="note warn over" id="over"{% if budget.left > 0 %} hidden{% endif %}>{{ limit_over }}</p>
-    <textarea id="message" rows="2" maxlength="4000" placeholder="Спросите агента…" required></textarea>
+    <textarea id="message" rows="2" maxlength="4000" placeholder="Спросите ИИ-ассистента…" required></textarea>
     <button class="btn btn-ya-plain" type="submit" id="send">Отправить</button>
   </form>
   {% if conv %}
@@ -107,7 +107,7 @@
     battery.querySelector("b").textContent = pct + "%";
     const turns = b.turns === null || b.turns === undefined || b.left <= 0 ? "" :
       ` — примерно ${b.turns} ${plural(b.turns, "вопрос", "вопроса", "вопросов")}`;
-    const text = b.left <= 0 ? battery.dataset.limitOver : `Осталось ${pct}% дневного лимита агента${turns}. Обновится в 00:00 по Москве.`;
+    const text = b.left <= 0 ? battery.dataset.limitOver : `Осталось ${pct}% дневного лимита ИИ-ассистента${turns}. Обновится в 00:00 по Москве.`;
     battery.querySelector(".tip").textContent = text;
     battery.setAttribute("aria-label", text);
     const out = b.left <= 0;
@@ -143,7 +143,7 @@
   async function ask(text) {
     add("msg user", undefined, text);
     box.value = ""; box.disabled = send.disabled = true;
-    setStatus("Агент думает…");
+    setStatus("ИИ-ассистент думает…");
     try {
       const r = await fetch("/agent/turn", { method: "POST", headers: { "content-type": "application/json" },
                                              body: JSON.stringify({ message: text, conversation }) });
@@ -166,15 +166,15 @@
             clearStatus();
             add(`step ${e.status}`, undefined, e.text);
             if (e.chart) await chart(e.chart.id);
-            setStatus("Агент думает…");
-          } else if (e.type === "message") { clearStatus(); add("msg agent", e.html); setStatus("Агент думает…"); }
+            setStatus("ИИ-ассистент думает…");
+          } else if (e.type === "message") { clearStatus(); add("msg agent", e.html); setStatus("ИИ-ассистент думает…"); }
           else if (e.type === "note") add("note", undefined, e.text);
           else if (e.type === "error") { clearStatus(); add("note warn", undefined, e.message); }
           else if (e.type === "budget") { exhausted = e.left <= 0; showBudget(e); }
         }
       }
     } catch {
-      add("note warn", undefined, "Связь с агентом прервалась. Обновите страницу: ответ, если он был, сохранится в разговоре.");
+      add("note warn", undefined, "Связь с ИИ-ассистентом прервалась. Обновите страницу: ответ, если он был, сохранится в разговоре.");
     } finally {
       clearStatus();
       box.disabled = send.disabled = exhausted;
