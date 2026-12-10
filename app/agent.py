@@ -320,6 +320,19 @@ async def stop(user_id: int) -> None:
     log.info("agent pod %s stopped", name)
 
 
+async def logout(user_id: int) -> None:
+    """Владелец вышел из сервиса: его под и ключ пода больше не нужны — удаляем сразу, не дожидаясь простоя."""
+    if not pods_on():
+        return
+    with get_session() as s:
+        if s.get(AgentPod, user_id) is None:
+            return
+    try:
+        await stop(user_id)
+    except Exception:
+        log.exception("agent pod of user %s not stopped on logout; the reaper will remove it", user_id)
+
+
 async def reap() -> int:
     """Удаляет поды после AGENT_IDLE_MINUTES простоя и поды, о которых нет записи (остались после сбоя)."""
     edge = utcnow() - timedelta(minutes=settings.agent_idle_minutes)

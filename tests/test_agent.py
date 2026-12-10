@@ -152,6 +152,22 @@ def test_pod_lifecycle(on, monkeypatch):
         assert mcp.key_user(_bearer(key), ("pod",)) is None  # ключ удалённого пода больше не действует
 
 
+def test_logout_stops_pod(on, monkeypatch):
+    kube = Kube()
+    monkeypatch.setattr(agent, "kube", kube)
+    monkeypatch.setattr(asyncio, "sleep", _nosleep)
+    with TestClient(app) as c:
+        uid, other = _user("out"), _user("out-other")
+        asyncio.run(agent.ensure(uid))
+        asyncio.run(agent.ensure(other))
+        key = kube.secrets[f"agent-{uid}"]
+        _login(c, uid)
+        assert c.post("/logout", follow_redirects=False).status_code == 303
+        assert list(kube.pods) == [f"agent-{other}"] and f"agent-{uid}" not in kube.secrets  # чужой под не тронут
+        assert mcp.key_user(_bearer(key), ("pod",)) is None
+        assert c.post("/logout", follow_redirects=False).status_code == 303  # без сессии и без пода — просто выход
+
+
 async def _nosleep(_):
     pass
 

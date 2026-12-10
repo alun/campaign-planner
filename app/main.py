@@ -3,7 +3,7 @@ import secrets
 from datetime import timedelta
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
@@ -272,6 +272,8 @@ async def set_vat(request: Request):
 
 
 @app.post("/logout")
-def logout(request: Request):
+def logout(request: Request, tasks: BackgroundTasks):
+    if user_id := request.session.get("user_id"):
+        tasks.add_task(agent.logout, user_id)  # под ИИ-ассистента — сразу (specs/agent.md, Т-2)
     request.session.clear()
     return RedirectResponse("/", status_code=303)
