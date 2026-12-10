@@ -120,8 +120,14 @@ IDS = {"type": "array", "items": {"type": "integer"}}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_ROWS, "description": f"Сколько строк вернуть, до {MAX_ROWS}"}
 
 
-def money() -> str:
-    return "рубли с НДС" if settings.budget_with_vat else "рубли без НДС"
+def _with_vat(uid: int) -> bool:
+    """Деньги в ответах — как владелец вводит бюджет (настройка в «Настройках»): с НДС или без."""
+    with get_session() as s:
+        return bool(s.get(User, uid).budget_with_vat)
+
+
+def money(uid: int) -> str:
+    return "рубли с НДС" if _with_vat(uid) else "рубли без НДС"
 
 
 def _period(date_from: str, date_to: str) -> tuple[str, str]:
@@ -178,7 +184,7 @@ def _site() -> str:
 
 @tool("Подключённые кабинеты Директа и VK, счётчики Метрики, единицы денег и сегодняшняя дата (Москва).")
 async def accounts(uid: int) -> dict:
-    out: dict = {"today": yandex_direct.today().isoformat(), "money": money(), "direct": None, "vk": None, "metrika_counters": []}
+    out: dict = {"today": yandex_direct.today().isoformat(), "money": money(uid), "direct": None, "vk": None, "metrika_counters": []}
     acc = yandex_direct.account(uid)
     if acc:
         out["direct"] = {"login": acc.login, "currency": acc.currency}
@@ -245,7 +251,7 @@ async def direct_report(uid: int, date_from: str, date_to: str, group_by: list[s
     params = {"SelectionCriteria": {"DateFrom": date_from, "DateTo": date_to},
               "FieldNames": [*fields, "Impressions", "Clicks", "Cost", *(["Conversions"] if goal_ids else [])],
               "ReportType": "SEARCH_QUERY_PERFORMANCE_REPORT" if "query" in group_by else "CUSTOM_REPORT",
-              "DateRangeType": "CUSTOM_DATE", "Format": "TSV", "IncludeVAT": "YES" if direct.VAT > 1 else "NO"}
+              "DateRangeType": "CUSTOM_DATE", "Format": "TSV", "IncludeVAT": "YES" if _with_vat(uid) else "NO"}
     if campaign_ids:
         params["SelectionCriteria"]["Filter"] = [{"Field": "CampaignId", "Operator": "IN", "Values": [str(c) for c in campaign_ids]}]
     if goal_ids:
@@ -269,10 +275,10 @@ async def direct_report(uid: int, date_from: str, date_to: str, group_by: list[s
         if goal_ids:
             row["conversions"] = r["conversions"]
         rows.append(row)
-    return _table(rows, "date" in group_by, limit)
+    return _table(uid, rows, "date" in group_by, limit)
 
 
-def _table(rows: list[dict], by_date: bool, limit: int) -> dict:
+def _table(uid: int, rows: list[dict], by_date: bool, limit: int) -> dict:
     total: dict = {}
     for r in rows:
         for m in ("shows", "clicks", "cost", "conversions"):
@@ -280,7 +286,7 @@ def _table(rows: list[dict], by_date: bool, limit: int) -> dict:
                 total[m] = total.get(m, 0) + r[m]
     rows.sort(key=(lambda r: str(r.get("date"))) if by_date else (lambda r: -r["cost"]))
     limit = max(1, min(limit, MAX_ROWS))
-    return {"money": money(), "total": _rates(total) if total else {}, "rows_total": len(rows),
+    return {"money": money(uid), "total": _rates(total) if total else {}, "rows_total": len(rows),
             "truncated": len(rows) > limit, "rows": [_rates(r) for r in rows[:limit]]}
 
 
@@ -296,7 +302,7 @@ async def vk_report(uid: int, date_from: str, date_to: str, by: str = "day", cam
     if campaign_ids and len(ids) < len(set(campaign_ids)):
         raise NoAccess("Таких кампаний нет в подключённом кабинете VK.")
     if not ids:
-        return _table([], by == "day", limit)
+        return _table(uid, [], by == "day", limit)
     items = (await vk.call("GET", "/api/v2/statistics/ad_plans/day.json", sudo=sudo, params={
         "id": ",".join(map(str, ids)), "date_from": date_from, "date_to": date_to, "metrics": "base"})).get("items") or []
     acc: dict = {}
@@ -309,13 +315,13 @@ async def vk_report(uid: int, date_from: str, date_to: str, by: str = "day", cam
             r["clicks"] = r.get("clicks", 0) + int(base.get("clicks") or 0)
             r["cost"] = r.get("cost", 0) + float(base.get("spent") or 0) * vk_ads.VAT
     rows = [r for r in acc.values() if r["shows"] or r["clicks"] or r["cost"]]
-    return _table(rows, by == "day", limit)
+    return _table(uid, rows, by == "day", limit)
 
 
 @tool("Расход по всем подключённым кабинетам по дням за период: Директ и VK отдельно и вместе.", date_from=DATE, date_to=DATE)
 async def spend(uid: int, date_from: str, date_to: str) -> dict:
     days: dict[str, dict] = {}
-    out: dict = {"money": money()}
+    out: dict = {"money": money(uid)}
     for name, get in (("direct", lambda: direct_report(uid, date_from, date_to, ["date"], limit=MAX_ROWS)),
                       ("vk", lambda: vk_report(uid, date_from, date_to, "day", limit=MAX_ROWS))):
         if not (yandex_direct.account(uid) if name == "direct" else vk_ads.account(uid)):
