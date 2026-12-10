@@ -131,6 +131,8 @@ def test_user_sees_only_own_cabinet(on, monkeypatch):
         bad, got = _tool(c, key, "campaigns", platform="direct")
         service = {x["id"]: x["service"] for x in got["direct"]}
         assert service[501]["budget"] == 30000 and service[501]["site"] == "https://a.ru/" and service[502] is None
+        assert service[501]["url"].startswith("http://localhost/plan/") and service[501]["url"].endswith("/campaign")
+        assert service[501]["stats_url"] == service[501]["url"].replace("/campaign", "/stats")
         assert set(tokens) == {"t-a"}
 
 

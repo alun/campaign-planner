@@ -162,9 +162,17 @@ def _service_campaigns(uid: int) -> dict[tuple[str, int], dict]:
         rows = s.execute(select(Draft, Plan, Business).join(Plan, Draft.plan_id == Plan.id)
                          .join(Business, Plan.business_id == Business.id)
                          .where(Business.user_id == uid, Draft.campaign_id.is_not(None))).all()
+    base = _site()
     return {(p.platform, d.campaign_id): {"site": b.url, "budget": p.budget, "days": p.days,
-                                          "start": d.spec.get("start"), "end": d.spec.get("end")}
+                                          "start": d.spec.get("start"), "end": d.spec.get("end"),
+                                          "url": f"{base}/plan/{p.public_id}/campaign", "stats_url": f"{base}/plan/{p.public_id}/stats"}
             for d, p, b in rows}
+
+
+def _site() -> str:
+    """Адрес сервиса для ссылок владельцу — тот же, что у входа через Яндекс."""
+    site = urlsplit(settings.yandex_redirect_uri)
+    return f"{site.scheme}://{site.netloc}"
 
 
 @tool("Подключённые кабинеты Директа и VK, счётчики Метрики, единицы денег и сегодняшняя дата (Москва).")
@@ -185,7 +193,9 @@ async def accounts(uid: int) -> dict:
 
 
 @tool("Кампании в кабинетах: статус, даты, бюджет. service — кампания создана через сервис: утверждённый владельцем бюджет "
-      "(рубли за весь срок) и срок. Деньги VK — без НДС, как в кабинете VK.",
+      "(рубли за весь срок), срок, url — страница кампании в сервисе, stats_url — её статистика в сервисе. "
+      "service: null — кампания создана не через сервис (или другим пользователем сервиса): ссылки на неё в сервисе нет. "
+      "Деньги VK — без НДС, как в кабинете VK.",
       platform={"type": "string", "enum": ["direct", "vk", "all"]})
 async def campaigns(uid: int, platform: str = "all") -> dict:
     ours = _service_campaigns(uid)
@@ -399,8 +409,7 @@ async def show_chart(uid: int, title: str, kind: str, series: list[dict], y_unit
         c = AgentChart(user_id=uid, spec=spec)
         s.add(c)
         s.commit()
-    site = urlsplit(settings.yandex_redirect_uri)
-    return {"chart_id": c.public_id, "url": f"{site.scheme}://{site.netloc}/agent/chart/{c.public_id}"}
+    return {"chart_id": c.public_id, "url": f"{_site()}/agent/chart/{c.public_id}"}
 
 
 # --- протокол
