@@ -276,6 +276,9 @@ def test_chat_history_and_restore(on, monkeypatch):
 
         page = c.get(f"/agent?c={conv_id}").text
         assert "Как дела?" in page and "Ответ на:" in page and "Удалить разговор" in page and "ИИ-ассистент" in page
+        r = c.get("/agent", follow_redirects=False)  # вход в чат — последний разговор
+        assert r.status_code == 303 and r.headers["location"] == f"/agent?c={conv_id}"
+        assert "Ответ на:" not in c.get("/agent?new=1").text
         _login(c, other)  # чужой разговор не открывается
         page = c.get(f"/agent?c={conv_id}").text
         assert "Как дела?" not in page and "Удалить разговор" not in page

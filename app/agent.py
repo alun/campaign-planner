@@ -621,15 +621,19 @@ def chat_on(user) -> bool:
 
 
 @router.get("/agent", response_class=HTMLResponse)
-def page(request: Request, c: str | None = None):
+def page(request: Request, c: str | None = None, new: int = 0):
+    """Без ?c= открывается последний разговор; новый — по ?new=1 («Новый разговор»)."""
     user = current_user(request)
     if not chat_on(user):
         return RedirectResponse("/", status_code=303)
+    convs = conversations(user.id)
+    if not c and not new and convs:
+        return RedirectResponse(f"/agent?c={convs[0].public_id}", status_code=303)
     conv = conversation(user.id, c)
     feed = messages(conv.id) if conv else []
     shown = mcp.charts(user.id, [m.data["id"] for m in feed if m.role == "chart" and m.data])
     proposals = edits.cards(user.id, [m.data["id"] for m in feed if m.role == "proposal" and m.data])
-    return render(request, "agent.html", user=user, conv=conv, convs=conversations(user.id), feed=feed, md=md, charts=shown,
+    return render(request, "agent.html", user=user, conv=conv, convs=convs, feed=feed, md=md, charts=shown,
                   proposals=proposals, budget=budget(user.id), limit_over=LIMIT_OVER, write=settings.agent_write,
                   msk=lambda dt: mcp._aware(dt).astimezone(MSK).strftime("%d.%m %H:%M"))
 

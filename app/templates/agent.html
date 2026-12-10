@@ -16,7 +16,7 @@
           <span>{{ x.title }}</span><small class="muted">{{ msk(x.updated_at) }}</small></a>{% endfor %}
       </div>
     </details>
-    <a class="btn btn-secondary" href="/agent" id="new-conv"{% if not conv %} hidden{% endif %}>{{ icon("plus") }}Новый разговор</a>
+    <a class="btn btn-secondary" href="/agent?new=1" id="new-conv"{% if not conv %} hidden{% endif %}>{{ icon("plus") }}Новый разговор</a>
   </div>
 </div>
 
