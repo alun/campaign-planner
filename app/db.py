@@ -312,8 +312,11 @@ class AgentUsage(Base):
 
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
     day: Mapped[str] = mapped_column(String(10), primary_key=True)
-    tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    tokens: Mapped[int] = mapped_column(BigInteger, default=0)  # по цене: кэшированный вход с весом 0,1 (agent.CACHED_WEIGHT)
     requests: Mapped[int] = mapped_column(default=0)
+    fresh: Mapped[int] = mapped_column(BigInteger, default=0)  # новый вход
+    cached: Mapped[int] = mapped_column(BigInteger, default=0)  # вход из кэша модели
+    output: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class AgentPod(Base):

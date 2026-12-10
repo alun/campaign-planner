@@ -80,19 +80,37 @@ def budget(user_id: int) -> dict:
             "turns": int(left // per_turn) if per_turn else None}
 
 
-def _spend(user_id: int, tokens: int) -> None:
+CACHED_WEIGHT = 0.1  # кэшированный вход у моделей OpenAI стоит десятую часть обычного
+
+
+def _spend(user_id: int, usage: dict | None) -> int:
+    """Записывает расход запроса к модели; возвращает, сколько он занял от лимита."""
+    n = _counts(usage)
+    tokens = _tokens(usage)
     ins = pg_insert if engine.dialect.name == "postgresql" else sqlite_insert
-    stmt = ins(AgentUsage).values(user_id=user_id, day=_today(), tokens=tokens, requests=1)
-    stmt = stmt.on_conflict_do_update(index_elements=["user_id", "day"],
-                                      set_={"tokens": AgentUsage.tokens + tokens, "requests": AgentUsage.requests + 1})
+    stmt = ins(AgentUsage).values(user_id=user_id, day=_today(), tokens=tokens, requests=1, **n)
+    stmt = stmt.on_conflict_do_update(index_elements=["user_id", "day"], set_={
+        "tokens": AgentUsage.tokens + tokens, "requests": AgentUsage.requests + 1,
+        **{k: getattr(AgentUsage, k) + v for k, v in n.items()}})
     with get_session() as s:
         s.execute(stmt)
         s.commit()
+    return tokens
+
+
+def _counts(usage: dict | None) -> dict:
+    """Новый вход, кэшированный вход и выход. input_tokens в Responses API включает кэшированные."""
+    u = usage or {}
+    total = int(u.get("input_tokens") or 0)
+    cached = min(int((u.get("input_tokens_details") or {}).get("cached_tokens") or 0), total)
+    return {"fresh": total - cached, "cached": cached, "output": int(u.get("output_tokens") or 0)}
 
 
 def _tokens(usage: dict | None) -> int:
-    """Все входные и выходные токены: кэшированные тоже, их стоимость ниже, но лимит — о числе запросов к модели."""
-    return int((usage or {}).get("input_tokens") or 0) + int((usage or {}).get("output_tokens") or 0)
+    """Сколько запрос занял от лимита — по цене: кэшированный вход с весом CACHED_WEIGHT, новый вход и выход целиком.
+    Codex на каждом шаге заново шлёт весь разговор, и бо́льшая часть входа приходит из кэша."""
+    n = _counts(usage)
+    return n["fresh"] + n["output"] + round(n["cached"] * CACHED_WEIGHT)
 
 
 # --- прокси модели
@@ -133,7 +151,7 @@ async def responses(request: Request):
         await upstream.aclose()
         await client.aclose()
         try:
-            _spend(user.id, _tokens(json.loads(raw).get("usage")))
+            _spend(user.id, json.loads(raw).get("usage"))
         except ValueError:
             pass
         return Response(raw, status_code=upstream.status_code, media_type=upstream.headers.get("content-type"))
@@ -155,8 +173,7 @@ async def responses(request: Request):
         finally:
             await upstream.aclose()
             await client.aclose()
-            _spend(user.id, _tokens(usage))
-            log.info("agent llm user=%s tokens=%s", user.id, _tokens(usage))
+            log.info("agent llm user=%s tokens=%s %s", user.id, _spend(user.id, usage), _counts(usage))
     return StreamingResponse(relay(), status_code=upstream.status_code,
                              media_type=upstream.headers.get("content-type", "text/event-stream"))
 

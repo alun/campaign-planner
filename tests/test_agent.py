@@ -50,7 +50,7 @@ def _upstream(monkeypatch, body: bytes, ctype="text/event-stream"):
 
 SSE = (b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"hi"}\n\n'
        b'event: response.completed\ndata: {"type":"response.completed","response":{"usage":'
-       b'{"input_tokens":300,"output_tokens":20}}}\n\n')
+       b'{"input_tokens":300,"input_tokens_details":{"cached_tokens":200},"output_tokens":20}}}\n\n')
 
 
 def test_llm_proxy(on, monkeypatch):
@@ -64,14 +64,16 @@ def test_llm_proxy(on, monkeypatch):
         r = post(pod, stream=True, input="x")
         assert r.status_code == 200 and b"response.completed" in r.content
         assert sent[-1] == ("http://llm/v1/responses", "Bearer sk-real", {"model": "agent-model", "stream": True, "input": "x"})
-        assert agent.used(uid) == 320
-        _upstream(monkeypatch, b'{"usage": {"input_tokens": 700, "output_tokens": 5}}', "application/json")
-        assert post(pod).json()["usage"]["input_tokens"] == 700
-        assert agent.used(uid) == 1025
+        assert agent.used(uid) == 140  # 100 новых + 20 выхода + 200 из кэша с весом 0,1
+        _upstream(monkeypatch, b'{"usage": {"input_tokens": 1000, "input_tokens_details": {"cached_tokens": 100}, '
+                               b'"output_tokens": 5}}', "application/json")
+        assert post(pod).json()["usage"]["input_tokens"] == 1000
+        assert agent.used(uid) == 140 + 900 + 5 + 10
         r = post(pod, stream=True)
         assert r.status_code == 429 and "лимит" in r.json()["error"]["message"]
         with get_session() as s:
-            assert s.get(AgentUsage, (uid, agent._today())).requests == 2
+            row = s.get(AgentUsage, (uid, agent._today()))
+            assert (row.requests, row.fresh, row.cached, row.output) == (2, 1000, 300, 25)
         assert c.get("/agent/llm/v1/models", headers={"Authorization": f"Bearer {pod}"}).json()["data"][0]["id"] == "agent-model"
 
 
@@ -333,7 +335,7 @@ def test_budget_battery(on, monkeypatch):
         assert agent.budget(uid) == {"used": 0, "limit": 1000, "left": 1000, "percent": 100, "turns": None}
         page = c.get("/agent").text
         assert 'id="battery"' in page and "100%" in page and 'id="over" hidden' in page
-        agent._spend(uid, 300)
+        agent._spend(uid, {"input_tokens": 300})
         with get_session() as s:
             conv = AgentConversation(user_id=uid, title="t")
             s.add(conv)
@@ -342,7 +344,7 @@ def test_budget_battery(on, monkeypatch):
                        AgentMessage(conversation_id=conv.id, role="user", text="b")])
             s.commit()
         assert agent.budget(uid) == {"used": 300, "limit": 1000, "left": 700, "percent": 70, "turns": 4}  # по 150 на вопрос
-        agent._spend(uid, 800)  # реплика вышла за лимит: остаток 0, не минус
+        agent._spend(uid, {"input_tokens": 800})  # реплика вышла за лимит: остаток 0, не минус
         b = agent.budget(uid)
         assert (b["left"], b["percent"]) == (0, 0)
         page = c.get("/agent").text
