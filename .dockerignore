@@ -3,3 +3,4 @@
 !uv.lock
 !app/
 app/**/__pycache__
+!agent/

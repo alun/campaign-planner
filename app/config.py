@@ -54,6 +54,13 @@ class Settings:
     # Агент (specs/agent.md): MCP к Метрике и кабинетам; AGENT_ENABLED=1 — включить, AGENT_LOGINS — кому виден (пусто — всем)
     agent_enabled: bool = False
     agent_logins: frozenset[str] = frozenset()
+    agent_model: str | None = None  # пусто — LLM_MODEL
+    agent_image: str | None = None  # образ пода агента; пусто — поды не создаются (только MCP)
+    agent_namespace: str | None = None
+    agent_internal_url: str | None = None  # адрес приложения изнутри кластера, для пода агента
+    agent_idle_minutes: int = 30
+    agent_max_pods: int = 10
+    agent_user_budget: int = 3_000_000  # токенов модели на пользователя в сутки
 
 
 def load() -> Settings:
@@ -90,6 +97,13 @@ def load() -> Settings:
         jobs_in_web=os.environ.get("JOBS_IN_WEB", "1") != "0",
         agent_enabled=os.environ.get("AGENT_ENABLED") == "1",
         agent_logins=frozenset(norm_login(x) for x in os.environ.get("AGENT_LOGINS", "").split(",") if x.strip()),
+        agent_model=os.environ.get("AGENT_MODEL") or None,
+        agent_image=os.environ.get("AGENT_IMAGE") or None,
+        agent_namespace=os.environ.get("AGENT_NAMESPACE") or None,
+        agent_internal_url=(os.environ.get("AGENT_INTERNAL_URL") or "").rstrip("/") or None,
+        agent_idle_minutes=int(os.environ.get("AGENT_IDLE_MINUTES") or 30),
+        agent_max_pods=int(os.environ.get("AGENT_MAX_PODS") or 10),
+        agent_user_budget=int(os.environ.get("AGENT_USER_BUDGET") or 3_000_000),
     )
 
 

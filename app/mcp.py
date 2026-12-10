@@ -54,35 +54,38 @@ def _hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def issue_key(user_id: int) -> str:
-    """Новый ключ отзывает прежние: у пользователя один рабочий ключ. Сам ключ не хранится."""
+def issue_key(user_id: int, purpose: str = "user", days: int = KEY_DAYS) -> str:
+    """Новый ключ отзывает прежние того же назначения: у пользователя один ключ для своего Codex и один у пода.
+    Сам ключ не хранится."""
     key = "shk_" + secrets.token_urlsafe(32)
     with get_session() as s:
-        s.execute(update(AgentKey).where(AgentKey.user_id == user_id, AgentKey.revoked_at.is_(None)).values(revoked_at=utcnow()))
-        s.add(AgentKey(user_id=user_id, key_hash=_hash(key), expires_at=utcnow() + timedelta(days=KEY_DAYS)))
+        s.execute(update(AgentKey).where(AgentKey.user_id == user_id, AgentKey.purpose == purpose,
+                                         AgentKey.revoked_at.is_(None)).values(revoked_at=utcnow()))
+        s.add(AgentKey(user_id=user_id, key_hash=_hash(key), purpose=purpose, expires_at=utcnow() + timedelta(days=days)))
         s.commit()
     return key
 
 
-def revoke_keys(user_id: int) -> None:
+def revoke_keys(user_id: int, purpose: str = "user") -> None:
     with get_session() as s:
-        s.execute(update(AgentKey).where(AgentKey.user_id == user_id, AgentKey.revoked_at.is_(None)).values(revoked_at=utcnow()))
+        s.execute(update(AgentKey).where(AgentKey.user_id == user_id, AgentKey.purpose == purpose,
+                                         AgentKey.revoked_at.is_(None)).values(revoked_at=utcnow()))
         s.commit()
 
 
 def active_key(user_id: int) -> AgentKey | None:
     with get_session() as s:
-        return s.scalar(select(AgentKey).where(AgentKey.user_id == user_id, AgentKey.revoked_at.is_(None),
-                                               AgentKey.expires_at > utcnow()))
+        return s.scalar(select(AgentKey).where(AgentKey.user_id == user_id, AgentKey.purpose == "user",
+                                               AgentKey.revoked_at.is_(None), AgentKey.expires_at > utcnow()))
 
 
-def _key_user(request: Request) -> User | None:
+def key_user(request: Request, purposes: tuple[str, ...] = ("user", "pod")) -> User | None:
     auth = request.headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
         return None
     with get_session() as s:
         row = s.scalar(select(AgentKey).where(AgentKey.key_hash == _hash(auth[7:].strip()), AgentKey.revoked_at.is_(None)))
-        if row is None or _aware(row.expires_at) <= utcnow():
+        if row is None or row.purpose not in purposes or _aware(row.expires_at) <= utcnow():
             return None
         user = s.get(User, row.user_id)
     return user if enabled_for(user) else None
@@ -431,7 +434,7 @@ async def _call(user: User, params: dict) -> dict:
 async def endpoint(request: Request):
     if not settings.agent_enabled:
         return Response(status_code=404)
-    user = _key_user(request)
+    user = key_user(request)
     if user is None:
         return Response(status_code=401, headers={"WWW-Authenticate": 'Bearer realm="shoutout"'})
     try:

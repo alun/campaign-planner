@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import adjust, business, images, jobs, launch, marking, mcp, plan, remote, resume, stats, telegram, vk, yandex
+from app import adjust, agent, business, images, jobs, launch, marking, mcp, plan, remote, resume, stats, telegram, vk, yandex
 from app.config import settings
 from app.crypto import decrypt, encrypt
 from app.db import AdAccount, User, get_session, init_db, utcnow
@@ -37,6 +37,7 @@ app.include_router(stats.router)
 app.include_router(marking.router)
 app.include_router(images.router)
 app.include_router(mcp.router)
+app.include_router(agent.router)
 
 
 @app.on_event("startup")
@@ -49,6 +50,7 @@ async def _startup() -> None:
         business.recover()
         plan.recover()
         images.recover()
+    agent.start()  # удаление подов агентов по простою (specs/agent.md, Т-2)
     if remote.enabled() and settings.jobs_in_web:
         jobs.start()  # раннер очереди в веб-процессе; в Kubernetes вместо него под-воркер (app/worker.py)
 

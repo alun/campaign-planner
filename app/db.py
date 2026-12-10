@@ -301,6 +301,32 @@ class AgentKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # user — выпустил владелец для своего Codex (только MCP); pod — ключ пода агента: MCP и прокси модели
+    purpose: Mapped[str] = mapped_column(String(8), default="user", server_default="user")
+
+
+class AgentUsage(Base):
+    """Токены модели, которые агент пользователя потратил за сутки (по Москве): лимит AGENT_USER_BUDGET."""
+
+    __tablename__ = "agent_usage"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    requests: Mapped[int] = mapped_column(default=0)
+
+
+class AgentPod(Base):
+    """Под агента пользователя: имя, разговор Codex, когда к нему обращались (по простою под удаляется)."""
+
+    __tablename__ = "agent_pods"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    pod: Mapped[str] = mapped_column(String(63))
+    key_enc: Mapped[str] = mapped_column(Text)  # ключ пода, шифрованный: им приложение входит в под
+    thread_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AgentChart(Base):
