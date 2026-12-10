@@ -41,7 +41,7 @@ def test_report_waits_in_queue(monkeypatch):
     sent = _answers(monkeypatch, 201, 202, 200)
     assert asyncio.run(reports.fetch("t", "X", 5, ["Date"], [1, 2]))[0]["cost"] == 5
     assert len({p["ReportName"] for p in sent}) == 1  # иначе каждый раз заказывали бы новый отчёт
-    assert sent[0]["Goals"] == ["1", "2"] and sent[0]["IncludeVAT"] == ("YES" if direct.VAT > 1 else "NO")
+    assert sent[0]["Goals"] == ["1", "2"] and sent[0]["IncludeVAT"] == "NO"
     sent = _answers(monkeypatch, 200)
     assert asyncio.run(reports.spent("t", 5)) == 5
     assert "Goals" not in sent[0] and "Conversions" not in sent[0]["FieldNames"]
@@ -53,11 +53,13 @@ def test_report_waits_in_queue(monkeypatch):
         asyncio.run(reports.spent("t", 5))
 
 
-def _reports(monkeypatch, fake, queries=()):
-    """Отчёты: сильное и слабое объявление первой группы, чужое объявление, запросы."""
+def _reports(monkeypatch, fake, queries=(), asked=None):
+    """Отчёты: сильное и слабое объявление первой группы, чужое объявление, запросы. asked — с НДС ли просили каждый."""
+    asked = [] if asked is None else asked
     ids = [a["Id"] for a in fake.db["ads"]]
 
-    async def fetch(token, kind, cid, fields, goals=()):
+    async def fetch(token, kind, cid, fields, goals=(), with_vat=False):
+        asked.append(with_vat)
         rows = {"CAMPAIGN_PERFORMANCE_REPORT": [{"Date": d["date"], **d} for d in DAYS],
                 "AD_PERFORMANCE_REPORT": [
                     {"AdId": str(ids[0]), "shows": 500, "clicks": 35, "cost": 1000.0, "conversions": 12},
@@ -84,8 +86,9 @@ def _edit_spec(url, **values):
 
 def test_real_stats_and_corrections(monkeypatch):
     fake, uid, url = _saved(monkeypatch, "stats-1")
-    _reports(monkeypatch, fake)
-    draft_id = _edit_spec(url, counter=5)
+    asked = []
+    _reports(monkeypatch, fake, asked=asked)
+    draft_id = _edit_spec(url, counter=5, with_vat=True)  # план с НДС: отчёт просим с НДС, правила вычитают его сами
     camp = fake.db["campaigns"][0]
     camp["UnifiedCampaign"]["CounterIds"] = {"Items": [5]}
     page_url = url.replace("/campaign", "/stats")
@@ -101,6 +104,7 @@ def test_real_stats_and_corrections(monkeypatch):
         _login(c, uid)
         assert "Запросить статистику" in c.get(page_url).text
         page = c.post(f"{page_url}/refresh").text
+        assert asked and all(asked)
         assert "1220 ₽" in page and "Не из плана, № 999999" in page and "Выберите цели" in page and "Внести в Директ" not in page
         page = c.post(f"{page_url}/goals", data={"goal": ["1", "77"]}).text
         assert stat().goals == [1]  # чужая цель не принимается
@@ -368,3 +372,19 @@ def test_guard_tells_moderation_without_moderate_event(monkeypatch):
     sent = _telegram(monkeypatch)
     assert asyncio.run(guard.tick()) == 0 and len(sent) == 1 and "прошла модерацию" in sent[0][1]
     assert asyncio.run(guard.tick()) == 0 and len(sent) == 1
+
+
+@pytest.mark.parametrize("with_vat, stopped", [(False, False), (True, True)])
+def test_guard_counts_spend_in_approved_units(with_vat, stopped):
+    """Кабинет отдаёт расход без НДС. 8000 ₽ из 10 000 ₽ без НДС — норма, а с НДС это 9760 ₽ из 10 000 ₽ — пора остановить."""
+    class Pf:
+        async def status(self, conn, cid):
+            return {"State": "ON"}
+
+        async def spent(self, conn, cid):
+            return 8000.0
+
+        async def check(self, conn, cid, spec, geo):
+            return []
+    d = Draft(campaign_id=1, spec={"with_vat": with_vat}, geo=None)
+    assert bool(asyncio.run(guard.why_stop(Pf(), "t", d, 10000))) is stopped

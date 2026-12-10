@@ -13,15 +13,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from app import keywords
-from app.config import settings
 from app.errors import UserError
 
 log = logging.getLogger("shoutout.direct")
 URL = "https://api.direct.yandex.com/json/v501"
 AUTO = "---autotargeting"
 MICRO = 1_000_000
-# Запас 10%. Суммы в кабинете без НДС: если владелец вводит сумму с НДС (BUDGET_WITH_VAT=1), налог вычитаем
-RESERVE, VAT = 0.9, (1.22 if settings.budget_with_vat else 1.0)
+# Запас 10%. Суммы в кабинете без НДС: если владелец вводит сумму с НДС (настройка в кабинете сервиса), налог вычитаем
+RESERVE, TAX = 0.9, 1.22
 UTM = "utm_source=yandex&utm_medium=cpc&utm_campaign={campaign_id}&utm_content={ad_id}&utm_term={keyword}"
 # Автотаргетинг добавляется в группу сам и по умолчанию со всеми категориями
 AUTOTARGETING = {"Categories": {"Exact": "YES", "Narrow": "YES", "Alternative": "NO", "Accessory": "NO", "Broader": "NO"},
@@ -113,9 +112,14 @@ def variants(g: dict) -> list[dict]:
     return [{"angle": None, "title": a, "text": b} for a, b in zip(g["titles"], g["texts"])][:3]
 
 
-def limit(budget: int) -> int:
+def vat(with_vat: bool | None) -> float:
+    """Во сколько раз утверждённая сумма больше денег кабинета: 1,22, если владелец вводит бюджет с НДС."""
+    return TAX if with_vat else 1.0
+
+
+def limit(budget: int, with_vat: bool = False) -> int:
     """Сколько рублей записать в Директ, чтобы не выйти за утверждённую сумму."""
-    return int(budget * RESERVE / VAT)
+    return int(budget * RESERVE / vat(with_vat))
 
 
 def campaign_name(url: str, marker: str, name: str | None = None) -> str:
@@ -133,8 +137,8 @@ def spec(plan: dict, url: str, kw: dict, marker: str, counter: int | None, today
                "ads": variants(a), "url": a.get("url") or url}
               for n, (g, a) in enumerate(zip(kw["groups"], plan["ads"]["groups"]))]
     cpc = (plan["forecast"] or {}).get("cpc")
-    return {"name": campaign_name(url, marker, plan.get("name")), "marker": marker, "url": url, "limit": limit(plan["budget"]),
-            "ceiling": round(cpc * 1.5) if cpc else None, "start": start.isoformat(),
+    return {"name": campaign_name(url, marker, plan.get("name")), "marker": marker, "url": url, "limit": limit(plan["budget"], plan.get("with_vat")),
+            "with_vat": bool(plan.get("with_vat")), "ceiling": round(cpc * 1.5) if cpc else None, "start": start.isoformat(),
             "end": (start + timedelta(days=plan["days"] - 1)).isoformat(), "regions": [int(r) for r in kw["region_ids"]],
             "minus": kw["minus_words"], "counter": counter, "callouts": plan["ads"]["callouts"],
             "sitelinks": plan["ads"].get("sitelinks", []), "networks": networks, "places": PLACES,

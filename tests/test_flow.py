@@ -183,6 +183,13 @@ def test_full_flow(monkeypatch):
         assert c.post(plan_url + "/ads", data={"t0_0": "а" * 60, "x0_0": "Текст"}).status_code == 400
         assert c.post(plan_url + "/ads", data={"t0_0": "Т", "x0_0": "Текст", "u0": "https://evil.ru/a"}).status_code == 400
         assert "Новый заголовок" in c.post(plan_url + "/ads", data={"t0_0": "Новый заголовок", "x0_0": "Текст"}).text
+        assert "Бюджет без НДС" in c.get(f"/business/{b.public_id}/campaigns").text
+        c.post("/account/vat", data={"vat": "with"}, follow_redirects=False)  # настройка владельца — только для новых планов
+        assert "Бюджет с НДС" in c.get(f"/business/{b.public_id}/campaigns").text
+        taxed = c.post(f"/business/{b.public_id}/plan", data={"budget": "10 000", "days": "7"}).url.path
+        assert "10000 ₽ с НДС минус НДС и запас" in c.get(taxed).text and "10000 ₽ без НДС минус запас" in c.get(plan_url).text
+        with get_session() as s:
+            assert [p.budget_with_vat for p in s.query(Plan).filter_by(business_id=b.id).order_by(Plan.id)] == [False, True]
         c.cookies.clear()
         _login(c, other.id)
         for path in ("", "/keywords", "/campaigns"):
@@ -668,7 +675,7 @@ def test_demand_warning_suggests_days(monkeypatch):
             s.add(b)
             s.flush()
             plans = [Plan(business_id=b.id, state="ready", budget=n, days=d, forecast={"monthly": {**monthly, "phrases": phrases}})
-                     for n, d in ((-int(-29508.5 * direct.VAT // direct.RESERVE), 7), (40000, 14), (1000000, 90))]
+                     for n, d in ((-int(-29508.5 // direct.RESERVE), 7), (40000, 14), (1000000, 90))]
             s.add_all(plans)
             s.commit()
         _login(c, u.id)

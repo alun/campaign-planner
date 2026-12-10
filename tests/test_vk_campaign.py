@@ -362,7 +362,7 @@ def test_vk_stats(monkeypatch):
     assert fake.stat_params["date_from"] == "2026-12-01" and fake.stat_params["date_to"] == "2026-12-05"
     assert asked == {"token": "mtok", "counter": 555, "goals": [7], "source": "vk", "campaign": str(d.campaign_id), "date1": "2026-12-01"}
     assert "Данные VK Рекламы" in page and "<b>180</b>показов" in page and "<b>16</b>кликов" in page and "<b>3</b>обращений" in page
-    assert f"{round(160 * pvk.VAT)} ₽" in page  # 160 ₽ без НДС, с BUDGET_WITH_VAT=1 × 1,22
+    assert "160 ₽" in page and "Суммы без НДС" in page  # VK отдаёт расход без НДС, план без НДС
     assert "04.12" not in page  # день без показов не показываем
     assert "Маникюр у дома" in page and "Запрос" not in page and "Внести в Директ" not in page and "пока не предлагает" in page
 
@@ -408,9 +408,10 @@ def test_vk_fix_rejected_ad(monkeypatch):
 
 
 def test_vk_rules():
-    least = 678 if pvk.VAT > 1 else 556
-    assert pvk.limit(10000) == (7300 if pvk.VAT > 1 else 9000) and pvk.least(14) == least
-    assert pvk.limit(least) == 500 and not pvk.fits(least - 1, 14)
+    assert pvk.limit(10000) == 9000 and pvk.least(14) == 556
+    assert pvk.limit(556) == 500 and not pvk.fits(555, 14)
+    assert pvk.limit(10000, True) == 7300 and pvk.least(14, True) == 678  # бюджет с НДС: ÷ 1,22
+    assert pvk.limit(678, True) == 500 and not pvk.fits(677, 14, True)
     forty = "Маникюр и педикюр в салоне у дома, запись"[:40]
     assert len(forty) == 40 and not ads.pair_problem({"title": forty, "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])
     assert ads.pair_problem({"title": forty + "ь", "text": "Текст объявления"}, [], "", [], limits=ads.LIMITS["vk_ads"])

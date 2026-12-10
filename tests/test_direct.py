@@ -90,7 +90,9 @@ def make(marker="abc"):
 
 def test_spec_stays_within_approved_sum():
     s = make()
-    assert s["limit"] * direct.VAT <= PLAN["budget"] and (s["start"], s["end"]) == ("2026-12-02", "2026-12-15")
+    assert s["limit"] <= PLAN["budget"] and not s["with_vat"] and (s["start"], s["end"]) == ("2026-12-02", "2026-12-15")
+    taxed = direct.spec({**PLAN, "with_vat": True}, "https://example.com/", KW, "abc", 5, date(2026, 12, 1))
+    assert taxed["with_vat"] and taxed["limit"] == int(PLAN["budget"] * 0.9 / 1.22)  # с НДС: налог вычитаем
     body = direct.campaign(s)["UnifiedCampaign"]["BiddingStrategy"]["Search"]["WbMaximumClicks"]
     assert body["CustomPeriodBudget"]["AutoContinue"] == "NO" and body["BidCeiling"] == 150_000_000
 

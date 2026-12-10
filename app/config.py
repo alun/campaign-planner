@@ -51,8 +51,6 @@ class Settings:
     telegram_admin_chat_id: str | None = None
     # Раннер очереди в веб-процессе. В Kubernetes выключен: задачи берёт отдельный под-воркер (python -m app.worker)
     jobs_in_web: bool = True
-    # Сумма, которую вводит владелец, включает НДС. По умолчанию нет: балансы Директа и VK уже без НДС, ими и тратится
-    budget_with_vat: bool = False
 
 
 def load() -> Settings:
@@ -87,7 +85,6 @@ def load() -> Settings:
         vk_own_keys=os.environ.get("VK_OWN_KEYS", "1") != "0",
         telegram_admin_chat_id=os.environ.get("TELEGRAM_ADMIN_CHAT_ID") or None,
         jobs_in_web=os.environ.get("JOBS_IN_WEB", "1") != "0",
-        budget_with_vat=os.environ.get("BUDGET_WITH_VAT") == "1",
     )
 
 

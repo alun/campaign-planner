@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
-from app import platforms, telegram
+from app import direct, platforms, telegram
 from app.config import settings
 from app.db import Business, Check, Draft, Event, Plan, get_session, utcnow
 from app.errors import UserError
@@ -26,7 +26,7 @@ async def why_stop(pf, conn, d: Draft, approved: int) -> str | None:
     """Почему кампанию нужно остановить. Невключённые не проверяем."""
     if (await pf.status(conn, d.campaign_id))["State"] != "ON":
         return None
-    spent = await pf.spent(conn, d.campaign_id)
+    spent = await pf.spent(conn, d.campaign_id) * direct.vat(d.spec.get("with_vat"))  # в единицах утверждённой суммы
     if spent >= approved * STOP:
         return f"потрачено {spent:.0f} ₽ из {approved} ₽"
     changed = MONEY & set(await pf.check(conn, d.campaign_id, d.spec, d.geo))

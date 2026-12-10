@@ -1,4 +1,4 @@
-"""Статистика из отчётов Директа (Reports API). Деньги — с НДС или без, как утверждённая сумма (BUDGET_WITH_VAT)."""
+"""Статистика из отчётов Директа (Reports API). Деньги — с НДС или без, как утверждённая сумма (spec["with_vat"])."""
 
 import asyncio
 import logging
@@ -29,11 +29,11 @@ def parse(tsv: str) -> list[dict]:
     return out
 
 
-async def fetch(token: str, kind: str, cid: int, fields: list[str], goals: list[int] = ()) -> list[dict]:
+async def fetch(token: str, kind: str, cid: int, fields: list[str], goals: list[int] = (), with_vat: bool = False) -> list[dict]:
     params = {"SelectionCriteria": {"Filter": [{"Field": "CampaignId", "Operator": "IN", "Values": [str(cid)]}]},
               "FieldNames": [*fields, "Impressions", "Clicks", "Cost", *(["Conversions"] if goals else [])],
               "ReportName": f"shoutout-{cid}-{secrets.token_hex(6)}", "ReportType": kind, "DateRangeType": "ALL_TIME",
-              "Format": "TSV", "IncludeVAT": "YES" if direct.VAT > 1 else "NO"}
+              "Format": "TSV", "IncludeVAT": "YES" if with_vat else "NO"}
     if goals:
         params |= {"Goals": [str(g) for g in goals], "AttributionModels": ["AUTO"]}
     headers = {"Authorization": f"Bearer {token}", "Accept-Language": "ru", "processingMode": "auto",
@@ -58,14 +58,15 @@ async def fetch(token: str, kind: str, cid: int, fields: list[str], goals: list[
 
 
 async def spent(token: str, cid: int) -> float:
+    """Без НДС: сравнивает автопауза, переводя в единицы утверждённой суммы сама."""
     return sum(r["cost"] for r in await fetch(token, "CAMPAIGN_PERFORMANCE_REPORT", cid, ["Date"]))
 
 
 async def stats(token: str, cid: int, s: dict, keep: set[str], goals: list[int]) -> dict:
     """Настоящие цифры в том же виде, что и демо: правила корректировок не знают, откуда они."""
-    days = await fetch(token, "CAMPAIGN_PERFORMANCE_REPORT", cid, ["Date"], goals)
-    by_ad = await fetch(token, "AD_PERFORMANCE_REPORT", cid, ["AdId"], goals)
-    queries = await fetch(token, "SEARCH_QUERY_PERFORMANCE_REPORT", cid, ["Query"], goals)
+    days = await fetch(token, "CAMPAIGN_PERFORMANCE_REPORT", cid, ["Date"], goals, s.get("with_vat", False))
+    by_ad = await fetch(token, "AD_PERFORMANCE_REPORT", cid, ["AdId"], goals, s.get("with_vat", False))
+    queries = await fetch(token, "SEARCH_QUERY_PERFORMANCE_REPORT", cid, ["Query"], goals, s.get("with_vat", False))
     where = {ad: place for place, ad in (await direct.ad_ids(token, cid, s)).items()}
     metrics = ("shows", "clicks", "cost", "conversions")
     ads = []

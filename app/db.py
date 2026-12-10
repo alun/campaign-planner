@@ -4,7 +4,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, LargeBinary, String, Text, create_engine
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, LargeBinary, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import settings
@@ -41,6 +41,8 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_login_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Бюджет вводит с НДС. По умолчанию без: так же, как деньги на балансе кабинетов Директа и VK
+    budget_with_vat: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class AdAccount(Base):
@@ -159,6 +161,7 @@ class Plan(Base):
     state: Mapped[str] = mapped_column(String(32))  # running | ready
     error: Mapped[str | None] = mapped_column(Text)
     budget: Mapped[int]  # ₽, сколько утвердил владелец
+    budget_with_vat: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # настройка владельца на момент плана
     days: Mapped[int]
     name: Mapped[str | None] = mapped_column(String(255))  # своё название владельца
     forecast: Mapped[dict | None] = mapped_column(JSON)

@@ -33,18 +33,18 @@ def conn(acc: AdAccount) -> str:
 
 # --- деньги
 
-def limit(budget: int) -> int:
+def limit(budget: int, with_vat: bool = False) -> int:
     """Сколько записать в кабинет, чтобы не выйти за утверждённую сумму."""
-    return direct.limit(budget)
+    return direct.limit(budget, with_vat)
 
 
-def least(days: int) -> int:
+def least(days: int, with_vat: bool = False) -> int:
     """Наименьшая утверждённая сумма (с запасом), которую площадка примет на этот срок."""
-    return int(-(-forecast.MIN_PER_DAY * days * direct.VAT // direct.RESERVE))
+    return int(-(-forecast.MIN_PER_DAY * days * direct.vat(with_vat) // direct.RESERVE))
 
 
-def fits(budget: int, days: int) -> bool:
-    return limit(budget) >= forecast.MIN_PER_DAY * days
+def fits(budget: int, days: int, with_vat: bool = False) -> bool:
+    return limit(budget, with_vat) >= forecast.MIN_PER_DAY * days
 
 
 # --- сохранение и сверка
@@ -96,6 +96,7 @@ async def marking_read(token: str) -> dict | None:
 
 
 async def spent(token: str, cid: int) -> float:
+    """Расход без НДС, как деньги кабинета."""
     return await reports.spent(token, cid)
 
 
@@ -152,9 +153,10 @@ async def lower(token: str, cid: int, s: dict, approved: int, budget: int) -> di
     days = (datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])).days + 1
     if not 0 < budget < approved:
         raise UserError(f"Новая сумма должна быть меньше {approved} ₽. Увеличить можно только новым планом.")
-    if not fits(budget, days):
-        raise UserError(f"Директ не примет меньше {least(days)} ₽ на {days} дн.")
-    values = {"limit": limit(budget), "approved": budget}
+    with_vat = s.get("with_vat", False)
+    if not fits(budget, days, with_vat):
+        raise UserError(f"Директ не примет меньше {least(days, with_vat)} ₽ на {days} дн.")
+    values = {"limit": limit(budget, with_vat), "approved": budget}
     await direct.set_limit(token, cid, {**s, **values})
     return values
 

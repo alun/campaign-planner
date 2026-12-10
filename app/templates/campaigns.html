@@ -20,7 +20,7 @@
     {% if vk %}<p><label class="check"><input type="radio" name="platform" value="yandex_direct" checked> Яндекс Директ: Поиск и сайты-партнёры</label>
       <label class="check"><input type="radio" name="platform" value="vk_ads"> VK Реклама: ленты ВКонтакте и Одноклассников, кабинет № {{ vk.external_id }}</label></p>{% endif %}
     <div class="cols row">
-      <label class="field">Бюджет{{ vat }}, ₽<input name="budget" inputmode="numeric" required value="10000"></label>
+      <label class="field">Бюджет{{ vat(user.budget_with_vat) }}, ₽<input name="budget" inputmode="numeric" required value="10000"></label>
       <label class="field">Дней<input name="days" type="number" min="7" max="90" required value="14"></label>
       <button class="btn btn-ya-plain" type="submit">Составить план</button>
     </div>

@@ -253,6 +253,18 @@ def disconnect_account(request: Request):
     return RedirectResponse("/account", status_code=303)
 
 
+@app.post("/account/vat")
+async def set_vat(request: Request):
+    """Как владелец вводит бюджет: с НДС или без. Касается новых планов, у составленных режим уже записан."""
+    user = current_user(request)
+    if user:
+        form = await business.read_form(request)
+        with get_session() as s:
+            s.get(User, user.id).budget_with_vat = (form.get("vat") or [""])[0] == "with"
+            s.commit()
+    return RedirectResponse("/account", status_code=303)
+
+
 @app.post("/logout")
 def logout(request: Request):
     request.session.clear()

@@ -9,6 +9,16 @@
 </div>
 
 <div class="card">
+  <h2>{{ icon("campaigns") }}Бюджет и НДС</h2>
+  <form method="post" action="/account/vat">
+    <p><label class="check"><input type="radio" name="vat" value="without"{% if not user.budget_with_vat %} checked{% endif %}> Ввожу бюджет без НДС, как деньги на балансе Директа и VK</label>
+      <label class="check"><input type="radio" name="vat" value="with"{% if user.budget_with_vat %} checked{% endif %}> Ввожу бюджет с НДС, как плачу при пополнении: сервис вычтет 22%</label></p>
+    <p class="muted">Касается новых планов. У уже составленных планов и кампаний остаётся режим, в котором их составили.</p>
+    <button class="btn btn-ya-plain" type="submit">Сохранить</button>
+  </form>
+</div>
+
+<div class="card">
   <h2>{{ icon("campaigns") }}Рекламный кабинет Директа</h2>
   {% if not account %}
     <p>Чтобы сервис мог создавать и запускать рекламу, подключите кабинет Яндекс Директа и Метрику.

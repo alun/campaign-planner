@@ -20,7 +20,7 @@
   <div data-part="{{ part }}actions?load={{ load }}" aria-busy="true"><p class="loading">Проверяем, что можно сделать сейчас…</p></div>
   <details><summary>Снизить бюджет</summary>
   <form method="post" action="/plan/{{ p.public_id }}/campaign/limit">
-    <label>Новая сумма{{ vat }}, меньше {{ approved|money }} ₽<input name="budget" inputmode="numeric"></label>
+    <label>Новая сумма{{ vat(p.budget_with_vat) }}, меньше {{ approved|money }} ₽<input name="budget" inputmode="numeric"></label>
     <button class="btn btn-secondary" type="submit">Снизить</button></form></details>
   {% if not is_vk %}<details><summary>Изменить минус-слова и предел цены клика</summary>
   <form method="post" action="/plan/{{ p.public_id }}/campaign/minus">

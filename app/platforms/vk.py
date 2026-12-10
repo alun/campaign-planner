@@ -20,7 +20,7 @@ TITLE = "VK Реклама"
 WHERE = "в VK Рекламе"
 AGAIN = "Нажмите «Сохранить» ещё раз: уже созданное не задвоится."
 NotFound = vk.NotFound
-RESERVE, VAT = direct.RESERVE, direct.VAT  # как в Директе: лимит — 90% утверждённого, без НДС (ВК-15)
+RESERVE = direct.RESERVE  # как в Директе: лимит — 90% утверждённого, без НДС (ВК-15)
 MIN_LIMIT, STEP = 500, 100  # currencies.json, RUB, 08.12.2026: min_budget_limit и budget_limit_step
 TITLE_MAX, TEXT_MAX = 40, 90
 # «О рекламодателе» в объявлении: продавец при дистанционной продаже товаров (закон о рекламе), иначе модерация отклонит.
@@ -92,21 +92,21 @@ def conn(acc: VkAccount) -> "str | vk.Own":
 
 # --- деньги
 
-def limit(budget: int) -> int:
+def limit(budget: int, with_vat: bool = False) -> int:
     """Лимит кампании в VK: 90% утверждённого без НДС, вниз до шага VK."""
-    return int(budget * RESERVE / VAT) // STEP * STEP
+    return int(budget * RESERVE / direct.vat(with_vat)) // STEP * STEP
 
 
-def least(days: int) -> int:
+def least(days: int, with_vat: bool = False) -> int:
     """Наименьшая утверждённая сумма, при которой лимит не ниже минимума VK. Минимум VK — на весь срок, не на день."""
-    budget = math.ceil(MIN_LIMIT * VAT / RESERVE)
-    while limit(budget) < MIN_LIMIT:
+    budget = math.ceil(MIN_LIMIT * direct.vat(with_vat) / RESERVE)
+    while limit(budget, with_vat) < MIN_LIMIT:
         budget += 1
     return budget
 
 
-def fits(budget: int, days: int) -> bool:
-    return limit(budget) >= MIN_LIMIT  # API на паузе принимает и 0, поэтому проверяем сами (docs/vk-ads.md, 3)
+def fits(budget: int, days: int, with_vat: bool = False) -> bool:
+    return limit(budget, with_vat) >= MIN_LIMIT  # API на паузе принимает и 0, поэтому проверяем сами (docs/vk-ads.md, 3)
 
 
 # --- утверждённая версия
@@ -152,7 +152,7 @@ async def spec(sudo: str, plan: dict, b, marker: str, form: dict, pics: list) ->
             counter = await _counter(token, b.url)
         except UserError:
             counter = None
-    return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"]), "start": s["start"],
+    return {"name": s["name"], "marker": marker, "url": b.url, "limit": limit(plan["budget"], plan.get("with_vat")), "with_vat": s["with_vat"], "start": s["start"],
             "end": s["end"], "regions": [] if point else await _regions(sudo, city), "point": point, "minus": s["minus"], "utm": UTM,
             "icon": "business" if b.icon_from not in (None, "not_found") else pics[0].id,
             "images": [i.id for i in pics], "groups": groups, "about": about, "counter": counter}
@@ -375,10 +375,10 @@ async def marking_read(sudo: str) -> dict:
 
 
 async def spent(sudo: str, cid: int) -> float:
-    """Расход в тех же единицах, что утверждённая сумма: в кабинете VK он без НДС, с BUDGET_WITH_VAT=1 добавляем налог."""
+    """Расход без НДС, как в кабинете VK и в Директе (reports.spent)."""
     items = (await vk.call("GET", "/api/v2/statistics/ad_plans/summary.json", sudo=sudo, params={"id": cid})).get("items") or []
     base = ((items[0].get("total") or {}).get("base") or {}) if items else {}
-    return float(base.get("spent") or 0) * VAT
+    return float(base.get("spent") or 0)
 
 
 def _where(s: dict, groups: list[dict], banners: list[dict]) -> dict[int, tuple[int, int]]:
@@ -415,7 +415,7 @@ async def stats(sudo: str, cid: int, s: dict, keep: set[str], goals: list[int], 
             for row in item.get("rows") or []:
                 base = row.get("base") or {}
                 got = {"shows": int(base.get("shows") or 0), "clicks": int(base.get("clicks") or 0),
-                       "cost": float(base.get("spent") or 0) * VAT}
+                       "cost": float(base.get("spent") or 0) * direct.vat(s.get("with_vat"))}
                 if not any(got.values()):  # VK отдаёт и дни без показов — как у Директа, их не показываем
                     continue
                 day = days.setdefault(row["date"], {"date": row["date"], **zero})
@@ -517,9 +517,10 @@ async def suspend(sudo: str, cid: int) -> None:
 async def lower(sudo: str, cid: int, s: dict, approved: int, budget: int) -> dict:
     if not 0 < budget < approved:
         raise UserError(f"Новая сумма должна быть меньше {approved} ₽. Увеличить можно только новым планом.")
-    if not fits(budget, 0):
-        raise UserError(f"VK не примет меньше {least(0)} ₽ на кампанию.")
-    values = {"limit": limit(budget), "approved": budget}
+    with_vat = s.get("with_vat", False)
+    if not fits(budget, 0, with_vat):
+        raise UserError(f"VK не примет меньше {least(0, with_vat)} ₽ на кампанию.")
+    values = {"limit": limit(budget, with_vat), "approved": budget}
     await _set(sudo, cid, {"budget_limit": str(values["limit"])})
     return values
 

@@ -73,7 +73,7 @@ def demo_stats(plan: Plan, kw: dict, scenario: str, seed: int, today: date) -> d
     junk = [j for j in JUNK if not any(same(w, k) for w in j.split() for k in known)][:2]
     real = [(n, p) for n, g in enumerate(groups) if g["ads"] for p in g["phrases"]]
     queries: dict[str, dict] = {}
-    spend = direct.limit(plan.budget) * 0.8
+    spend = direct.limit(plan.budget, plan.budget_with_vat) * 0.8
     for _ in range(int(spend / cpc) if real else 0):
         n, phrase = rng.choice(real)
         bad = bool(junk) and rng.random() < 0.25

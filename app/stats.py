@@ -60,9 +60,9 @@ def current(spec: dict) -> dict:
     return {"minus": spec["minus"], "ceiling": spec["ceiling"], "off": spec.get("off") or []}
 
 
-def net(data: dict) -> dict:
+def net(data: dict, with_vat: bool = False) -> dict:
     """Предел цены клика в Директе без НДС, поэтому правила считают расход тоже без НДС (если отчёт с НДС — вычитаем)."""
-    cut = lambda rows: [{**r, "cost": r["cost"] / direct.VAT} for r in rows]  # noqa: E731
+    cut = lambda rows: [{**r, "cost": r["cost"] / direct.vat(with_vat)} for r in rows]  # noqa: E731
     return {**data, **{k: cut(data[k]) for k in ("days", "ads", "queries")}}
 
 
@@ -71,7 +71,7 @@ def advice(spec: dict, st: Stat, platform: str | None = None) -> list[dict]:
     Для VK правки пока не предлагаем: предела цены клика у него нет, запросов в отчётах тоже (ВК-23)."""
     if platform == platforms.VK:
         return []
-    return adjust.recommend(current(spec), net(st.data), st.log) if st.data and st.goals else []
+    return adjust.recommend(current(spec), net(st.data, spec.get("with_vat", False)), st.log) if st.data and st.goals else []
 
 
 async def _refresh(stat_id: int, pf, conn, d: Draft, keep: set[str], goals: list[int], metrika: str | None = None) -> None:

@@ -70,7 +70,7 @@ def _set_draft(draft_id: int, **values) -> None:
         s.commit()
 
 
-async def _forecast(b: Business, budget: int, days: int) -> dict:
+async def _forecast(b: Business, budget: int, days: int, with_vat: bool = False) -> dict:
     acc = _account(b)
     if not acc:
         return {"error": "Подключите кабинет Директа, чтобы увидеть прогноз кликов."}
@@ -80,14 +80,14 @@ async def _forecast(b: Business, budget: int, days: int) -> dict:
                                          b.keywords["region_ids"])
     except UserError as e:
         return {"error": str(e)}
-    return {"monthly": monthly, **forecast.estimate(monthly, direct.limit(budget), days)}
+    return {"monthly": monthly, **forecast.estimate(monthly, direct.limit(budget, with_vat), days)}
 
 
-async def _task(plan_id: int, b: Business, budget: int, days: int, platform: str = platforms.DIRECT) -> None:
+async def _task(plan_id: int, b: Business, budget: int, days: int, platform: str = platforms.DIRECT, with_vat: bool = False) -> None:
     values: dict = {"state": "ready", "error": None}
     try:
         if platform == platforms.DIRECT:
-            values["forecast"] = await _forecast(b, budget, days)
+            values["forecast"] = await _forecast(b, budget, days, with_vat)
         else:  # у VK прогноза по запросам нет: фразы для него — интерес аудитории, а не поиск
             if b.icon_from is None:  # иконка объявлений — с сайта, один раз на бизнес (ВК-06)
                 await icons.find_for(b)
@@ -165,17 +165,18 @@ async def create(request: Request, business_id: str, tasks: BackgroundTasks):
         budget, days = int(form["budget"][0].replace(" ", "")), int(form["days"][0])
     except (KeyError, ValueError):
         return error_page(request, "Не поняли сумму или срок", "Введите целые числа: сумму в рублях и число дней.")
+    with_vat = current_user(request).budget_with_vat  # режим НДС фиксируется в плане: смена настройки не трогает старые
     # минимум площадки относится к сумме без НДС и без запаса
-    if not 7 <= days <= forecast.MAX_DAYS or budget > 1_000_000 or not pf.fits(budget, days):
+    if not 7 <= days <= forecast.MAX_DAYS or budget > 1_000_000 or not pf.fits(budget, days, with_vat):
         per = f"для {max(days, 7)} дней " if platform == platforms.DIRECT else "на кампанию "
         return error_page(request, f"Такой бюджет {pf.TITLE} не примет",
-                          f"Срок — от 7 до 90 дней, бюджет — не меньше {pf.least(max(days, 7))} ₽ {per}"
+                          f"Срок — от 7 до 90 дней, бюджет — не меньше {pf.least(max(days, 7), with_vat)} ₽ {per}"
                           "(с запасом) и не больше 1 000 000 ₽.")
     with get_session() as s:
-        p = Plan(business_id=b.id, state="running", budget=budget, days=days, platform=platform)
+        p = Plan(business_id=b.id, state="running", budget=budget, days=days, platform=platform, budget_with_vat=with_vat)
         s.add(p)
         s.commit()
-    tasks.add_task(_task, p.id, b, budget, days, platform)
+    tasks.add_task(_task, p.id, b, budget, days, platform, with_vat)
     return RedirectResponse(f"/plan/{p.public_id}", status_code=303)
 
 
@@ -199,7 +200,7 @@ def retry(request: Request, plan_id: str, tasks: BackgroundTasks):
         n = s.execute(update(Plan).where(Plan.id == p.id, Plan.state == "ready").values(state="running", error=None)).rowcount
         s.commit()
     if n:  # второе нажатие задачу не повторит
-        tasks.add_task(_task, p.id, b, p.budget, p.days, p.platform)
+        tasks.add_task(_task, p.id, b, p.budget, p.days, p.platform, p.budget_with_vat)
     return back
 
 
@@ -210,13 +211,13 @@ async def show(request: Request, plan_id: str):
         return RedirectResponse("/", status_code=303)
     p, b = found
     d, pf = _draft(p.id), platforms.of(p)
-    return render(request, "plan.html", user=current_user(request), p=p, b=b, pf=pf, f=forecast.view(p.forecast, pf.limit(p.budget), p.days),
+    return render(request, "plan.html", user=current_user(request), p=p, b=b, pf=pf, f=forecast.view(p.forecast, pf.limit(p.budget, p.budget_with_vat), p.days),
                   stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
                   pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, pic_sources=images.SOURCES, max_upload=images.MAX_UPLOAD,
                   pic_wide=lambda im: pf.SMALL_WIDE or images.has_wide(im),
-                  warnings=topics.warnings(b.profile or {}), limit=pf.limit(p.budget), running=p.state == "running",
+                  warnings=topics.warnings(b.profile or {}), limit=pf.limit(p.budget, p.budget_with_vat), running=p.state == "running",
                   about=_last_about(b.id) if p.platform == platforms.VK else "", icon_ok=_icon_ok(b), icon_min=icons.MIN)
 
 
@@ -507,7 +508,7 @@ async def save_draft(request: Request, plan_id: str, tasks: BackgroundTasks):
         pics = [i for i in have if i.chosen and i.state == "ready"]
         if any(i.state == "running" for i in have):
             return error_page(request, "Картинки ещё рисуются", "Дождитесь картинок или сохраните черновик, когда они будут готовы.")
-        plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days, "name": p.name}
+        plan = {"ads": p.ads, "forecast": p.forecast, "budget": p.budget, "days": p.days, "name": p.name, "with_vat": p.budget_with_vat}
         try:
             spec = await pf.spec(pf.conn(acc), plan, b, secrets.token_hex(3), form, pics)
         except UserError as e:
