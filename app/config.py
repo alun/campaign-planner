@@ -61,6 +61,7 @@ class Settings:
     agent_idle_minutes: int = 30
     agent_max_pods: int = 10
     agent_user_budget: int = 3_000_000  # токенов модели на пользователя в сутки
+    agent_history_days: int = 90  # сколько хранить разговоры
 
 
 def load() -> Settings:
@@ -104,6 +105,7 @@ def load() -> Settings:
         agent_idle_minutes=int(os.environ.get("AGENT_IDLE_MINUTES") or 30),
         agent_max_pods=int(os.environ.get("AGENT_MAX_PODS") or 10),
         agent_user_budget=int(os.environ.get("AGENT_USER_BUDGET") or 3_000_000),
+        agent_history_days=int(os.environ.get("AGENT_HISTORY_DAYS") or 90),
     )
 
 

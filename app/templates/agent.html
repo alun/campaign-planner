@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="agent-head">
+  <h1>Агент <span class="tag tag-plain">эксперимент</span></h1>
+  <div class="agent-actions">
+    {% if convs %}
+    <details class="convs">
+      <summary>Разговоры: {{ convs|length }}</summary>
+      <div class="convs-list">
+        {% for x in convs %}<a href="/agent?c={{ x.public_id }}"{% if conv and x.id == conv.id %} aria-current="page"{% endif %}>
+          <span>{{ x.title }}</span><small class="muted">{{ x.updated_at.strftime("%d.%m %H:%M") }}</small></a>{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+    {% if conv %}<a class="btn btn-secondary" href="/agent">{{ icon("plus") }}Новый разговор</a>{% endif %}
+  </div>
+</div>
+
+<div class="card chat">
+  <div class="feed" id="feed" aria-live="polite">
+    {% if not feed %}
+    <div class="empty" id="empty">
+      <p>Спросите о своей рекламе: агент видит кабинеты Директа и VK и Метрику, считает и рисует графики.
+        Менять что-либо в кабинетах он не может.</p>
+      <div class="hints">
+        {% for h in ["Как дела у рекламы за последнюю неделю?", "Куда уходят деньги в Директе?", "Хватит ли бюджета до конца кампании?", "Нарисуй расход по дням за две недели", "Откуда приходят заявки?"] %}
+        <button type="button" class="hint">{{ h }}</button>{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    {% for m in feed %}
+      {% if m.role == "user" %}<div class="msg user">{{ m.text }}</div>
+      {% elif m.role == "agent" %}<div class="msg agent">{{ md(m.text)|safe }}</div>
+      {% elif m.role == "tool" %}<div class="step {{ m.data.status if m.data else '' }}">{{ m.text }}</div>
+      {% elif m.role == "chart" and charts.get(m.data.id) %}{% with c = charts[m.data.id] %}{% set chart, svg, palette, chart_id = c.chart, c.svg, c.palette, c.chart_id %}<div class="msg chart">{% include "_agent_chart.html" %}</div>{% endwith %}
+      {% elif m.role == "note" %}<div class="note">{{ m.text }}</div>
+      {% elif m.role == "error" %}<div class="note warn">{{ m.text }}</div>
+      {% endif %}
+    {% endfor %}
+  </div>
+  <form class="composer" id="composer">
+    <textarea id="message" rows="2" maxlength="4000" placeholder="Спросите агента…" required></textarea>
+    <button class="btn btn-ya-plain" type="submit" id="send">Отправить</button>
+  </form>
+  {% if conv %}
+  <form method="post" action="/agent/c/{{ conv.public_id }}/delete" class="drop" onsubmit="return confirm('Удалить разговор? Его нельзя будет вернуть.')">
+    <button class="btn btn-link" type="submit">Удалить разговор</button></form>
+  {% endif %}
+</div>
+
+<style>
+  main { max-width:900px; }
+  .agent-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
+  .agent-head h1 { margin:0; font-size:26px; } .agent-head .tag { font-size:12px; vertical-align:middle; }
+  .agent-actions { display:flex; gap:10px; align-items:center; }
+  .convs { position:relative; } .convs summary { cursor:pointer; padding:10px 14px; border-radius:10px; background:var(--line); font-weight:600; list-style:none; }
+  .convs-list { position:absolute; right:0; top:calc(100% + 6px); z-index:5; width:min(360px, 90vw); max-height:60vh; overflow-y:auto; padding:6px;
+    background:var(--card); border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.08); }
+  .convs-list a { display:flex; justify-content:space-between; gap:10px; padding:8px 10px; border-radius:8px; color:inherit; text-decoration:none; }
+  .convs-list a span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .convs-list a:hover, .convs-list a[aria-current] { background:var(--bg); }
+  .chat { display:flex; flex-direction:column; padding:0; overflow:visible; }
+  .feed { display:flex; flex-direction:column; gap:10px; padding:20px; min-height:45vh; }
+  .msg { max-width:100%; line-height:1.5; } .msg > :first-child { margin-top:0; } .msg > :last-child { margin-bottom:0; }
+  .msg.user { align-self:flex-end; max-width:80%; background:var(--bg); border-radius:14px 14px 4px 14px; padding:10px 14px; white-space:pre-wrap; }
+  .msg.agent table { border-collapse:collapse; margin:8px 0; font-size:14px; display:block; overflow-x:auto; }
+  .msg.agent th, .msg.agent td { border-bottom:1px solid var(--line); padding:6px 10px; text-align:left; }
+  .msg.agent td:not(:first-child), .msg.agent th:not(:first-child) { text-align:right; font-variant-numeric:tabular-nums; }
+  .msg.chart { border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .step { color:var(--muted); font-size:13px; } .step::before { content:"✓ "; color:var(--ok); } .step.failed::before { content:"✕ "; color:var(--warn); }
+  .step.started::before { content:""; } .note { color:var(--muted); font-size:13px; font-style:italic; } .note.warn { color:var(--warn); font-style:normal; }
+  .empty p { color:var(--muted); margin-top:0; } .hints { display:flex; flex-wrap:wrap; gap:8px; }
+  .hint { border:1px solid var(--line); background:var(--card); border-radius:18px; padding:8px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  .hint:hover { background:var(--bg); }
+  .composer { position:sticky; bottom:0; display:flex; gap:10px; align-items:flex-end; padding:12px 20px; background:var(--card);
+    border-top:1px solid var(--line); border-radius:0 0 14px 14px; }
+  .composer textarea { margin:0; resize:vertical; max-height:40vh; } .composer .btn { flex:none; }
+  .composer .btn:disabled { opacity:.5; cursor:default; }
+  .drop { padding:0 20px 12px; text-align:right; } .drop .btn { font-size:13px; color:var(--muted); padding:4px 0; }
+</style>
+<script>
+(() => {
+  const feed = document.getElementById("feed"), form = document.getElementById("composer"), box = document.getElementById("message"),
+        send = document.getElementById("send");
+  let conversation = {{ (conv.public_id if conv else "")|tojson }}, status = null;
+
+  const add = (cls, html, text) => {
+    document.getElementById("empty")?.remove();
+    const el = document.createElement("div");
+    el.className = cls;
+    if (html !== undefined) el.innerHTML = html; else el.textContent = text;
+    feed.append(el);
+    el.scrollIntoView({ block: "end", behavior: "smooth" });
+    return el;
+  };
+  const setStatus = text => {
+    if (!status) status = add("loading", undefined, text);
+    else status.textContent = text;
+    feed.append(status);
+  };
+  const clearStatus = () => { status?.remove(); status = null; };
+
+  async function chart(id) {
+    const r = await fetch(`/agent/chart/${encodeURIComponent(id)}?embed=1`);
+    if (r.ok) add("msg chart", await r.text());
+  }
+
+  async function ask(text) {
+    add("msg user", undefined, text);
+    box.value = ""; box.disabled = send.disabled = true;
+    setStatus("Агент думает…");
+    try {
+      const r = await fetch("/agent/turn", { method: "POST", headers: { "content-type": "application/json" },
+                                             body: JSON.stringify({ message: text, conversation }) });
+      if (!r.ok || !r.body) throw new Error();
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let tail = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const lines = (tail + dec.decode(value, { stream: true })).split("\n");
+        tail = lines.pop();
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const e = JSON.parse(line);
+          if (e.type === "conversation" && e.id !== conversation) {
+            conversation = e.id;
+            history.replaceState(null, "", `/agent?c=${e.id}`);
+          } else if (e.type === "tool" && e.status === "started") setStatus(e.text + "…");
+          else if (e.type === "tool") {
+            clearStatus();
+            add(`step ${e.status}`, undefined, e.text);
+            if (e.chart) await chart(e.chart.id);
+            setStatus("Агент думает…");
+          } else if (e.type === "message") { clearStatus(); add("msg agent", e.html); setStatus("Агент думает…"); }
+          else if (e.type === "note") add("note", undefined, e.text);
+          else if (e.type === "error") { clearStatus(); add("note warn", undefined, e.message); }
+        }
+      }
+    } catch {
+      add("note warn", undefined, "Связь с агентом прервалась. Обновите страницу: ответ, если он был, сохранится в разговоре.");
+    } finally {
+      clearStatus();
+      box.disabled = send.disabled = false;
+      box.focus();
+    }
+  }
+
+  form.addEventListener("submit", e => { e.preventDefault(); const t = box.value.trim(); if (t) ask(t); });
+  box.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+  document.querySelectorAll(".hint").forEach(b => b.addEventListener("click", () => ask(b.textContent.trim())));
+  feed.lastElementChild?.scrollIntoView({ block: "end" });
+})();
+</script>
+{% endblock %}

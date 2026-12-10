@@ -44,6 +44,8 @@ def _section(path: str) -> str:
     parts = path.strip("/").split("/")
     if parts[0] == "plan" or parts[0] == "business" and parts[-1] in ("campaigns", "plan"):
         return "campaigns"
+    if parts[0] == "agent":
+        return "agent"
     if parts[0] == "account":
         return "account"
     if parts[0] == "business":
@@ -60,7 +62,9 @@ def _nav(request: Request, user: User, b: Business | None) -> dict:
         acc = s.scalar(select(AdAccount).where(AdAccount.user_id == user.id))
         plans = s.scalar(select(func.count()).select_from(Plan).where(Plan.business_id == b.id)) if b else 0
     phrases = sum(len(g["phrases"]) for g in ((b.keywords or {}).get("groups") or [])) if b else 0
-    return {"b": b, "sites": sites, "acc": acc, "plans": plans, "phrases": phrases, "section": _section(request.url.path)}
+    from app import agent  # agent зависит от web
+    return {"b": b, "sites": sites, "acc": acc, "plans": plans, "phrases": phrases, "section": _section(request.url.path),
+            "agent": agent.chat_on(user)}
 
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:

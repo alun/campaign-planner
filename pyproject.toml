@@ -16,6 +16,7 @@ dependencies = [
     "pillow>=13.0.0",
     "websockets>=14",
     "python-multipart>=0.0.34",
+    "markdown>=3.11.4",
 ]
 
 [dependency-groups]

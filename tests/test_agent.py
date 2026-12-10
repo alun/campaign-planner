@@ -1,15 +1,19 @@
 import asyncio
+import base64
 import dataclasses
+import gzip
+import hashlib
 import json
 from datetime import timedelta
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app import agent, mcp
-from app.db import AgentPod, AgentUsage, User, get_session, utcnow
+from app.db import (AgentConversation, AgentMessage, AgentPod, AgentSessionChunk, AgentUsage, User, get_session,
+                    utcnow)
 from app.errors import UserError
 from app.main import app
 from tests.test_flow import _login
@@ -156,25 +160,162 @@ def _bearer(key):
 def test_codex_events():
     chart = {"type": "item.completed", "item": {"type": "mcp_tool_call", "tool": "show_chart", "error": None, "result": {
         "content": [{"type": "text", "text": json.dumps({"chart_id": "c1", "url": "https://x/agent/chart/c1"})}]}}}
-    assert agent.event(chart) == {"type": "tool", "tool": "show_chart", "status": "done",
+    assert agent.event(chart) == {"type": "tool", "tool": "show_chart", "status": "done", "text": "Рисую график",
                                   "chart": {"id": "c1", "url": "https://x/agent/chart/c1"}}
-    assert agent.event({"type": "item.started", "item": {"type": "mcp_tool_call", "tool": "spend"}})["status"] == "started"
+    assert agent.event({"type": "item.started", "item": {"type": "mcp_tool_call", "tool": "spend"}})["text"] == "Считаю расход"
     assert agent.event({"type": "item.completed", "item": {"type": "agent_message", "text": "Привет"}}) == {
         "type": "message", "text": "Привет"}
     assert agent.event({"type": "turn.failed", "error": {"message": "лимит"}}) == {"type": "error", "message": "лимит"}
     assert agent.event({"type": "turn.started"}) is None
 
 
-def test_turn_endpoint(on, monkeypatch):
-    async def turn(user_id, message):
-        yield {"type": "message", "text": f"{user_id}:{message}"}
-        raise UserError("сбой")
-    monkeypatch.setattr(agent, "turn", turn)
+def test_markdown_is_safe():
+    out = agent.md("**Итог**\n\n| Кабинет | ₽ |\n|---|---:|\n| Директ | 100 |\n\n<script>x</script> "
+                   "[плохо](javascript:alert(1)) [график](https://qa/agent/chart/1)")
+    assert "<strong>Итог</strong>" in out and "<table>" in out and "<script>" not in out and "&lt;script&gt;" in out
+    assert 'href="#"' in out and 'href="https://qa/agent/chart/1"' in out and "javascript:" not in out.split("href")[1]
+
+
+class Pod:
+    """Под в памяти: файл разговора Codex только дописывается, как у настоящего; reset() — под пересоздан."""
+
+    def __init__(self):
+        self.files, self.turns, self.puts, self.n = {}, [], [], 0
+
+    def reset(self):
+        self.files = {}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.path == "/session":
+            thread = url.params["thread"]
+            if request.method == "PUT":
+                self.files[thread] = gzip.decompress(request.content)
+                self.puts.append(thread)
+                return httpx.Response(200, json={})
+            raw = self.files.get(thread)
+            if raw is None:
+                return httpx.Response(404)
+            off = int(url.params.get("offset", 0))
+            same = 0 < off <= len(raw) and hashlib.sha256(raw[:off]).hexdigest() == url.params.get("hash")
+            part = raw[off:] if same else raw
+            return httpx.Response(200, json={"mode": "append" if same else "full", "path": f"sessions/2026/12/10/rollout-x-{thread}.jsonl",
+                                             "size": len(raw), "hash": hashlib.sha256(raw).hexdigest(),
+                                             "data": base64.b64encode(gzip.compress(part)).decode()})
+        body = json.loads(request.content)
+        self.turns.append(body)
+        thread = body["thread_id"]
+        events = []
+        if thread is None or thread not in self.files:
+            self.n += 1
+            thread = f"0000000{self.n}-aaaa"
+            self.files[thread] = b""
+            events.append({"type": "thread.started", "thread_id": thread})
+        line = {"type": "response_item", "text": body["message"]}
+        self.files[thread] += (json.dumps(line, ensure_ascii=False) + "\n").encode()
+        if "сожми" in body["message"]:
+            self.files[thread] += (json.dumps({"type": "compacted", "payload": {"message": "Вводная.\n## Контекст\nпекарня"}},
+                                              ensure_ascii=False) + "\n").encode()
+        events += [{"type": "turn.started"},
+                   {"type": "item.started", "item": {"type": "mcp_tool_call", "tool": "show_chart"}},
+                   {"type": "item.completed", "item": {"type": "mcp_tool_call", "tool": "show_chart", "error": None, "result": {
+                       "content": [{"type": "text", "text": json.dumps({"chart_id": "ch1", "url": "u"})}]}}},
+                   {"type": "item.completed", "item": {"type": "agent_message", "text": f"Ответ на: {body['message'][-20:]}"}},
+                   {"type": "turn.completed", "usage": {"input_tokens": 1}}]
+        return httpx.Response(200, content="".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events).encode())
+
+
+def _chat(c, text, conversation=None):
+    r = c.post("/agent/turn", json={"message": text, "conversation": conversation})
+    return [json.loads(x) for x in r.text.splitlines()]
+
+
+def test_chat_history_and_restore(on, monkeypatch):
+    pod = Pod()
+    real = httpx.AsyncClient
+    monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(pod.handler), **kw))
+
+    async def ensure(user_id):
+        return "10.0.0.9"
+    monkeypatch.setattr(agent, "ensure", ensure)
     with TestClient(app) as c:
-        uid = _user("turn")
-        assert c.post("/agent/turn", json={"message": "x"}).status_code == 404  # без входа
+        uid, other = _user("chat"), _user("chat-other")
+        with get_session() as s:
+            s.merge(AgentPod(user_id=uid, pod=f"agent-{uid}", key_enc=agent.encrypt("k"), created_at=utcnow(), active_at=utcnow()))
+            s.commit()
         _login(c, uid)
-        lines = [json.loads(x) for x in c.post("/agent/turn", json={"message": " сводка "}).text.splitlines()]
-        assert lines == [{"type": "message", "text": f"{uid}:сводка"}, {"type": "error", "message": "сбой"}]
-        monkeypatch.setattr(agent, "settings", dataclasses.replace(agent.settings, agent_image=None))
-        assert c.post("/agent/turn", json={"message": "x"}).status_code == 404
+        ev = _chat(c, "Как дела?")
+        conv_id = ev[0]["id"]
+        assert [e["type"] for e in ev] == ["conversation", "tool", "tool", "message", "done"] and ev[2]["chart"]["id"] == "ch1"
+        conv = agent.conversation(uid, conv_id)
+        assert conv.thread_id == "00000001-aaaa" and conv.title == "Как дела?" and conv.session_size == len(pod.files[conv.thread_id])
+        assert [m.role for m in agent.messages(conv.id)] == ["user", "tool", "chart", "agent"]
+
+        ev = _chat(c, "сожми разговор", conv_id)  # Codex сжал разговор: изложение сохраняется, в ленте — служебная строка
+        assert ev[-1] == {"type": "note", "text": agent.COMPACTED}
+        conv = agent.conversation(uid, conv_id)
+        assert conv.summary == "## Контекст\nпекарня" and pod.turns[-1]["thread_id"] == "00000001-aaaa"
+        with get_session() as s:
+            assert len(s.scalars(select(AgentSessionChunk).where(AgentSessionChunk.conversation_id == conv.id)).all()) == 2
+
+        saved = pod.files[conv.thread_id]
+        pod.reset()  # под пересоздан: файл разговора кладётся обратно целиком, разговор Codex тот же
+        _chat(c, "и что дальше?", conv_id)
+        assert pod.puts == ["00000001-aaaa"] and pod.turns[-1]["thread_id"] == "00000001-aaaa"
+        assert pod.files[conv.thread_id].startswith(saved)
+
+        page = c.get(f"/agent?c={conv_id}").text
+        assert "Как дела?" in page and "Ответ на:" in page and "Удалить разговор" in page and "Агент" in page
+        _login(c, other)  # чужой разговор не открывается
+        page = c.get(f"/agent?c={conv_id}").text
+        assert "Как дела?" not in page and "Удалить разговор" not in page
+        assert c.post(f"/agent/c/{conv_id}/delete", follow_redirects=False).status_code == 303
+        assert agent.conversation(uid, conv_id) is not None
+        _login(c, uid)
+        c.post(f"/agent/c/{conv_id}/delete")
+        assert agent.conversation(uid, conv_id) is None
+
+
+def test_chat_continues_from_summary_when_file_is_lost(on, monkeypatch):
+    pod = Pod()
+    real = httpx.AsyncClient
+    monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(pod.handler), **kw))
+
+    async def ensure(user_id):
+        return "10.0.0.9"
+    monkeypatch.setattr(agent, "ensure", ensure)
+    with TestClient(app) as c:
+        uid = _user("seed")
+        with get_session() as s:
+            s.merge(AgentPod(user_id=uid, pod=f"agent-{uid}", key_enc=agent.encrypt("k"), created_at=utcnow(), active_at=utcnow()))
+            s.commit()
+        _login(c, uid)
+        conv_id = _chat(c, "Мой бизнес — пекарня")[0]["id"]
+        _chat(c, "сожми", conv_id)
+        _chat(c, "после сжатия", conv_id)
+        conv = agent.conversation(uid, conv_id)
+        with get_session() as s:  # сохранённый файл испорчен (или не подходит новой версии Codex)
+            s.execute(update(AgentSessionChunk).where(AgentSessionChunk.conversation_id == conv.id).values(data=gzip.compress(b"x")))
+            s.commit()
+        pod.reset()
+        _chat(c, "Что с бюджетом?", conv_id)
+        sent = pod.turns[-1]
+        assert sent["thread_id"] is None and "## Контекст\nпекарня" in sent["message"] and "после сжатия" in sent["message"]
+        assert "Мой бизнес — пекарня" not in sent["message"]  # до изложения — только изложение
+        assert sent["message"].endswith("Что с бюджетом?")
+        conv = agent.conversation(uid, conv_id)
+        assert conv.thread_id == "00000002-aaaa" and conv.session_size == len(pod.files["00000002-aaaa"])
+
+
+def test_old_conversations_are_forgotten(on):
+    with TestClient(app):
+        uid = _user("old")
+        with get_session() as s:
+            old = AgentConversation(user_id=uid, title="old", updated_at=utcnow() - timedelta(days=91))
+            new = AgentConversation(user_id=uid, title="new")
+            s.add_all([old, new])
+            s.commit()
+            s.add(AgentMessage(conversation_id=old.id, role="user", text="x"))
+            s.commit()
+        assert agent.forget_old() >= 1
+        assert [x.title for x in agent.conversations(uid)] == ["new"]

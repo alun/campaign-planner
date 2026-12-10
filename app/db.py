@@ -329,6 +329,48 @@ class AgentPod(Base):
     active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class AgentConversation(Base):
+    """Разговор владельца с агентом. thread_id — разговор Codex; файл разговора Codex хранится кусками (AgentSessionChunk),
+    session_size и session_hash — сколько байт файла уже сохранено и их SHA-256: под отдаёт только новые строки."""
+
+    __tablename__ = "agent_conversations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_public_id)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    thread_id: Mapped[str | None] = mapped_column(String(64))
+    session_path: Mapped[str | None] = mapped_column(String(255))  # путь файла разговора в CODEX_HOME пода
+    session_size: Mapped[int] = mapped_column(BigInteger, default=0)
+    session_hash: Mapped[str | None] = mapped_column(String(64))
+    summary: Mapped[str | None] = mapped_column(Text)  # последнее изложение, которым Codex сжал разговор
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentMessage(Base):
+    """Сообщение в ленте чата: владелец, ответ агента, вызов инструмента, график, служебная строка или ошибка."""
+
+    __tablename__ = "agent_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(8))  # user | agent | tool | chart | note | error
+    text: Mapped[str] = mapped_column(Text)
+    data: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AgentSessionChunk(Base):
+    """Кусок файла разговора Codex (gzip), по порядку. Файл только дописывается, поэтому склейка кусков — весь файл."""
+
+    __tablename__ = "agent_session_chunks"
+
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"), primary_key=True)
+    seq: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
 class AgentChart(Base):
     """График, который агент передал инструментом show_chart: ряды точек, рисует сервис."""
 

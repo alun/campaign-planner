@@ -1,0 +1,40 @@
+{# Карточка графика агента: страница графика и лента чата. Нужны chart, svg, palette. #}
+{% set g = svg %}
+<div class="agent-chart">
+  <h3 id="chart-{{ chart_id }}">{{ chart.title }}</h3>
+  {% if chart.series|length > 1 %}
+  <ul class="legend">{% for sr in chart.series %}<li><i style="background:{{ palette[loop.index0] }}"></i>{{ sr.name }}</li>{% endfor %}</ul>
+  {% endif %}
+  <svg viewBox="0 0 {{ g.w }} {{ g.h }}" role="img" aria-labelledby="chart-{{ chart_id }}">
+    {% for t in g.ticks %}
+    <line x1="{{ g.left }}" x2="{{ g.w - 8 }}" y1="{{ t.y }}" y2="{{ t.y }}" class="grid"/>
+    <text x="{{ g.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end" class="axis">{{ "{:,.2f}".format(t.v).replace(",", " ").rstrip("0").rstrip(".") }}</text>
+    {% endfor %}
+    <line x1="{{ g.left }}" x2="{{ g.w - 8 }}" y1="{{ g.zero }}" y2="{{ g.zero }}" class="base"/>
+    {% for l in g.labels %}<text x="{{ l.cx }}" y="{{ g.bottom }}" text-anchor="middle" class="axis">{{ l.x }}</text>{% endfor %}
+    {% for sr in g.series %}{% set color = palette[loop.index0] %}
+      {% if chart.kind == "line" %}
+      <polyline points="{{ sr.path }}" fill="none" stroke="{{ color }}" stroke-width="2" stroke-linejoin="round"/>
+      {% for p in sr.points %}<circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="10" class="hit"><title>{{ sr.name }}, {{ p.x }}: {{ "{:,.2f}".format(p.y).replace(",", " ").rstrip("0").rstrip(".") }} {{ chart.y_unit }}</title></circle>
+      <circle cx="{{ p.cx }}" cy="{{ p.cy }}" r="4" fill="{{ color }}" stroke="#fff" stroke-width="2" pointer-events="none"/>{% endfor %}
+      {% else %}
+      {% for p in sr.points %}<rect x="{{ p.bx }}" y="{{ [p.cy, g.zero]|min }}" width="{{ g.bar }}" height="{{ [(p.cy - g.zero)|abs, 1]|max }}" rx="2" fill="{{ color }}"><title>{{ sr.name }}, {{ p.x }}: {{ "{:,.2f}".format(p.y).replace(",", " ").rstrip("0").rstrip(".") }} {{ chart.y_unit }}</title></rect>{% endfor %}
+      {% endif %}
+    {% endfor %}
+  </svg>
+  {% if chart.y_unit %}<p class="muted">Единицы: {{ chart.y_unit }}</p>{% endif %}
+  <details><summary>Таблица</summary>
+    <table><tr><th></th>{% for sr in chart.series %}<th class="n">{{ sr.name }}</th>{% endfor %}</tr>
+      {% for l in g.all_x %}<tr><td>{{ l }}</td>{% for sr in chart.series %}<td class="n">{{ sr.points|selectattr("x", "equalto", l)|map(attribute="y")|first|default("—") }}</td>{% endfor %}</tr>{% endfor %}
+    </table>
+  </details>
+</div>
+<style>
+  .agent-chart svg { width:100%; height:auto; display:block; }
+  .agent-chart .grid { stroke:#eee; } .agent-chart .base { stroke:#d2d2d7; }
+  .agent-chart .axis { fill:var(--muted); font-size:11px; }
+  .agent-chart .hit { fill:transparent; } .agent-chart rect:hover, .agent-chart .hit:hover + circle { opacity:.75; }
+  .legend { list-style:none; display:flex; flex-wrap:wrap; gap:4px 16px; padding:0; margin:0 0 8px; font-size:13px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+</style>

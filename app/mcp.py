@@ -26,7 +26,7 @@ from app.db import AgentChart, AgentKey, Business, Draft, Plan, User, get_sessio
 from app.errors import UserError
 from app.platforms import direct as yandex_direct
 from app.platforms import vk as vk_ads
-from app.web import allowed, current_user, render
+from app.web import allowed, current_user, render, templates
 
 log = logging.getLogger("shoutout.mcp")
 router = APIRouter()
@@ -486,16 +486,27 @@ def drop_key(request: Request):
     return RedirectResponse("/account#agent", status_code=303)
 
 
+def charts(user_id: int, ids: list[str]) -> dict[str, dict]:
+    """Графики владельца по public_id → всё, что нужно шаблону _agent_chart.html."""
+    if not ids:
+        return {}
+    with get_session() as s:
+        rows = s.scalars(select(AgentChart).where(AgentChart.public_id.in_(ids), AgentChart.user_id == user_id)).all()
+    return {c.public_id: {"chart": c.spec, "svg": svg(c.spec), "palette": PALETTE, "chart_id": c.public_id} for c in rows}
+
+
 @router.get("/agent/chart/{public_id}", response_class=HTMLResponse)
-def chart_page(request: Request, public_id: str):
+def chart_page(request: Request, public_id: str, embed: int = 0):
+    """Страница графика; embed=1 — только карточка, для ленты чата."""
     user = current_user(request)
     if not enabled_for(user):
         return RedirectResponse("/", status_code=303)
-    with get_session() as s:
-        c = s.scalar(select(AgentChart).where(AgentChart.public_id == public_id, AgentChart.user_id == user.id))
-    if c is None:
-        return RedirectResponse("/", status_code=303)
-    return render(request, "agent_chart.html", user=user, chart=c.spec, svg=svg(c.spec), palette=PALETTE)
+    found = charts(user.id, [public_id]).get(public_id)
+    if found is None:
+        return RedirectResponse("/", status_code=303) if not embed else Response(status_code=404)
+    if embed:
+        return templates.TemplateResponse(request, "_agent_chart.html", found)
+    return render(request, "agent_chart.html", user=user, **found)
 
 
 def _nice(step: float) -> float:

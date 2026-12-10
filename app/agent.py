@@ -5,25 +5,32 @@
 """
 
 import asyncio
+import base64
+import gzip
+import hashlib
+import html
 import json
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
+import markdown
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
-from sqlalchemy import delete, select, update
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app import mcp
 from app.config import settings
 from app.crypto import decrypt, encrypt
-from app.db import AgentPod, AgentUsage, engine, get_session, utcnow
+from app.db import (AgentConversation, AgentMessage, AgentPod, AgentSessionChunk, AgentUsage, engine, get_session,
+                    utcnow)
 from app.errors import UserError
-from app.web import current_user
+from app.web import current_user, render
 
 log = logging.getLogger("shoutout.agent")
 router = APIRouter()
@@ -175,7 +182,7 @@ def manifest(user_id: int) -> dict:
                         {"name": "AGENT_MODEL", "value": model()}],
                 "ports": [{"containerPort": POD_PORT}],
                 "readinessProbe": {"httpGet": {"path": "/healthz", "port": POD_PORT}, "periodSeconds": 2},
-                "resources": {"requests": {"cpu": "50m", "memory": "192Mi"}, "limits": {"memory": "768Mi"}},
+                "resources": {"requests": {"cpu": "50m", "memory": "256Mi"}, "limits": {"memory": "768Mi"}},  # пик ~235 МБ
                 "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
                                     "capabilities": {"drop": ["ALL"]}},
                 "volumeMounts": [{"name": "home", "mountPath": "/home/agent"}, {"name": "tmp", "mountPath": "/tmp"}],
@@ -286,26 +293,179 @@ async def _reaper() -> None:
     while True:
         try:
             await reap()
+            forget_old()
         except Exception:
             log.exception("agent reaper failed")
         await asyncio.sleep(60)
 
 
-# --- реплика
+# --- разговоры и реплика
 
-def _touch(user_id: int, **values) -> None:
+def _touch(user_id: int) -> None:
+    """Под жив, пока к нему обращаются: от active_at считается простой."""
     with get_session() as s:
-        s.execute(update(AgentPod).where(AgentPod.user_id == user_id).values(active_at=utcnow(), **values))
+        s.execute(update(AgentPod).where(AgentPod.user_id == user_id).values(active_at=utcnow()))
         s.commit()
+
+
+TOOLS = {"accounts": "Смотрю подключённые кабинеты", "campaigns": "Смотрю кампании", "direct_report": "Собираю отчёт Директа",
+         "vk_report": "Собираю статистику VK", "spend": "Считаю расход", "metrika_goals": "Смотрю цели Метрики",
+         "metrika_report": "Собираю отчёт Метрики", "show_chart": "Рисую график"}
+COMPACTED = "Агент сократил старую часть разговора, чтобы уместить её в память модели."
+
+
+def md(text: str) -> str:
+    """Markdown ответа агента → HTML. Свой HTML модели не пропускаем: экранируем до разметки; ссылки — только http(s)."""
+    text = re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "\u00a0", text)  # 8 830 ₽ не разрывается между разрядами
+    out = markdown.markdown(html.escape(text, quote=False), extensions=["tables", "sane_lists"])
+    return re.sub(r'<a href="(?!https?://)[^"]*"', '<a href="#"', out).replace("<a href=", '<a target="_blank" rel="noopener" href=')
+
+
+def conversations(user_id: int) -> list[AgentConversation]:
+    with get_session() as s:
+        return s.scalars(select(AgentConversation).where(AgentConversation.user_id == user_id)
+                         .order_by(AgentConversation.updated_at.desc()).limit(50)).all()
+
+
+def conversation(user_id: int, public_id: str | None) -> AgentConversation | None:
+    if not public_id:
+        return None
+    with get_session() as s:
+        return s.scalar(select(AgentConversation).where(AgentConversation.public_id == public_id,
+                                                        AgentConversation.user_id == user_id))
+
+
+def messages(conv_id: int) -> list[AgentMessage]:
+    with get_session() as s:
+        return s.scalars(select(AgentMessage).where(AgentMessage.conversation_id == conv_id).order_by(AgentMessage.id)).all()
+
+
+def _add(conv_id: int, role: str, text: str, data: dict | None = None) -> None:
+    with get_session() as s:
+        s.add(AgentMessage(conversation_id=conv_id, role=role, text=text, data=data))
+        s.execute(update(AgentConversation).where(AgentConversation.id == conv_id).values(updated_at=utcnow()))
+        s.commit()
+
+
+def _set(conv_id: int, **values) -> None:
+    with get_session() as s:
+        s.execute(update(AgentConversation).where(AgentConversation.id == conv_id).values(**values))
+        s.commit()
+
+
+def remove(conv_id: int) -> None:
+    with get_session() as s:
+        for model_ in (AgentSessionChunk, AgentMessage):
+            s.execute(delete(model_).where(model_.conversation_id == conv_id))
+        s.execute(delete(AgentConversation).where(AgentConversation.id == conv_id))
+        s.commit()
+
+
+def forget_old() -> int:
+    """Разговоры старше AGENT_HISTORY_DAYS по последнему сообщению удаляются вместе с лентой и файлом Codex."""
+    edge = utcnow() - timedelta(days=settings.agent_history_days)
+    with get_session() as s:
+        ids = s.scalars(select(AgentConversation.id).where(AgentConversation.updated_at < edge)).all()
+    for i in ids:
+        remove(i)
+    return len(ids)
+
+
+def _summary(raw: bytes) -> str | None:
+    """Последнее изложение из строк файла разговора Codex (запись compacted), без вводной фразы Codex."""
+    found = None
+    for line in raw.splitlines():
+        if b'"compacted"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("type") == "compacted" and (e.get("payload") or {}).get("message"):
+            msg = e["payload"]["message"]
+            found = msg[msg.index("##"):] if "##" in msg else msg
+    return found
+
+
+async def _pod(c: httpx.AsyncClient, ip: str, key: str, method: str, path: str, **kw) -> httpx.Response:
+    return await c.request(method, f"http://{ip}:{POD_PORT}{path}", headers={"x-agent-key": key}, **kw)
+
+
+async def _restore(c, ip: str, key: str, conv: AgentConversation) -> bool:
+    """Файла разговора нет в поде (под пересоздан) — кладём сохранённый. False — восстановить нечего."""
+    if not conv.thread_id or not conv.session_size or not conv.session_path:
+        return False
+    r = await _pod(c, ip, key, "GET", "/session", params={"thread": conv.thread_id, "offset": conv.session_size,
+                                                         "hash": conv.session_hash or ""})
+    if r.status_code == 200:
+        return True
+    with get_session() as s:
+        chunks = s.scalars(select(AgentSessionChunk.data).where(AgentSessionChunk.conversation_id == conv.id)
+                           .order_by(AgentSessionChunk.seq)).all()
+    raw = b"".join(gzip.decompress(x) for x in chunks)
+    if len(raw) != conv.session_size or hashlib.sha256(raw).hexdigest() != conv.session_hash:
+        log.warning("agent conversation %s: saved session is broken", conv.id)
+        return False
+    r = await _pod(c, ip, key, "PUT", "/session", params={"thread": conv.thread_id, "path": conv.session_path},
+                   content=gzip.compress(raw))
+    log.info("agent conversation %s: session restored, %s bytes, pod answered %s", conv.id, len(raw), r.status_code)
+    return r.status_code == 200
+
+
+async def _save(c, ip: str, key: str, conv_id: int) -> str | None:
+    """Забирает у пода новые строки файла разговора и дописывает их куском; возвращает новое изложение, если было сжатие."""
+    with get_session() as s:
+        conv = s.get(AgentConversation, conv_id)
+    if not conv.thread_id:
+        return None
+    r = await _pod(c, ip, key, "GET", "/session", params={"thread": conv.thread_id, "offset": conv.session_size,
+                                                         "hash": conv.session_hash or ""})
+    if r.status_code != 200:
+        log.warning("agent conversation %s: session not saved, pod answered %s", conv_id, r.status_code)
+        return None
+    got = r.json()
+    raw = base64.b64decode(got["data"])
+    part = gzip.decompress(raw)
+    with get_session() as s:
+        if got["mode"] == "full":  # начало файла не совпало с сохранённым: заменяем целиком
+            s.execute(delete(AgentSessionChunk).where(AgentSessionChunk.conversation_id == conv_id))
+        seq = s.scalar(select(func.coalesce(func.max(AgentSessionChunk.seq), 0))
+                       .where(AgentSessionChunk.conversation_id == conv_id)) + 1
+        if part:
+            s.add(AgentSessionChunk(conversation_id=conv_id, seq=seq, data=raw))
+        summary = _summary(part)
+        values = {"session_size": got["size"], "session_hash": got["hash"], "session_path": got["path"]}
+        if summary:
+            values["summary"] = summary
+        s.execute(update(AgentConversation).where(AgentConversation.id == conv_id).values(**values))
+        s.commit()
+    return summary
+
+
+def _seed(conv: AgentConversation, message: str) -> str:
+    """Запасной путь, когда файл разговора не восстановить: изложение и сообщения после него — первой репликой."""
+    rows = [m for m in messages(conv.id) if m.role in ("user", "agent")]
+    if conv.summary:
+        note = next((i for i, m in reversed(list(enumerate(messages(conv.id)))) if m.role == "note"), None)
+        after = [m for m in messages(conv.id)[note + 1:] if m.role in ("user", "agent")] if note is not None else rows[-20:]
+        past = f"Изложение прежней части разговора:\n{conv.summary}\n\n" + "\n\n".join(
+            f"{'Владелец' if m.role == 'user' else 'Ты'}: {m.text}" for m in after)
+    else:
+        past = "\n\n".join(f"{'Владелец' if m.role == 'user' else 'Ты'}: {m.text}" for m in rows[-20:])
+    if not past.strip():
+        return message
+    return (f"Это продолжение разговора с владельцем; данные из прошлых ответов могли устареть — цифры бери заново "
+            f"из инструментов.\n\n{past}\n\nНовая реплика владельца:\n{message}")
 
 
 def event(e: dict) -> dict | None:
     """Событие Codex → событие для чата. Остальное (служебные сообщения Codex) не показываем."""
     item = e.get("item") or {}
     if e.get("type") == "item.started" and item.get("type") == "mcp_tool_call":
-        return {"type": "tool", "tool": item.get("tool"), "status": "started"}
+        return {"type": "tool", "tool": item.get("tool"), "status": "started", "text": TOOLS.get(item.get("tool"), "Работаю")}
     if e.get("type") == "item.completed" and item.get("type") == "mcp_tool_call":
-        out = {"type": "tool", "tool": item.get("tool"), "status": "failed" if item.get("error") else "done"}
+        out = {"type": "tool", "tool": item.get("tool"), "status": "failed" if item.get("error") else "done",
+               "text": TOOLS.get(item.get("tool"), "Работаю")}
         if item.get("tool") == "show_chart" and not item.get("error"):
             try:
                 data = json.loads((item.get("result") or {}).get("content", [{}])[0].get("text", ""))
@@ -326,20 +486,25 @@ def event(e: dict) -> dict | None:
     return None
 
 
-async def turn(user_id: int, message: str):
-    """Реплика владельца → события ответа агента."""
+async def turn(user_id: int, conv_id: int, message: str):
+    """Реплика владельца в разговоре → события ответа агента. Всё, что видно в чате, пишется в ленту разговора."""
     ip = await ensure(user_id)
     with get_session() as s:
-        row = s.get(AgentPod, user_id)
+        key = decrypt(s.get(AgentPod, user_id).key_enc)
+        conv = s.get(AgentConversation, conv_id)
+    _add(conv_id, "user", message)
     _touch(user_id)
     async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10)) as c:
-        async with c.stream("POST", f"http://{ip}:{POD_PORT}/turn", headers={"x-agent-key": decrypt(row.key_enc)},
-                            json={"message": message, "thread_id": row.thread_id}) as r:
-            if r.status_code == 409:
-                yield {"type": "error", "message": BUSY}
-                return
+        thread, prompt = conv.thread_id, message
+        if thread and not await _restore(c, ip, key, conv):
+            thread, prompt = None, _seed(conv, message)  # файл разговора не восстановить: продолжаем по изложению
+            log.info("agent conversation %s: continue from summary", conv_id)
+        async with c.stream("POST", f"http://{ip}:{POD_PORT}/turn", headers={"x-agent-key": key},
+                            json={"message": prompt, "thread_id": thread}) as r:
             if r.status_code != 200:
-                yield {"type": "error", "message": "Агент не ответил. Попробуйте ещё раз."}
+                text = BUSY if r.status_code == 409 else "Агент не ответил. Попробуйте ещё раз."
+                _add(conv_id, "error", text)
+                yield {"type": "error", "message": text}
                 return
             async for line in r.aiter_lines():
                 try:
@@ -347,45 +512,89 @@ async def turn(user_id: int, message: str):
                 except ValueError:
                     continue
                 if e.get("type") == "thread.started":
-                    _touch(user_id, thread_id=e.get("thread_id"))
-                elif e.get("type") == "item.completed" and (e.get("item") or {}).get("type") == "error":
+                    if e.get("thread_id") != conv.thread_id:  # новый разговор Codex: прежний файл больше не нужен
+                        with get_session() as s:
+                            s.execute(delete(AgentSessionChunk).where(AgentSessionChunk.conversation_id == conv_id))
+                            s.commit()
+                        _set(conv_id, thread_id=e.get("thread_id"), session_size=0, session_hash=None, session_path=None)
+                    continue
+                if e.get("type") == "item.completed" and (e.get("item") or {}).get("type") == "error":
                     log.info("agent pod %s: %s", user_id, (e["item"].get("message") or "")[:300])
-                elif out := event(e):
-                    _touch(user_id)
-                    yield out
+                    continue
+                out = event(e)
+                if out is None:
+                    continue
+                _touch(user_id)
+                if out["type"] == "message":
+                    _add(conv_id, "agent", out["text"])
+                    out["html"] = md(out["text"])
+                elif out["type"] == "tool" and out["status"] != "started":
+                    _add(conv_id, "tool", out["text"], {"tool": out["tool"], "status": out["status"]})
+                    if "chart" in out:
+                        _add(conv_id, "chart", "", out["chart"])
+                elif out["type"] == "error":
+                    _add(conv_id, "error", out["message"])
+                yield out
+        if await _save(c, ip, key, conv_id):
+            _add(conv_id, "note", COMPACTED)
+            yield {"type": "note", "text": COMPACTED}
+
+
+# --- страницы
+
+def chat_on(user) -> bool:
+    return mcp.enabled_for(user) and pods_on()
+
+
+@router.get("/agent", response_class=HTMLResponse)
+def page(request: Request, c: str | None = None):
+    user = current_user(request)
+    if not chat_on(user):
+        return RedirectResponse("/", status_code=303)
+    conv = conversation(user.id, c)
+    feed = messages(conv.id) if conv else []
+    shown = mcp.charts(user.id, [m.data["id"] for m in feed if m.role == "chart" and m.data])
+    return render(request, "agent.html", user=user, conv=conv, convs=conversations(user.id), feed=feed, md=md, charts=shown)
 
 
 @router.post("/agent/turn")
 async def turn_endpoint(request: Request):
-    """Реплика из чата: поток NDJSON событий ответа (specs/agent.md, Т-3)."""
+    """Реплика из чата: поток NDJSON событий ответа. Первое событие — разговор, в который она записана."""
     user = current_user(request)
-    if not mcp.enabled_for(user) or not pods_on():
+    if not chat_on(user):
         return Response(status_code=404)
     try:
-        message = str((await request.json()).get("message") or "").strip()[:4000]
+        body = await request.json()
     except ValueError:
-        message = ""
+        body = {}
+    message = str(body.get("message") or "").strip()[:4000]
     if not message:
         return _error(400, "Пустое сообщение.")
+    conv = conversation(user.id, body.get("conversation"))
+    if conv is None:
+        with get_session() as s:
+            conv = AgentConversation(user_id=user.id, title=message[:80])
+            s.add(conv)
+            s.commit()
 
     async def stream():
+        yield json.dumps({"type": "conversation", "id": conv.public_id, "title": conv.title}, ensure_ascii=False) + "\n"
         try:
-            async for e in turn(user.id, message):
+            async for e in turn(user.id, conv.id, message):
                 yield json.dumps(e, ensure_ascii=False) + "\n"
         except UserError as e:
+            _add(conv.id, "error", str(e))
             yield json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False) + "\n"
         except Exception:
             log.exception("agent turn user=%s failed", user.id)
+            _add(conv.id, "error", "Агент не ответил. Попробуйте ещё раз.")
             yield json.dumps({"type": "error", "message": "Агент не ответил. Попробуйте ещё раз."}, ensure_ascii=False) + "\n"
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
-@router.post("/agent/new")
-def new_conversation(request: Request):
-    """Новый разговор: следующая реплика начнёт разговор Codex с чистого листа."""
+@router.post("/agent/c/{public_id}/delete")
+def delete_conversation(request: Request, public_id: str):
     user = current_user(request)
-    if mcp.enabled_for(user):
-        with get_session() as s:
-            s.execute(update(AgentPod).where(AgentPod.user_id == user.id).values(thread_id=None))
-            s.commit()
-    return Response(status_code=204)
+    if chat_on(user) and (conv := conversation(user.id, public_id)):
+        remove(conv.id)
+    return RedirectResponse("/agent", status_code=303)
