@@ -24,6 +24,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from app import agent_edits as edits
 from app import mcp
 from app.config import settings
 from app.crypto import decrypt, encrypt
@@ -336,7 +337,7 @@ def _touch(user_id: int) -> None:
 
 TOOLS = {"accounts": "Смотрю подключённые кабинеты", "campaigns": "Смотрю кампании", "direct_report": "Собираю отчёт Директа",
          "vk_report": "Собираю статистику VK", "spend": "Считаю расход", "metrika_goals": "Смотрю цели Метрики",
-         "metrika_report": "Собираю отчёт Метрики", "show_chart": "Рисую график"}
+         "metrika_report": "Собираю отчёт Метрики", "show_chart": "Рисую график", "propose_change": "Готовлю предложение правки"}
 COMPACTED = "ИИ-ассистент сократил старую часть разговора, чтобы уместить её в память модели."
 
 
@@ -495,11 +496,13 @@ def event(e: dict) -> dict | None:
     if e.get("type") == "item.completed" and item.get("type") == "mcp_tool_call":
         out = {"type": "tool", "tool": item.get("tool"), "status": "failed" if item.get("error") else "done",
                "text": TOOLS.get(item.get("tool"), "Работаю")}
-        if item.get("tool") == "show_chart" and not item.get("error"):
+        if item.get("tool") in ("show_chart", "propose_change") and not item.get("error"):
             try:
                 data = json.loads((item.get("result") or {}).get("content", [{}])[0].get("text", ""))
+                if item["tool"] == "propose_change":
+                    return {**out, "proposal": str(data["proposal_id"])}
                 return {**out, "chart": {"id": data["chart_id"], "url": data["url"]}}
-            except (ValueError, KeyError, IndexError, TypeError):
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 pass
         return out
     if e.get("type") == "item.completed" and item.get("type") == "agent_message":
@@ -515,14 +518,17 @@ def event(e: dict) -> dict | None:
     return None
 
 
-async def turn(user_id: int, conv_id: int, message: str):
-    """Реплика владельца в разговоре → события ответа агента. Всё, что видно в чате, пишется в ленту разговора."""
+async def turn(user_id: int, conv_id: int, message: str | None, prompt: str | None = None):
+    """Реплика владельца в разговоре → события ответа агента. Всё, что видно в чате, пишется в ленту разговора.
+    message — что видно в ленте (None — реплики нет: сервис сам сообщает агенту итог правки), prompt — что получит Codex."""
     ip = await ensure(user_id)
     with get_session() as s:
         key = decrypt(s.get(AgentPod, user_id).key_enc)
         conv = s.get(AgentConversation, conv_id)
-    _add(conv_id, "user", message)
+    if message is not None:
+        _add(conv_id, "user", message)
     _touch(user_id)
+    message = prompt or message
     async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10)) as c:
         thread, prompt = conv.thread_id, message
         if thread and not await _restore(c, ip, key, conv):
@@ -561,6 +567,10 @@ async def turn(user_id: int, conv_id: int, message: str):
                     _add(conv_id, "tool", out["text"], {"tool": out["tool"], "status": out["status"]})
                     if "chart" in out:
                         _add(conv_id, "chart", "", out["chart"])
+                    if out.get("proposal") and (pr := edits.attach(user_id, conv_id, out.pop("proposal"))):
+                        _add(conv_id, "proposal", "", {"id": pr.public_id})
+                        yield out
+                        out = {"type": "proposal", "id": pr.public_id, "html": edits.html(pr)}
                 elif out["type"] == "error":
                     _add(conv_id, "error", out["message"])
                 yield out
@@ -583,8 +593,9 @@ def page(request: Request, c: str | None = None):
     conv = conversation(user.id, c)
     feed = messages(conv.id) if conv else []
     shown = mcp.charts(user.id, [m.data["id"] for m in feed if m.role == "chart" and m.data])
+    proposals = edits.cards(user.id, [m.data["id"] for m in feed if m.role == "proposal" and m.data])
     return render(request, "agent.html", user=user, conv=conv, convs=conversations(user.id), feed=feed, md=md, charts=shown,
-                  budget=budget(user.id), limit_over=LIMIT_OVER)
+                  proposals=proposals, budget=budget(user.id), limit_over=LIMIT_OVER, write=settings.agent_write)
 
 
 @router.post("/agent/turn")
@@ -598,12 +609,13 @@ async def turn_endpoint(request: Request):
     except ValueError:
         body = {}
     message = str(body.get("message") or "").strip()[:4000]
-    if not message:
+    conv = conversation(user.id, body.get("conversation"))
+    # «продолжи» без реплики: владелец решил по карточке, агент узнаёт итог от сервиса
+    if not message and not (conv and body.get("continue")):
         return _error(400, "Пустое сообщение.")
     if used(user.id) >= settings.agent_user_budget:  # под не будим: прокси всё равно откажет
         lines = [{"type": "error", "message": LIMIT_OVER}, {"type": "budget", **budget(user.id)}]
         return StreamingResponse(iter([json.dumps(x, ensure_ascii=False) + "\n" for x in lines]), media_type="application/x-ndjson")
-    conv = conversation(user.id, body.get("conversation"))
     if conv is None:
         with get_session() as s:
             conv = AgentConversation(user_id=user.id, title=message[:80])
@@ -613,7 +625,28 @@ async def turn_endpoint(request: Request):
     async def stream():
         yield json.dumps({"type": "conversation", "id": conv.public_id, "title": conv.title}, ensure_ascii=False) + "\n"
         try:
-            async for e in turn(user.id, conv.id, message):
+            shown, prompt = message or None, None
+            waiting = edits.opened(conv.id) if message and settings.agent_write and edits.consent(message) else []
+            if len(waiting) > 1:  # короткое «да» не выбирает между предложениями
+                _add(conv.id, "user", message)
+                _add(conv.id, "note", edits.MANY)
+                yield json.dumps({"type": "note", "text": edits.MANY}, ensure_ascii=False) + "\n"
+                return
+            if waiting:  # «да» при одном открытом предложении — то же, что кнопка «Применить»
+                _add(conv.id, "user", message)
+                shown = None
+                try:
+                    pr = await edits.apply(user.id, waiting[0].public_id)
+                    yield json.dumps({"type": "proposal", "id": pr.public_id, "html": edits.html(pr)}, ensure_ascii=False) + "\n"
+                except edits.Gone:
+                    pass
+            told = edits.outcomes(conv.id)
+            if not message and not told:
+                return
+            if told:
+                prompt = f"{told}\n\n" + (f"Реплика владельца:\n{message}" if message else
+                                           "Коротко скажи владельцу, что получилось, и что делать дальше.")
+            async for e in turn(user.id, conv.id, shown, prompt):
                 yield json.dumps(e, ensure_ascii=False) + "\n"
         except UserError as e:
             _add(conv.id, "error", str(e))
@@ -624,6 +657,19 @@ async def turn_endpoint(request: Request):
             yield json.dumps({"type": "error", "message": "ИИ-ассистент не ответил. Попробуйте ещё раз."}, ensure_ascii=False) + "\n"
         yield json.dumps({"type": "budget", **budget(user.id)}, ensure_ascii=False) + "\n"
     return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+@router.post("/agent/p/{public_id}/{decision}")
+async def decide(request: Request, public_id: str, decision: str):
+    """Кнопка на карточке предложения. Решает только владелец разговора; применяет приложение, не модель."""
+    user = current_user(request)
+    if not chat_on(user) or not settings.agent_write or decision not in ("apply", "reject"):
+        return Response(status_code=404)
+    try:
+        pr = await edits.apply(user.id, public_id) if decision == "apply" else edits.reject(user.id, public_id)
+    except edits.Gone as e:
+        return _error(409, str(e))
+    return JSONResponse({"state": pr.state, "html": edits.html(pr), "continue": pr.state != "rejected"})
 
 
 @router.post("/agent/c/{public_id}/delete")

@@ -100,15 +100,16 @@ def _aware(dt):
 TOOLS: dict[str, dict] = {}
 
 
-def tool(description: str, **props):
-    """Регистрирует инструмент. Обязательные аргументы — параметры функции без значения по умолчанию."""
+def tool(description: str, write: bool = False, **props):
+    """Регистрирует инструмент. Обязательные аргументы — параметры функции без значения по умолчанию.
+    write — предложение правки (Т-4): виден только с AGENT_WRITE=1 и только поду агента, где есть чат с карточкой."""
     def wrap(fn):
         sig = inspect.signature(fn)
         required = [n for n, p in sig.parameters.items() if n != "uid" and p.default is inspect.Parameter.empty]
-        TOOLS[fn.__name__] = {"fn": fn, "spec": {
+        TOOLS[fn.__name__] = {"fn": fn, "write": write, "spec": {
             "name": fn.__name__, "description": description,
             "inputSchema": {"type": "object", "properties": props, "required": required, "additionalProperties": False},
-            # кабинеты не меняются: клиенты (Codex) вызывают такие инструменты без отдельного подтверждения
+            # кабинеты не меняются (и предложение правки тоже их не меняет): Codex вызывает без отдельного подтверждения
             "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True}}}
         return fn
     return wrap
@@ -420,10 +421,14 @@ def _rpc(id_, result=None, error: tuple[int, str] | None = None) -> JSONResponse
     return JSONResponse(body)
 
 
-async def _call(user: User, params: dict) -> dict:
+def _tools(writes: bool) -> list[dict]:
+    return [t for t in TOOLS.values() if writes or not t["write"]]
+
+
+async def _call(user: User, params: dict, writes: bool = False) -> dict:
     name, args = params.get("name"), params.get("arguments") or {}
     t = TOOLS.get(name)
-    if t is None or not isinstance(args, dict):
+    if t is None or (t["write"] and not writes) or not isinstance(args, dict):
         return {"content": [{"type": "text", "text": f"Нет инструмента {name}."}], "isError": True}
     log.info("agent tool user=%s %s %s", user.id, name, sorted(args))
     try:
@@ -455,6 +460,7 @@ async def endpoint(request: Request):
     if "id" not in msg:  # уведомление или ответ клиента: подтверждаем без тела
         return Response(status_code=202)
     method, params, id_ = msg.get("method"), msg.get("params") or {}, msg["id"]
+    writes = settings.agent_write and key_user(request, ("pod",)) is not None
     if method == "initialize":
         asked = params.get("protocolVersion")
         return _rpc(id_, {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
@@ -463,9 +469,9 @@ async def endpoint(request: Request):
     if method == "ping":
         return _rpc(id_, {})
     if method == "tools/list":
-        return _rpc(id_, {"tools": [t["spec"] for t in TOOLS.values()]})
+        return _rpc(id_, {"tools": [t["spec"] for t in _tools(writes)]})
     if method == "tools/call":
-        return _rpc(id_, await _call(user, params))
+        return _rpc(id_, await _call(user, params, writes))
     return _rpc(id_, error=(-32601, f"Method not found: {method}"))
 
 

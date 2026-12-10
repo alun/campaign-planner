@@ -1,0 +1,16 @@
+<div class="proposal {{ pr.state }}" data-proposal="{{ pr.id }}">
+  <div class="proposal-head"><b>{{ pr.title }}</b> <span class="muted">· {{ pr.platform }}, <a href="{{ pr.url }}" target="_blank" rel="noopener">кампания {{ pr.campaign }}</a></span></div>
+  <div class="proposal-change"><span>{{ pr.before }}</span> <span aria-label="станет">→</span> <b>{{ pr.after }}</b></div>
+  {% if pr.why %}<p class="proposal-why"><span class="muted">ИИ-ассистент:</span> {{ pr.why }}</p>{% endif %}
+  {% if pr.state == "open" %}
+  <div class="proposal-actions">
+    <button type="button" class="btn btn-ya-plain" data-decide="apply">Применить</button>
+    <button type="button" class="btn btn-secondary" data-decide="reject">Отклонить</button>
+  </div>
+  {% elif pr.state == "applying" %}<p class="proposal-result">Применяю…</p>
+  {% elif pr.state == "applied" %}<p class="proposal-result ok">✓ Применено: {{ pr.result }}</p>
+  {% elif pr.state == "failed" %}<p class="proposal-result warn">✕ Не применено: {{ pr.result }}</p>
+  {% elif pr.state == "rejected" %}<p class="proposal-result muted">Отклонено, кабинет не менялся.</p>
+  {% elif pr.state == "stale" %}<p class="proposal-result muted">Не применено: {{ pr.result }}</p>
+  {% endif %}
+</div>

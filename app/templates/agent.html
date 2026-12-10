@@ -27,7 +27,8 @@
     {% if not feed %}
     <div class="empty" id="empty">
       <p>Спросите о своей рекламе: ИИ-ассистент видит кабинеты Директа и VK и Метрику, считает и рисует графики.
-        Менять что-либо в кабинетах он не может.</p>
+        {% if write %}Правку кампании он только предлагает карточкой: в кабинете она появится, когда вы нажмёте «Применить».
+        {% else %}Менять что-либо в кабинетах он не может.{% endif %}</p>
       <div class="hints">
         {% for h in ["Как дела у рекламы за последнюю неделю?", "Куда уходят деньги в Директе?", "Хватит ли бюджета до конца кампании?", "Нарисуй расход по дням за две недели", "Откуда приходят заявки?"] %}
         <button type="button" class="hint">{{ h }}</button>{% endfor %}
@@ -39,6 +40,7 @@
       {% elif m.role == "agent" %}<div class="msg agent">{{ md(m.text)|safe }}</div>
       {% elif m.role == "tool" %}<div class="step {{ m.data.status if m.data else '' }}">{{ m.text }}</div>
       {% elif m.role == "chart" and charts.get(m.data.id) %}{% with c = charts[m.data.id] %}{% set chart, svg, palette, chart_id = c.chart, c.svg, c.palette, c.chart_id %}<div class="msg chart">{% include "_agent_chart.html" %}</div>{% endwith %}
+      {% elif m.role == "proposal" and proposals.get(m.data.id) %}{% with pr = proposals[m.data.id] %}{% include "_agent_proposal.html" %}{% endwith %}
       {% elif m.role == "note" %}<div class="note">{{ m.text }}</div>
       {% elif m.role == "error" %}<div class="note warn">{{ m.text }}</div>
       {% endif %}
@@ -91,6 +93,12 @@
     border-top:1px solid var(--line); border-radius:0 0 14px 14px; }
   .composer textarea { margin:0; resize:vertical; max-height:40vh; } .composer .btn { flex:none; }
   .composer .btn:disabled { opacity:.5; cursor:default; }
+  .proposal { border:1px solid var(--line); border-left:4px solid var(--accent, #257de0); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:6px; }
+  .proposal.applied { border-left-color:var(--ok); } .proposal.failed { border-left-color:var(--warn); }
+  .proposal.rejected, .proposal.stale { border-left-color:var(--line); }
+  .proposal-change { font-size:17px; } .proposal-why, .proposal-result { margin:0; font-size:14px; }
+  .proposal-result.ok { color:var(--ok); } .proposal-result.warn { color:var(--warn); }
+  .proposal-actions { display:flex; gap:8px; } .proposal-actions .btn:disabled { opacity:.5; cursor:default; }
   .drop { padding:0 20px 12px; text-align:right; } .drop .btn { font-size:13px; color:var(--muted); padding:4px 0; }
 </style>
 <script>
@@ -140,13 +148,39 @@
     if (r.ok) add("msg chart", await r.text());
   }
 
+  // карточку предложения рисует сервис; новая версия заменяет прежнюю на месте
+  function proposal(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html.trim();
+    const el = t.content.firstElementChild, old = feed.querySelector(`[data-proposal="${el.dataset.proposal}"]`);
+    if (old) old.replaceWith(el); else { document.getElementById("empty")?.remove(); feed.append(el); }
+    el.scrollIntoView({ block: "end", behavior: "smooth" });
+  }
+
+  feed.addEventListener("click", async e => {
+    const b = e.target.closest("[data-decide]");
+    if (!b) return;
+    const card = b.closest("[data-proposal]");
+    card.querySelectorAll("[data-decide]").forEach(x => x.disabled = true);
+    try {
+      const r = await fetch(`/agent/p/${encodeURIComponent(card.dataset.proposal)}/${b.dataset.decide}`, { method: "POST" });
+      const got = await r.json();
+      if (!r.ok) throw new Error(got.error?.message);
+      proposal(got.html);
+      if (got.continue && !exhausted) ask(null);
+    } catch (err) {
+      card.querySelectorAll("[data-decide]").forEach(x => x.disabled = false);
+      add("note warn", undefined, err.message || "Не получилось. Обновите страницу.");
+    }
+  });
+
   async function ask(text) {
-    add("msg user", undefined, text);
+    if (text !== null) add("msg user", undefined, text);
     box.value = ""; box.disabled = send.disabled = true;
     setStatus("ИИ-ассистент думает…");
     try {
       const r = await fetch("/agent/turn", { method: "POST", headers: { "content-type": "application/json" },
-                                             body: JSON.stringify({ message: text, conversation }) });
+                                             body: JSON.stringify(text === null ? { conversation, continue: true } : { message: text, conversation }) });
       if (!r.ok || !r.body) throw new Error();
       const reader = r.body.getReader(), dec = new TextDecoder();
       let tail = "";
@@ -169,6 +203,7 @@
             setStatus("ИИ-ассистент думает…");
           } else if (e.type === "message") { clearStatus(); add("msg agent", e.html); setStatus("ИИ-ассистент думает…"); }
           else if (e.type === "note") add("note", undefined, e.text);
+          else if (e.type === "proposal") proposal(e.html);
           else if (e.type === "error") { clearStatus(); add("note warn", undefined, e.message); }
           else if (e.type === "budget") { exhausted = e.left <= 0; showBudget(e); }
         }

@@ -62,6 +62,7 @@ class Settings:
     agent_max_pods: int = 10
     agent_user_budget: int = 3_000_000  # токенов модели на пользователя в сутки
     agent_history_days: int = 90  # сколько хранить разговоры
+    agent_write: bool = False  # предложения правок с согласием владельца в чате (Т-4)
 
 
 def load() -> Settings:
@@ -106,6 +107,7 @@ def load() -> Settings:
         agent_max_pods=int(os.environ.get("AGENT_MAX_PODS") or 10),
         agent_user_budget=int(os.environ.get("AGENT_USER_BUDGET") or 3_000_000),
         agent_history_days=int(os.environ.get("AGENT_HISTORY_DAYS") or 90),
+        agent_write=os.environ.get("AGENT_WRITE") == "1",
     )
 
 

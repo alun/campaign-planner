@@ -371,6 +371,29 @@ class AgentSessionChunk(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
+class AgentProposal(Base):
+    """Предложение правки от агента (Т-4): кабинет не меняется, пока владелец не нажмёт «Применить» или не ответит «да».
+    before/after — значения правки; карточку собирает сервис из них, а не из слов модели."""
+
+    __tablename__ = "agent_proposals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, default=new_public_id)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # разговор, в ленте которого карточка; пусто — предложение ещё не показано (оно пришло не из чата сервиса)
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("agent_conversations.id", ondelete="CASCADE"), index=True)
+    draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id"), index=True)
+    action: Mapped[str] = mapped_column(String(16))  # pause | launch | minus | ceiling | limit
+    before: Mapped[dict] = mapped_column(JSON)  # {"value": ...}
+    after: Mapped[dict] = mapped_column(JSON)
+    why: Mapped[str] = mapped_column(Text)  # объяснение агента; на карточке подписано как его слова
+    state: Mapped[str] = mapped_column(String(16))  # open | applying | applied | failed | rejected | stale
+    result: Mapped[str | None] = mapped_column(Text)
+    told: Mapped[bool] = mapped_column(default=False)  # итог передан агенту
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AgentChart(Base):
     """График, который агент передал инструментом show_chart: ряды точек, рисует сервис."""
 

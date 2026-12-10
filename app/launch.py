@@ -74,7 +74,8 @@ def save_spec(draft_id: int, **values) -> None:
         s.commit()
 
 
-async def edit(pf, conn, d: Draft, key: str, raw: str) -> str:
+def parse(d: Draft, key: str, raw: str):
+    """Новое значение минус-слов или предела цены клика из ввода, с теми же проверками для владельца и ИИ-ассистента."""
     if key == "ceiling":
         raw = raw.replace(" ", "")
         if not raw.isascii() or not raw.isdigit() or not 1 <= int(raw) <= MAX_CEILING:
@@ -86,6 +87,11 @@ async def edit(pf, conn, d: Draft, key: str, raw: str) -> str:
         # прежние слова уже прошли проверку, новые не должны отключить свои запросы
         if bad := [w for w in after if w not in d.spec["minus"] and any(adjust.same(w, m) for m in mine)]:
             raise UserError("Эти слова есть в ваших запросах, показы бы отключились: " + ", ".join(bad))
+    return after
+
+
+async def edit(pf, conn, d: Draft, key: str, raw: str) -> str:
+    after = parse(d, key, raw)
     before = d.spec[key]
     if after == before:
         return "без изменений"
