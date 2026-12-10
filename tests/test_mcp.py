@@ -7,10 +7,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
-from app import direct, mcp, reports, yandex
+from app import direct, mcp, reports, vk, yandex
 from app.crypto import encrypt
-from app.db import AdAccount, AgentKey, Business, Draft, Plan, User, get_session, utcnow
+from app.db import AdAccount, AgentKey, Business, Draft, Plan, User, VkAccount, get_session, utcnow
 from app.main import app
+from app.platforms import direct as yandex_direct
 from tests.test_flow import _login
 
 
@@ -203,3 +204,33 @@ def test_key_on_account_page(on, monkeypatch):
 
 async def _none():
     return None
+
+
+def test_vk_report_and_spend(on, monkeypatch):
+    """Расход VK — без НДС, как в кабинете; владельцу, который вводит бюджет с НДС, — с НДС, как и Директ."""
+    async def call(method, path, sudo=None, params=None, **kw):
+        assert sudo == "vkads_mcp@vk@1"
+        if path == "/api/v2/ad_plans.json":
+            return {"items": [{"id": 46, "name": "Маникюр", "status": "active"}, {"id": 47, "name": "Старая", "status": "deleted"}]}
+        assert params["id"] == "46"
+        return {"items": [{"id": 46, "rows": [
+            {"date": "2026-12-09", "base": {"shows": 1000, "clicks": 20, "spent": "100.00"}},
+            {"date": "2026-12-10", "base": {"shows": 0, "clicks": 0, "spent": "0"}}]}]}
+    monkeypatch.setattr(vk, "call", call)
+    with TestClient(app) as c:
+        uid = _user("vkrep", "t-vkrep")
+        with get_session() as s:
+            s.add(VkAccount(user_id=uid, external_id="mcp-vk-1", status="connected", username="vkads_mcp@vk@1"))
+            s.commit()
+        key = mcp.issue_key(uid)
+        bad, got = _tool(c, key, "vk_report", date_from="2026-12-01", date_to="2026-12-10")
+        assert not bad and got["rows"] == [{"date": "2026-12-09", "shows": 1000, "clicks": 20, "cost": 100.0, "ctr": 2.0, "cpc": 5.0}]
+        assert got["money"] == "рубли без НДС"
+        assert _tool(c, key, "vk_report", date_from="2026-12-01", date_to="2026-12-10", campaign_ids=[47])[0]  # удалённая — нет
+        with get_session() as s:
+            s.execute(update(User).where(User.id == uid).values(budget_with_vat=True))
+            s.commit()
+        monkeypatch.setattr(yandex_direct, "account", lambda uid: None)  # только VK
+        bad, got = _tool(c, key, "spend", date_from="2026-12-01", date_to="2026-12-10")
+        assert not bad and got["money"] == "рубли с НДС" and got["vk"] == 122.0
+        assert got["days"] == [{"date": "2026-12-09", "direct": 0, "vk": 122.0, "total": 122.0}]

@@ -306,6 +306,7 @@ async def vk_report(uid: int, date_from: str, date_to: str, by: str = "day", cam
     items = (await vk.call("GET", "/api/v2/statistics/ad_plans/day.json", sudo=sudo, params={
         "id": ",".join(map(str, ids)), "date_from": date_from, "date_to": date_to, "metrics": "base"})).get("items") or []
     acc: dict = {}
+    k = direct.vat(_with_vat(uid))  # VK отдаёт расход без НДС, а деньги в ответах — как владелец вводит бюджет
     for item in items:
         for row in item.get("rows") or []:
             base = row.get("base") or {}
@@ -313,7 +314,7 @@ async def vk_report(uid: int, date_from: str, date_to: str, by: str = "day", cam
             r = acc.setdefault(key, {"date": key} if by == "day" else {"campaign_id": key, "campaign": names.get(item["id"])})
             r["shows"] = r.get("shows", 0) + int(base.get("shows") or 0)
             r["clicks"] = r.get("clicks", 0) + int(base.get("clicks") or 0)
-            r["cost"] = r.get("cost", 0) + float(base.get("spent") or 0) * vk_ads.VAT
+            r["cost"] = r.get("cost", 0) + float(base.get("spent") or 0) * k
     rows = [r for r in acc.values() if r["shows"] or r["clicks"] or r["cost"]]
     return _table(uid, rows, by == "day", limit)
 
