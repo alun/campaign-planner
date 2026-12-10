@@ -250,7 +250,10 @@ async def _do(pr: AgentProposal, p: Plan, d: Draft, pf, conn) -> str:
             raise
     if pr.action == "limit":
         return await launch.lower(pf, conn, d, pr.before["value"], after)
-    return await launch.edit(pf, conn, d, pr.action, " ".join(after) if pr.action == "minus" else str(after))
+    if pr.action == "minus":  # весь список «было → стало» на карточке и в журнале нечитаем: пишем, что добавилось
+        await launch.edit(pf, conn, d, "minus", " ".join(after))
+        return "добавлено: " + ", ".join(w for w in after if w not in pr.before["value"])
+    return await launch.edit(pf, conn, d, pr.action, str(after))
 
 
 async def apply(uid: int, public_id: str) -> AgentProposal:

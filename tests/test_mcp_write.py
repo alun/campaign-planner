@@ -158,7 +158,7 @@ def test_cabinet_changes_only_by_owner(on, pod, monkeypatch):
 
         _login(c, uid)
         r = c.post(f"/agent/p/{pid}/apply").json()
-        assert r["state"] == "applied" and r["continue"] and "Применено" in r["html"]
+        assert r["state"] == "applied" and r["continue"] and "Применено: добавлено: вакансии, дёшево" in r["html"]
         assert cab.calls == [("change", 7001, {"minus": ["бесплатно", "вакансии", "дёшево"], "ceiling": 30})]
         with get_session() as s:
             assert s.get(Draft, draft_id).spec["minus"] == ["бесплатно", "вакансии", "дёшево"]
