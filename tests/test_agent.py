@@ -449,3 +449,41 @@ def test_turn_waits_while_pod_finishes_orphaned_turn(on, monkeypatch):
             return [e async for e in agent.turn(uid, cid, "вопрос")]
         got = asyncio.run(run())
     assert [e["type"] for e in got] == ["queued", "message", "done"] and seen == [0]  # реплика ушла, когда под освободился
+
+
+def test_lost_question_is_resent(on, monkeypatch):
+    """Вопрос, который под отклонил (в ленте только ошибка после него), уходит агенту вместе со следующей репликой."""
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/healthz":
+            return httpx.Response(200, json={"busy": False})
+        if request.url.path == "/session":
+            return httpx.Response(404)
+        sent.append(json.loads(request.content)["message"])
+        events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ок"}}, {"type": "turn.completed", "usage": {}}]
+        return httpx.Response(200, content="".join(json.dumps(e) + "\n" for e in events).encode())
+    real = httpx.AsyncClient
+    monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+    async def ensure(user_id):
+        return "10.0.0.9"
+    monkeypatch.setattr(agent, "ensure", ensure)
+    with TestClient(app):
+        uid = _user("lost")
+        with get_session() as s:
+            s.merge(AgentPod(user_id=uid, pod=f"agent-{uid}", key_enc=agent.encrypt("k"), created_at=utcnow(), active_at=utcnow()))
+            conv = AgentConversation(user_id=uid, title="р")
+            s.add(conv)
+            s.commit()
+            s.add_all([AgentMessage(conversation_id=conv.id, role="user", text="Какие запросы дали расход?"),
+                       AgentMessage(conversation_id=conv.id, role="error", text=agent.BUSY)])
+            s.commit()
+            cid = conv.id
+
+        async def run(text):
+            return [e async for e in agent.turn(uid, cid, text)]
+        asyncio.run(run("жду"))
+        asyncio.run(run("спасибо"))
+    assert "Какие запросы дали расход?" in sent[0] and sent[0].endswith("Новая реплика:\nжду")
+    assert sent[1] == "спасибо"  # дошедшее второй раз не повторяется

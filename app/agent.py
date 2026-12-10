@@ -566,6 +566,10 @@ def event(e: dict) -> dict | None:
 async def turn(user_id: int, conv_id: int, message: str | None, prompt: str | None = None):
     """Реплика владельца в разговоре → события ответа агента. Всё, что видно в чате, пишется в ленту разговора.
     message — что видно в ленте (None — реплики нет: сервис сам сообщает агенту итог правки), prompt — что получит Codex."""
+    lost = _undelivered(conv_id)
+    if lost and (prompt or message):
+        prompt = ("Раньше владелец написал, но из-за сбоя ты этого не получил:\n" + "\n".join(f"- {x}" for x in lost)
+                  + f"\n\nНовая реплика:\n{prompt or message}")
     if message is not None:
         _add(conv_id, "user", message)
     lock = _turns.setdefault(user_id, asyncio.Lock())
@@ -574,6 +578,17 @@ async def turn(user_id: int, conv_id: int, message: str | None, prompt: str | No
     async with lock:
         async for e in _turn(user_id, conv_id, prompt or message):
             yield e
+
+
+def _undelivered(conv_id: int) -> list[str]:
+    """Реплики владельца в конце ленты, после которых только ошибки: до агента они не дошли (под отказал, сбой)."""
+    out = []
+    for m in reversed(messages(conv_id)):
+        if m.role == "user":
+            out.append(m.text)
+        elif m.role != "error":
+            break
+    return out[::-1] if any(m.role == "error" for m in messages(conv_id)[-1:]) else []
 
 
 async def _busy(c: httpx.AsyncClient, ip: str) -> bool:
