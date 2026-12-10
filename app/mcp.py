@@ -170,7 +170,8 @@ def _service_campaigns(uid: int) -> dict[tuple[str, int], dict]:
                          .join(Business, Plan.business_id == Business.id)
                          .where(Business.user_id == uid, Draft.campaign_id.is_not(None))).all()
     base = _site()
-    return {(p.platform, d.campaign_id): {"site": b.url, "budget": p.budget, "days": p.days,
+    return {(p.platform, d.campaign_id): {"site": b.url, "budget": d.spec.get("approved") or p.budget, "cabinet_limit": d.spec.get("limit"),
+                                          "days": p.days,
                                           "start": d.spec.get("start"), "end": d.spec.get("end"),
                                           "url": f"{base}/plan/{p.public_id}/campaign", "stats_url": f"{base}/plan/{p.public_id}/stats"}
             for d, p, b in rows}
@@ -200,7 +201,9 @@ async def accounts(uid: int) -> dict:
 
 
 @tool("Кампании в кабинетах: статус, даты, бюджет. service — кампания создана через сервис: утверждённый владельцем бюджет "
-      "(рубли за весь срок), срок, url — страница кампании в сервисе, stats_url — её статистика в сервисе. "
+      "(рубли за весь срок), cabinet_limit — сколько сервис записал в кабинет: бюджет минус запас 10% (и НДС, если бюджет "
+      "с НДС); на нём площадка остановит показы, поэтому «хватит ли бюджета» считай по cabinet_limit; "
+      "срок, url — страница кампании в сервисе, stats_url — её статистика в сервисе. "
       "service: null — кампания создана не через сервис (или другим пользователем сервиса): ссылки на неё в сервисе нет. "
       "Деньги VK — без НДС, как в кабинете VK.",
       platform={"type": "string", "enum": ["direct", "vk", "all"]})
