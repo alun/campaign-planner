@@ -51,6 +51,9 @@ class Settings:
     telegram_admin_chat_id: str | None = None
     # Раннер очереди в веб-процессе. В Kubernetes выключен: задачи берёт отдельный под-воркер (python -m app.worker)
     jobs_in_web: bool = True
+    # Агент (specs/agent.md): MCP к Метрике и кабинетам; AGENT_ENABLED=1 — включить, AGENT_LOGINS — кому виден (пусто — всем)
+    agent_enabled: bool = False
+    agent_logins: frozenset[str] = frozenset()
 
 
 def load() -> Settings:
@@ -85,6 +88,8 @@ def load() -> Settings:
         vk_own_keys=os.environ.get("VK_OWN_KEYS", "1") != "0",
         telegram_admin_chat_id=os.environ.get("TELEGRAM_ADMIN_CHAT_ID") or None,
         jobs_in_web=os.environ.get("JOBS_IN_WEB", "1") != "0",
+        agent_enabled=os.environ.get("AGENT_ENABLED") == "1",
+        agent_logins=frozenset(norm_login(x) for x in os.environ.get("AGENT_LOGINS", "").split(",") if x.strip()),
     )
 
 

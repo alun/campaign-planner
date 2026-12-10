@@ -215,6 +215,30 @@
 </div>
 {% endif %}
 
+{% if agent %}
+<div class="card" id="agent">
+  <h2>{{ icon("key") }}Агент (эксперимент)</h2>
+  <p class="muted">Ключ даёт ИИ-агенту чтение ваших кабинетов Директа и VK и Метрики через MCP. Менять что-либо в кабинетах агент не может.
+    Ключ действует 30 дней; новый ключ отменяет прежний.</p>
+  {% if agent.key %}
+  <p class="ok">Ключ выпущен. Скопируйте его сейчас: больше сервис его не покажет.</p>
+  <pre class="key">{{ agent.key }}</pre>
+  <p class="muted">Codex, <code>~/.codex/config.toml</code> (ключ — в переменной окружения <code>SHOUTOUT_KEY</code>):</p>
+  <pre class="key">[mcp_servers.shoutout]
+url = "{{ agent.url }}"
+bearer_token_env_var = "SHOUTOUT_KEY"</pre>
+  <p class="muted">Claude Code: <code>claude mcp add --transport http shoutout {{ agent.url }} --header "Authorization: Bearer $SHOUTOUT_KEY"</code></p>
+  {% elif agent.active %}
+  <p class="ok">✓ Ключ действует до {{ agent.active.expires_at.strftime("%d.%m.%Y") }}</p>
+  {% endif %}
+  <div class="actions">
+    <form method="post" action="/agent/key"><button class="btn btn-ya-plain" type="submit">{{ "Выпустить новый ключ" if agent.active else "Выпустить ключ" }}</button></form>
+    {% if agent.active %}<form method="post" action="/agent/key/revoke"><button class="btn btn-link" type="submit">Отозвать</button></form>{% endif %}
+  </div>
+  <style>pre.key { white-space:pre-wrap; word-break:break-all; background:#f5f5f7; border-radius:8px; padding:8px 12px; font-size:13px; }</style>
+</div>
+{% endif %}
+
 <div class="card">
   <h2>{{ icon("bell") }}Telegram</h2>
   <p class="muted">Бот напишет о модерации, запуске, паузе и снижении бюджета, которые вы делаете в сервисе, и о сбоях этих действий.</p>

@@ -36,25 +36,33 @@ async def fetch(token: str, kind: str, cid: int, fields: list[str], goals: list[
               "Format": "TSV", "IncludeVAT": "YES" if with_vat else "NO"}
     if goals:
         params |= {"Goals": [str(g) for g in goals], "AttributionModels": ["AUTO"]}
+    resp = await download(token, params)
+    if resp is None:
+        raise UserError("Директ не успел подготовить отчёт. Обновите позже.")
+    if resp.status_code != 200:
+        log.warning("report %s: %s %s", kind, resp.status_code, resp.text[:300])
+        raise UserError("Директ не отдал статистику. Попробуйте позже.")
+    return parse(resp.content.decode("utf-8"))
+
+
+async def download(token: str, params: dict, wait: int = WAIT) -> httpx.Response | None:
+    """Ждёт отчёт в очереди Директа не дольше wait секунд. Ответ 200 или ошибка Директа; None — не успел."""
     headers = {"Authorization": f"Bearer {token}", "Accept-Language": "ru", "processingMode": "auto",
                "returnMoneyInMicros": "false", "skipReportHeader": "true", "skipReportSummary": "true"}
     waited = 0
-    while waited < WAIT:
+    while waited < wait:
         try:
             async with httpx.AsyncClient(timeout=90) as client:
                 resp = await client.post(f"{direct.URL}/reports", json={"params": params}, headers=headers)
         except httpx.HTTPError:
             raise UserError("Директ не ответил на запрос статистики. Попробуйте позже.")
-        if resp.status_code == 200:
-            return parse(resp.content.decode("utf-8"))
         if resp.status_code not in (201, 202):
-            log.warning("report %s: %s %s", kind, resp.status_code, resp.text[:300])
-            raise UserError("Директ не отдал статистику. Попробуйте позже.")
+            return resp
         pause = resp.headers.get("retryIn", "")
         pause = min(max(int(pause) if pause.isdigit() else 5, 3), 60)
         waited += pause
         await asyncio.sleep(pause)
-    raise UserError("Директ не успел подготовить отчёт. Обновите позже.")
+    return None
 
 
 async def spent(token: str, cid: int) -> float:
