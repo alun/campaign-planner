@@ -200,24 +200,26 @@
   <h2>{{ "Картинки для объявлений VK" if is_vk else "Картинки для сайтов-партнёров (РСЯ)" }}</h2>
   {% set busy = pics|selectattr("state", "equalto", "running")|list %}
   {% set ready = pics|selectattr("state", "equalto", "ready")|list %}
-  {% if is_vk %}<p class="muted">В VK объявление без картинки не принимают: выберите хотя бы одну. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата VK: квадрат и 16:9. Иконка объявления — ниже, в блоке «Кампания в VK Рекламе».</p>
-  {% else %}<p class="muted">На сайтах-партнёрах объявление с картинкой заметнее. Сюжеты придумываются только по подтверждённым фактам, на картинках нет текста и логотипов. Каждую нарежем на два формата Директа: квадрат и 16:9.</p>{% endif %}
-  {% if busy %}<p class="loading">Рисуем… Одна картинка — около минуты. Страница обновится сама.</p><script>poll(6000)</script>{% endif %}
+  {% if is_vk %}<p class="muted">В VK объявление без картинки не принимают: выберите хотя бы одну. Можно нарисовать новые — сюжеты придумываются только по подтверждённым фактам, без текста и логотипов, — загрузить свои или взять с сайта: сервис посмотрит, что на них, и поставит каждую к подходящей группе. Каждую нарежем на два формата VK: квадрат и 16:9. Иконка объявления — ниже, в блоке «Кампания в VK Рекламе».</p>
+  {% else %}<p class="muted">На сайтах-партнёрах объявление с картинкой заметнее. Можно нарисовать новые — сюжеты придумываются только по подтверждённым фактам, без текста и логотипов, — загрузить свои или взять с сайта: сервис посмотрит, что на них, и поставит каждую к подходящей группе. Каждую нарежем на два формата Директа: квадрат и 16:9.</p>{% endif %}
+  {% if busy %}<p class="loading">{{ "Рисуем… Одна картинка — около минуты." if busy|selectattr("source", "equalto", "drawn")|list else "Смотрим картинки…" }} Страница обновится сама.</p><script>poll(6000)</script>{% endif %}
   {% macro where(im) %}{% set g = p.ads.groups[im.ad_group] if im.ad_group is not none and im.ad_group < p.ads.groups|length else none %}<span class="tag tag-plain">{{ "к группе «%s»"|format(g.name) if g else "ко всем объявлениям" }}</span>{% endmacro %}
   {% if pics and not d %}
   <form method="post" action="/plan/{{ p.public_id }}/images/choose">
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px">
   {% for im in pics %}
     <div style="border:1px solid #e5e5ea;border-radius:10px;padding:8px">
-      {% if im.state == "ready" %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="{{ im.idea }}, формат 16:9" style="width:100%;height:auto;border-radius:6px" loading="lazy">
+      {% if im.state == "ready" %}{% if pic_wide(im) %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="{{ im.idea }}, формат 16:9" style="width:100%;height:auto;border-radius:6px" loading="lazy">{% endif %}
       <div style="display:flex;gap:6px;align-items:flex-end"><img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" width="1" height="1" alt="{{ im.idea }}, квадрат" style="width:45%;height:auto;border-radius:6px" loading="lazy">
-        <span class="muted" style="font-size:12px">Сверху 16:9, слева квадрат: так картинка будет обрезана {{ "в VK" if is_vk else "в Директе" }}</span></div>
+        <span class="muted" style="font-size:12px">{{ ("Сверху 16:9, слева квадрат: так картинка будет обрезана " ~ ("в VK" if is_vk else "в Директе")) if pic_wide(im) else "Только квадрат: для 16:9 картинка должна быть от 1080×607 px" }}</span></div>
+      {% if im.error %}<p class="warn" style="font-size:13px;margin:4px 0">{{ im.error }}</p>{% endif %}
       <label class="check"><input type="checkbox" name="image" value="{{ im.id }}"{% if im.chosen %} checked{% endif %}> Использовать</label>
-      {% elif im.state == "running" %}<p class="loading">Рисуем…</p>
+      {% elif im.state == "running" %}<p class="loading">{{ "Рисуем…" if im.source == "drawn" else "Смотрим…" }}</p>
       {% else %}<p class="warn">{{ im.error }}</p>{% endif %}
-      {% if im.angle %}<p class="muted" style="margin:4px 0">{{ pic_angles.get(im.angle, "") }} {{ where(im) }}</p>{% endif %}
+      {% if im.angle or im.source != "drawn" %}<p class="muted" style="margin:4px 0">{% if im.source in pic_sources %}<span class="tag tag-plain">{{ pic_sources[im.source] }}</span> {% endif %}{{ pic_angles.get(im.angle, "") }} {% if im.state == "ready" %}{{ where(im) }}{% endif %}</p>{% endif %}
       <p style="margin:0;font-size:14px">{{ im.idea }}</p>
       {% if im.prompt and not busy %}<button class="btn btn-link" type="submit" formaction="/plan/{{ p.public_id }}/images/redraw" name="redraw" value="{{ im.id }}">Нарисовать заново</button>{% endif %}
+      {% if im.source != "drawn" and not busy %}<button class="btn btn-link" type="submit" formaction="/plan/{{ p.public_id }}/images/remove" name="remove" value="{{ im.id }}">Убрать</button>{% endif %}
     </div>
   {% endfor %}
   </div>
@@ -250,7 +252,7 @@
   })();
   </script>
   {% elif d and d.spec.images %}<p>{{ "В кампанию VK" if is_vk else "В черновик" }} ушло картинок: {{ d.spec.images|length }}.</p>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">{% for im in pics if im.id in d.spec.images %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="{{ im.idea }}, 16:9" style="width:200px;height:auto;border-radius:6px"><img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" width="1" height="1" alt="{{ im.idea }}, квадрат" style="width:112px;height:auto;border-radius:6px">{% endfor %}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">{% for im in pics if im.id in d.spec.images %}{% if pic_wide(im) %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="{{ im.idea }}, 16:9" style="width:200px;height:auto;border-radius:6px">{% endif %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=square" width="1" height="1" alt="{{ im.idea }}, квадрат" style="width:112px;height:auto;border-radius:6px">{% endfor %}</div>
   {% elif d %}<p class="muted">{{ "Кампания сохранена" if is_vk else "Черновик сохранён" }} без картинок.</p>{% endif %}
   {% set shown = (ready if not d else pics|selectattr("id", "in", d.spec.images or [])|list) %}
   {% set flat = [] %}{% for g in p.ads.groups %}{% for a in variants(g) %}{% set _ = flat.append((a, g.url or b.url)) %}{% endfor %}{% endfor %}
@@ -319,7 +321,7 @@
     </div>
     {% else %}
     <div data-preview="{{ im.id }}" style="border:1px solid #e5e5ea;border-radius:10px;overflow:hidden"{% if not d and not im.chosen %} hidden{% endif %}>
-      <img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind=wide" width="16" height="9" alt="" style="width:100%;height:auto;display:block" loading="lazy">
+      {% set k = "wide" if pic_wide(im) else "square" %}<img src="/plan/{{ p.public_id }}/images/{{ im.id }}.jpg?kind={{ k }}" width="{{ 16 if k == 'wide' else 1 }}" height="{{ 9 if k == 'wide' else 1 }}" alt="" style="width:100%;height:auto;display:block" loading="lazy">
       <div style="padding:10px"><div style="font-weight:600">{{ a.title }}</div><div style="font-size:14px">{{ a.text }}</div>
       <div class="muted" style="font-size:12px">Реклама · {{ url }}</div></div>
     </div>
@@ -346,8 +348,16 @@
   })();
   </script>{% endif %}
   {% endif %}
-  {% if not d and not busy %}<form method="post" action="/plan/{{ p.public_id }}/images/invent">
-    <button class="btn {{ 'btn-link' if pics else 'btn-ya-plain' }}" type="submit">{{ "Придумать другие картинки" if pics else "Придумать и нарисовать картинки" }}</button></form>{% endif %}
+  {% if not d and not busy %}{% set drawn = pics|selectattr("source", "equalto", "drawn")|list %}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+  <form method="post" action="/plan/{{ p.public_id }}/images/invent">
+    <button class="btn {{ 'btn-link' if pics else 'btn-ya-plain' }}" type="submit">{{ "Придумать другие картинки" if drawn else "Придумать и нарисовать картинки" }}</button></form>
+  <form method="post" action="/plan/{{ p.public_id }}/images/site">
+    <button class="btn btn-link" type="submit">{{ "Собрать с сайта заново" if pics|selectattr("source", "equalto", "site")|list else "Взять картинки с сайта" }}</button></form>
+  <form method="post" action="/plan/{{ p.public_id }}/images/upload" enctype="multipart/form-data" id="upload-pics">
+    <label class="btn btn-link" style="cursor:pointer">Загрузить свои<input type="file" name="file" accept="image/jpeg,image/png,image/webp" multiple hidden onchange="this.form.submit()"></label></form>
+  </div>
+  <p class="muted" style="font-size:13px">Свои — до {{ max_upload }} файлов за раз, JPEG, PNG или WebP, от 450 px по меньшей стороне; для формата 16:9 — от 1080×607. Загружайте только картинки, на которые у вас есть права.</p>{% endif %}
 </div>
 {% if p.platform == "vk_ads" %}{% include "_vk_draft.html" %}{% else %}
 <div class="card">

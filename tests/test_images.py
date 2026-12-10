@@ -137,3 +137,155 @@ def test_files_per_ad_and_old_drafts(monkeypatch):
     assert [len(h) for h in kept[0]] == [direct.MAX_FILES, 0]  # у объявления не больше пяти файлов
     old = {"image_hashes": ["a", "b"]}  # черновик до привязки к группам: один список на кампанию
     assert direct.group_hashes(old, {"name": "x"}) == ["a", "b"] and direct.group_hashes(old, {"image_hashes": []}) == []
+
+
+def jpeg_with_exif_rotation(w, h) -> bytes:
+    buf = io.BytesIO()
+    im = Pil.new("RGB", (w, h), (10, 200, 30))
+    exif = im.getexif()
+    exif[0x0112] = 6  # снято повёрнутым: показывать с поворотом на 90°
+    im.save(buf, "JPEG", exif=exif)
+    return buf.getvalue()
+
+
+def test_upload_own_images_sorted_into_groups(monkeypatch):
+    seen = {}
+
+    async def ask(name, user, schema, model=None, pictures=None):
+        assert name == "photos" and "1. Маникюр" in user and "2. Педикюр" in user
+        seen["pictures"] = len(pictures)
+        assert all(max(Pil.open(io.BytesIO(p)).size) <= 512 for p in pictures)  # модели — маленькие копии
+        return llm.Result({"images": [
+            {"n": 1, "group": 2, "angle": "result", "idea": "Ухоженные стопы", "problem": ""},
+            {"n": 2, "group": 0, "angle": "atmosphere", "idea": "Зал салона", "problem": ""},
+            {"n": 3, "group": 1, "angle": "offer", "idea": "Прайс-лист на стене", "problem": "Главное на картинке — текст и цены"},
+        ]}, 0, 0, 0)
+    monkeypatch.setattr(llm, "ask", ask)
+    with TestClient(app) as c:
+        uid, pid, url = _plan("img-own")
+        _login(c, uid)
+        files = [("file", ("feet.png", png(1600, 1000), "image/png")),
+                 ("file", ("hall.jpg", jpeg_with_exif_rotation(1200, 800), "image/jpeg")),
+                 ("file", ("price.png", png(900, 900), "image/png")),
+                 ("file", ("tiny.png", png(300, 200), "image/png")),
+                 ("file", ("notes.txt", b"hello", "text/plain"))]
+        assert c.post(f"{url}/images/upload", files=files).status_code == 200
+        pics = sorted(images.of_plan(pid), key=lambda i: i.n)
+        assert seen["pictures"] == 3  # мелкое и не картинку модели не отправляем
+        assert [(i.source, i.state, i.ad_group) for i in pics] == [
+            ("upload", "ready", 1), ("upload", "ready", None), ("upload", "ready", 0), ("upload", "failed", None), ("upload", "failed", None)]
+        assert (pics[1].width, pics[1].height) == (800, 1200)  # поворот из EXIF учтён
+        assert "текст" in pics[2].error and "маленькая" in pics[3].error and "не картинка" in pics[4].error
+        assert [images.has_wide(i) for i in pics[:3]] == [True, False, False]
+        with get_session() as s:
+            small = s.get(Image, pics[1].id)
+            assert [n for n, _ in images.files(small)] == [f"shoutout-{pid}-{pics[1].id}-square"]  # Директу мала для 16:9 — только квадрат
+            vk = images.files(small, small_wide=True)  # VK нужны оба формата по позициям, растянет сам
+            assert [n.rsplit("-", 1)[1] for n, _ in vk] == ["wide", "square"]
+        page = c.get(url).text
+        assert "к группе «Педикюр»" in page and "Только квадрат" in page and "ваша" in page and "Главное на картинке" in page
+        c.post(f"{url}/images/remove", data={"remove": str(pics[4].id)})
+        assert len(images.of_plan(pid)) == 4
+        c.post(f"{url}/images/choose", data={"image": [str(pics[0].id), str(pics[2].id)]})  # с предупреждением тоже можно
+        assert {i.id for i in images.of_plan(pid) if i.chosen} == {pics[0].id, pics[2].id}
+
+
+def test_invent_keeps_own_images(monkeypatch):
+    async def ask(name, user, schema, model=None, pictures=None):
+        if name == "photos":
+            raise UserError("Модель не отвечает")
+        return llm.Result({"images": IDEAS[:2]}, 0, 0, 0)
+
+    async def image(prompt, size):
+        return png(shade=len(prompt) % 50)
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(llm, "image", image)
+    with TestClient(app) as c:
+        uid, pid, url = _plan("img-keep")
+        _login(c, uid)
+        c.post(f"{url}/images/upload", files=[("file", ("a.png", png(1200, 700), "image/png"))])
+        own = images.of_plan(pid)[0]
+        assert own.state == "ready" and own.ad_group is None and own.error == images.UNKNOWN  # без модели — ко всем
+        c.post(f"{url}/images/invent")
+        c.post(f"{url}/images/invent")
+        pics = images.of_plan(pid)
+        assert sorted(i.source for i in pics) == ["drawn", "drawn", "upload"] and own.id in {i.id for i in pics}
+
+
+def test_site_images(monkeypatch):
+    from app import site
+    big = {f"https://example.com/{n}.jpg": png(1400 + n, 900) for n in range(3)}
+    big["https://cdn.example.com/dup.jpg"] = big["https://example.com/0.jpg"]
+    big["https://example.com/icon.png"] = png(64, 64)
+
+    async def urls(u, min_side=0):
+        assert u == "https://example.com/"
+        return list(big) + ["https://example.com/404.jpg"]
+
+    async def get_image(u):
+        if u not in big:
+            raise UserError("404")
+        return big[u]
+
+    async def ask(name, user, schema, model=None, pictures=None):
+        assert len(pictures) == 3  # повтор, иконка и битая ссылка отброшены
+        return llm.Result({"images": [
+            {"n": 1, "group": 1, "angle": "result", "idea": "Маникюр крупно", "problem": ""},
+            {"n": 2, "group": 0, "angle": "offer", "idea": "Логотип салона", "problem": "Это логотип"},
+            {"n": 3, "group": 7, "angle": "atmosphere", "idea": "Зал", "problem": ""},  # нет такой группы — ко всем
+        ]}, 0, 0, 0)
+    monkeypatch.setattr(site, "image_urls", urls)
+    monkeypatch.setattr(site, "read_image", get_image)
+    monkeypatch.setattr(llm, "ask", ask)
+    with TestClient(app) as c:
+        uid, pid, url = _plan("img-site")
+        _login(c, uid)
+        c.post(f"{url}/images/site")
+        pics = images.of_plan(pid)
+        assert [(i.source, i.idea, i.ad_group) for i in pics] == [("site", "Маникюр крупно", 0), ("site", "Зал", None)]  # логотип убран
+        assert "с сайта" in c.get(url).text
+        c.post(f"{url}/images/site")  # заново — заменяет прежние с сайта
+        assert len(images.of_plan(pid)) == 2
+
+
+def test_site_without_images(monkeypatch):
+    from app import site
+
+    async def urls(u, min_side=0):
+        return []
+    monkeypatch.setattr(site, "image_urls", urls)
+    with TestClient(app) as c:
+        uid, pid, url = _plan("img-site-empty")
+        _login(c, uid)
+        c.post(f"{url}/images/site")
+        [holder] = images.of_plan(pid)
+        assert holder.state == "failed" and "не нашлось" in holder.error
+
+
+def test_image_urls_from_html():
+    from app import site
+    p = site._Parser()
+    p.feed('<meta property="og:image" content="/og.jpg"><img src="a.jpg" srcset="s.jpg 480w, l.jpg 1200w">'
+           '<img data-src="lazy.webp" src="data:image/gif;base64,R0"><div style="background-image: url(\'/bg.jpg\')"></div>'
+           '<picture><source srcset="p1.webp 1x, p2.webp 2x"></picture>')
+    assert p.images == ["/og.jpg", "l.jpg", "a.jpg", "lazy.webp", "/bg.jpg", "p2.webp"]
+
+
+def test_interrupted_own_images_are_kept(monkeypatch):
+    with TestClient(app):
+        uid, pid, url = _plan("img-recover")
+        with get_session() as s:
+            s.add_all([Image(plan_id=pid, n=0, source="upload", angle="", idea="a.jpg", prompt="", state="running", data=png(600, 600)),
+                       Image(plan_id=pid, n=1, source="site", angle="", idea="Собираем…", prompt="", state="running"),
+                       Image(plan_id=pid, n=2, angle="offer", idea="x", prompt="p", state="running")])
+            s.commit()
+        images.recover()
+        assert [(i.state, i.error[:12]) for i in images.of_plan(pid)] == [
+            ("ready", images.UNKNOWN[:12]), ("failed", "Сбор картино"), ("failed", "Рисование пр")]
+
+
+def test_pick_largest_variant_from_cdn_names():
+    from app import site
+    found = ["https://cdn.ru/1-180x180@2x.webp", "https://cdn.ru/1-450x325@2x.jpeg", "https://cdn.ru/1-450x325@2x.webp",
+             "https://cdn.ru/1-350x253.jpeg", "https://cdn.ru/2-200x200.jpeg", "https://a.ru/hero.jpg", "https://a.ru/hero-300x200.jpg"]
+    assert site.pick_images(found, 450) == ["https://cdn.ru/1-450x325@2x.jpeg", "https://a.ru/hero.jpg"]

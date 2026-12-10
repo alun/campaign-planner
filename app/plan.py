@@ -214,7 +214,8 @@ async def show(request: Request, plan_id: str):
                   stale=bool((p.ads or {}).get("profile_text")) and p.ads["profile_text"] != profile.as_text({"city": "", **(b.profile or {})}),
                   max_days=forecast.MAX_DAYS, few_clicks=forecast.FEW_CLICKS,
                   d=d, variants=direct.variants, angles=ads.ANGLES, pics=images.ordered(images.of_plan(p.id)),
-                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN,
+                  pic_angles=images.ANGLES, max_pics=images.MAX_CHOSEN, pic_sources=images.SOURCES, max_upload=images.MAX_UPLOAD,
+                  pic_wide=lambda im: pf.SMALL_WIDE or images.has_wide(im),
                   warnings=topics.warnings(b.profile or {}), limit=pf.limit(p.budget), running=p.state == "running",
                   about=_last_about(b.id) if p.platform == platforms.VK else "", icon_ok=_icon_ok(b), icon_min=icons.MIN)
 
@@ -461,7 +462,7 @@ async def _save_draft(d: Draft, pf, conn) -> None:
                 if d.spec.get("icon") == "business" else None
         # черновик, начатый до привязки картинок к группам: все картинки ко всем группам
         spec = {**d.spec, "groups": [{**g, "images": g.get("images", ids)} for g in d.spec["groups"]]}
-        files = {i.id: images.files(i) for i in chosen}
+        files = {i.id: images.files(i, pf.SMALL_WIDE) for i in chosen}
         if d.spec.get("icon") == "business":
             if not icon:
                 raise UserError("Иконка бизнеса пропала. Загрузите её заново на странице плана и сохраните ещё раз.")

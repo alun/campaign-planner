@@ -255,7 +255,7 @@ class Check(Base):
 
 
 class Image(Base):
-    """Картинка для РСЯ: сюжет от модели, нарисованный файл 3:2 и выбор владельца."""
+    """Картинка для РСЯ: нарисованная по сюжету модели, загруженная владельцем или взятая с его сайта, и выбор владельца."""
 
     __tablename__ = "images"
 
@@ -270,6 +270,9 @@ class Image(Base):
     data: Mapped[bytes | None] = mapped_column(LargeBinary)
     chosen: Mapped[bool] = mapped_column(default=False)
     ad_group: Mapped[int | None]  # номер группы объявлений в плане; пусто — подходит ко всем
+    source: Mapped[str] = mapped_column(String(16), default="drawn", server_default="drawn")  # drawn | upload | site
+    width: Mapped[int | None]  # у нарисованных пусто: всегда 1536×1024
+    height: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

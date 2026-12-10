@@ -70,7 +70,7 @@ FastAPI, шаблоны Jinja2, SQLAlchemy и Alembic, httpx. Код в `app/`:
 - `site.py`, `profile.py` — сайт и профиль;
 - `wordstat.py`, `keywords.py`, `regions.py` — запросы и регионы;
 - `ads.py` — объявления;
-- `images.py` — картинки для РСЯ;
+- `images.py` — картинки для РСЯ: нарисованные, свои и с сайта;
 - `forecast.py` — прогноз;
 - `direct.py` — API Директа;
 - `plan.py`, `launch.py` — план и кампания;

@@ -52,12 +52,17 @@ def extract(resp: dict) -> dict:
     raise UserError("Модель вернула пустой ответ. Попробуйте ещё раз.")
 
 
-async def ask(prompt_name: str, user: str, schema: dict, model: str | None = None) -> Result:
+async def ask(prompt_name: str, user: str, schema: dict, model: str | None = None, pictures: list[bytes] | None = None) -> Result:
+    """pictures — JPEG, которые модель должна посмотреть: идут после текста в том же порядке."""
     if not settings.openai_api_key:
         raise UserError("Не подключена языковая модель. Администратору сервиса нужно задать OPENAI_API_KEY.")
+    content = user
+    if pictures:
+        content = [{"type": "input_text", "text": user}] + [
+            {"type": "input_image", "image_url": "data:image/jpeg;base64," + base64.b64encode(p).decode(), "detail": "low"} for p in pictures]
     body = {
         "model": model or settings.llm_model,
-        "input": [{"role": "system", "content": prompt(prompt_name)}, {"role": "user", "content": user}],
+        "input": [{"role": "system", "content": prompt(prompt_name)}, {"role": "user", "content": content}],
         "text": {"format": {"type": "json_schema", "name": prompt_name, "schema": schema, "strict": True}},
         "store": False,
     }

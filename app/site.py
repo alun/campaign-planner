@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import logging
+import re
 import socket
 from html.parser import HTMLParser
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit, urlunsplit
@@ -15,6 +16,7 @@ from app.errors import UserError
 log = logging.getLogger("shoutout.site")
 
 MAX_BYTES = 2_000_000
+MAX_IMAGE_BYTES = 15_000_000  # фотографии с сайта бывают крупными: обрезанный файл не откроется
 MAX_PAGES = 6
 MAX_CHARS = 60_000
 MAX_LINKS = 60
@@ -133,7 +135,9 @@ async def _fetch(url: str, proxy: str | None, image: bool = False) -> tuple[str,
                 body = b""
                 async for chunk in resp.aiter_bytes():
                     body += chunk
-                    if len(body) > MAX_BYTES:
+                    if len(body) > (MAX_IMAGE_BYTES if image else MAX_BYTES):
+                        if image:
+                            raise UserError("Картинка слишком большая.")
                         break
                 if image:
                     return url, body
@@ -154,9 +158,11 @@ class _Parser(HTMLParser):
         self.links: list[list[str]] = []
         self.in_link = False
         self.ids: set[str] = set()
+        self.images: list[str] = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        self.images += _image_urls(tag, a)
         self.ids |= {a["id"]} if a.get("id") else set()
         self.ids |= {a["name"]} if tag == "a" and a.get("name") else set()
         if tag in self.SKIP:
@@ -239,15 +245,14 @@ async def opens(url: str) -> bool:
     return a.hostname.removeprefix("www.") == b.hostname.removeprefix("www.") and (b.path != "/" or a.path == "/")
 
 
-async def read_site(url: str) -> tuple[str, list[dict]]:
-    """Текст главной и нескольких полезных страниц (цены, услуги, контакты) и ссылки с главной."""
+async def _crawl(url: str) -> tuple[str, list[list[str]], set[str], list[tuple[str, str]]]:
+    """Главная и несколько полезных страниц (цены, услуги, контакты): адрес главной, её ссылки и разделы, все страницы."""
     try:
         start, html = await _get(url)
     except httpx.HTTPError:
         raise UserError("Сайт не открылся. Проверьте адрес или заполните описание вручную.")
-    text, links = parse_html(html)
-    anchors = sections(start, links, section_ids(html))
-    pages = [(start, text)]
+    links = parse_html(html)[1]
+    pages = [(start, html)]
     seen, todo = {start.rstrip("/")}, []
     for href, label in links:
         try:
@@ -260,14 +265,20 @@ async def read_site(url: str) -> tuple[str, list[dict]]:
             todo.append(full)
     for page in todo[: MAX_PAGES - 1]:
         try:
-            final, html = await _get(page)
-            pages.append((final, parse_html(html)[0]))
+            pages.append(await _get(page))
         except (UserError, httpx.HTTPError):
             continue
-    result = "\n\n".join(f"### {u}\n{t}" for u, t in pages)[:MAX_CHARS]
-    if sum(len(t) for _, t in pages) < 200:
+    return start, links, section_ids(html), pages
+
+
+async def read_site(url: str) -> tuple[str, list[dict]]:
+    """Текст главной и нескольких полезных страниц (цены, услуги, контакты) и ссылки с главной."""
+    start, links, ids, pages = await _crawl(url)
+    texts = [(u, parse_html(h)[0]) for u, h in pages]
+    result = "\n\n".join(f"### {u}\n{t}" for u, t in texts)[:MAX_CHARS]
+    if sum(len(t) for _, t in texts) < 200:
         raise UserError("На сайте почти нет текста, который можно прочитать. Заполните описание вручную.")
-    return result, inner_links(start, links) + anchors
+    return result, inner_links(start, links) + sections(start, links, ids)
 
 
 async def read_image(url: str) -> bytes:
@@ -278,3 +289,88 @@ async def read_image(url: str) -> bytes:
 async def read_page(url: str) -> tuple[str, str]:
     """Итоговый адрес и HTML одной страницы."""
     return await _get(url)
+
+
+IMAGE_ATTRS = ("src", "data-src", "data-lazy-src", "data-original", "data-bg", "data-background")
+_CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")]+)")
+
+
+def _largest(srcset: str) -> str | None:
+    """Самый крупный вариант из srcset: «a.jpg 480w, b.jpg 1200w»."""
+    best, size = None, -1.0
+    for part in srcset.split(","):
+        bits = part.split()
+        if not bits:
+            continue
+        try:
+            n = float(bits[1][:-1]) if len(bits) > 1 and bits[1][-1] in "wx" else 0.0
+        except ValueError:
+            n = 0.0
+        if n > size:
+            best, size = bits[0], n
+    return best
+
+
+def _image_urls(tag: str, a: dict) -> list[str]:
+    out = []
+    if tag in ("img", "source"):
+        for key in ("srcset", "data-srcset"):
+            if a.get(key):
+                out.append(_largest(a[key]))
+        out += [a[k] for k in IMAGE_ATTRS if a.get(k)]
+    elif tag == "meta" and (a.get("property") or a.get("name")) in ("og:image", "twitter:image") and a.get("content"):
+        out.append(a["content"])
+    elif tag == "link" and a.get("rel") == "image_src" and a.get("href"):
+        out.append(a["href"])
+    if a.get("style") and "url(" in a["style"]:
+        out += _CSS_URL.findall(a["style"])
+    return [u.strip() for u in out if u and not u.strip().startswith("data:")]
+
+
+_SIZE_HINT = re.compile(r"[-_@.]?(\d{2,4})[x×](\d{2,4})(?:@(\d)x)?")
+
+
+def _size_hint(url: str) -> tuple[int, int] | None:
+    """Размер из имени файла: CDN кладут варианты одной картинки как «id-450x325@2x.jpeg»."""
+    found = _SIZE_HINT.findall(urlsplit(url).path)
+    if not found:
+        return None
+    w, h, scale = found[-1]
+    k = int(scale or 1)
+    return int(w) * k, int(h) * k
+
+
+def _variant_key(url: str) -> str:
+    path = urlsplit(url).path
+    return _SIZE_HINT.sub("", path.rsplit(".", 1)[0]) + "?" + urlsplit(url).netloc
+
+
+def pick_images(found: list[str], min_side: int) -> list[str]:
+    """Из вариантов одной картинки — самый крупный; заведомо мелкие по имени файла отбрасываем ещё до скачивания."""
+    best: dict[str, tuple[float, str]] = {}
+    for u in found:
+        size = _size_hint(u)
+        if size and min(size) < min_side:
+            continue
+        area = size[0] * size[1] if size else float("inf")  # без размера в имени — скорее всего оригинал
+        key = _variant_key(u)
+        if key not in best or area > best[key][0]:
+            best[key] = (area, u)
+    return [u for _, u in best.values()]
+
+
+async def image_urls(url: str, min_side: int = 0) -> list[str]:
+    """Адреса картинок с главной и полезных страниц сайта: по одному на картинку, в порядке появления."""
+    pages = (await _crawl(url))[3]
+    out: dict[str, None] = {}
+    for page, html in pages:
+        p = _Parser()
+        p.feed(html)
+        for src in p.images:
+            try:
+                full = normalize_url(urljoin(page, src))
+            except (UserError, ValueError):
+                continue
+            if not urlsplit(full).path.lower().endswith((".svg", ".ico", ".gif")):
+                out.setdefault(full, None)
+    return pick_images(list(out), min_side)

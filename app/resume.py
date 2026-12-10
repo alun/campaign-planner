@@ -29,8 +29,7 @@ def give_up() -> None:
         s.execute(update(Plan).where(Plan.state == "running", Plan.error == MARK).values(state="ready", error=again))
         s.execute(update(Draft).where(Draft.state == "running", Draft.error == MARK).values(
             state="failed", error=f"Сохранение прервалось. {direct.AGAIN}"))
-        s.execute(update(Image).where(Image.state == "running", Image.error == MARK).values(
-            state="failed", error="Рисование прервалось. Нарисуйте заново."))
+        images.settle(s, Image.error == MARK)
         s.commit()
 
 
@@ -55,9 +54,21 @@ def jobs() -> list:
             else:  # кабинет отключили: повторить нельзя
                 d.state, d.error = "failed", "Сохранение прервалось, а кабинет отключён. Подключите его и сохраните ещё раз."
         pending = s.scalars(select(Image).where(Image.state == "running", Image.error.is_distinct_from(MARK))).all()
-        for plan_id in {i.plan_id for i in pending if not i.prompt}:  # сюжеты ещё не придуманы
+        drawn = [i for i in pending if i.source == "drawn"]
+        for plan_id in {i.plan_id for i in drawn if not i.prompt}:  # сюжеты ещё не придуманы
             p = s.get(Plan, plan_id)
             out.append(images.invent(plan_id, s.get(Business, p.business_id).profile or {}, p.ads))
+        own: dict[int, list[Image]] = {}  # свои и с сайта: распознать заново или заново собрать с сайта
+        for i in pending:
+            if i.source != "drawn":
+                own.setdefault(i.plan_id, []).append(i)
+        for plan_id, found in own.items():
+            p = s.get(Plan, plan_id)
+            b = s.get(Business, p.business_id)
+            if ready := [i.id for i in found if i.data is not None]:
+                out.append(images.classify(plan_id, ready, b.profile or {}, p.ads))
+            for holder in (i for i in found if i.data is None):
+                out.append(images.collect(plan_id, holder.id, b.url, b.profile or {}, p.ads))
         for i in pending:
             i.error = MARK
             if i.prompt:

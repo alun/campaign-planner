@@ -13,6 +13,7 @@
 | itsdangerous | 2.2 | BSD-3-Clause | Подпись сессии |
 | jinja2, markupsafe | 3.1 / 3.0 | BSD-3-Clause | Шаблоны |
 | pillow | 13.0 | MIT-CMU | Нарезка картинок под форматы Директа |
+| python-multipart | 0.0.34 | Apache-2.0 | Загрузка своих картинок (формы с файлами) |
 | pydantic (через fastapi) | 2.14 | MIT | Проверка данных |
 | pytest (только разработка) | 9.2 | MIT | Тесты |
 

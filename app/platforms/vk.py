@@ -64,6 +64,7 @@ def _same_geo(got: dict, s: dict) -> bool:
 PACKAGE = "or_tt_crossdevice_site_multiformat_all_cpc_conversions"
 UTM = "utm_source=vk&utm_medium=cpc&utm_campaign={{ad_plan_id}}&utm_content={{banner_id}}"
 ALL_RUSSIA = 188
+SMALL_WIDE = True  # VK нужны оба формата у каждой картинки; _fit сам растянет до 1080×607
 SIZES = {"icon_256x256": (256, 256), "image_600x600": (600, 600), "image_1080x607": (1080, 607)}
 MODERATION = {"pending": "На модерации", "allowed": "Принято", "banned": "Отклонено"}
 ISSUES = {"NO_MONEY": "на балансе кабинета нет денег", "ON_MODERATION": "объявления на модерации",

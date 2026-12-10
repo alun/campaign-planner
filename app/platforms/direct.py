@@ -14,6 +14,7 @@ NAME = "yandex_direct"
 TITLE = "Директ"
 WHERE = "в Директе"  # «… на паузу в Директе»
 AGAIN = direct.AGAIN
+SMALL_WIDE = False  # 16:9 только из картинки от 1080×607: растянутую Директ примет, но выглядит она плохо
 NotFound = direct.NotFound
 
 

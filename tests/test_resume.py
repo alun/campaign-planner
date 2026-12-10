@@ -60,3 +60,37 @@ def test_interrupted_steps_restart_once(monkeypatch):
         with get_session() as s:
             assert (s.get(Plan, ids["p"]).state, s.get(Business, ids["site"]).state) == ("ready", "profile_ready")
             assert s.get(Image, ids["pic"]).state == "failed" and s.get(Draft, ids["d"]).state == "failed"
+
+
+def test_interrupted_own_images_resume(monkeypatch):
+    calls = []
+
+    async def classify(plan_id, ids, prof, ads):
+        calls.append(("classify", len(ids)))
+
+    async def collect(plan_id, holder_id, url, prof, ads):
+        calls.append(("collect", url))
+    monkeypatch.setattr(images, "classify", classify)
+    monkeypatch.setattr(images, "collect", collect)
+    monkeypatch.setattr(images, "invent", lambda *a: (_ for _ in ()).throw(AssertionError("свои картинки не перерисовываем")))
+    with TestClient(app):
+        with get_session() as s:
+            u = User(yandex_id="resume-own", login="resume-own")
+            s.add(u)
+            s.flush()
+            b = Business(user_id=u.id, url="https://own.ru/", state="keywords_ready", profile={})
+            s.add(b)
+            s.flush()
+            p = Plan(business_id=b.id, state="ready", budget=10000, days=14, ads={"groups": []})
+            s.add(p)
+            s.flush()
+            s.add_all([Image(plan_id=p.id, n=0, source="upload", angle="", idea="a", prompt="", state="running", data=b"x"),
+                       Image(plan_id=p.id, n=1, source="upload", angle="", idea="b", prompt="", state="running", data=b"y"),
+                       Image(plan_id=p.id, n=2, source="site", angle="", idea="…", prompt="", state="running")])
+            s.commit()
+        found = resume.jobs()
+
+        async def run():
+            await asyncio.gather(*found)
+        asyncio.run(run())
+    assert sorted(calls) == [("classify", 2), ("collect", "https://own.ru/")]
