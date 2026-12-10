@@ -612,7 +612,8 @@ def page(request: Request, c: str | None = None):
     shown = mcp.charts(user.id, [m.data["id"] for m in feed if m.role == "chart" and m.data])
     proposals = edits.cards(user.id, [m.data["id"] for m in feed if m.role == "proposal" and m.data])
     return render(request, "agent.html", user=user, conv=conv, convs=conversations(user.id), feed=feed, md=md, charts=shown,
-                  proposals=proposals, budget=budget(user.id), limit_over=LIMIT_OVER, write=settings.agent_write)
+                  proposals=proposals, budget=budget(user.id), limit_over=LIMIT_OVER, write=settings.agent_write,
+                  msk=lambda dt: mcp._aware(dt).astimezone(MSK).strftime("%d.%m %H:%M"))
 
 
 @router.post("/agent/turn")

@@ -9,16 +9,14 @@
     <span class="tip"></span>
   </div>
   <div class="agent-actions">
-    {% if convs %}
-    <details class="convs">
-      <summary>Разговоры: {{ convs|length }}</summary>
-      <div class="convs-list">
-        {% for x in convs %}<a href="/agent?c={{ x.public_id }}"{% if conv and x.id == conv.id %} aria-current="page"{% endif %}>
-          <span>{{ x.title }}</span><small class="muted">{{ x.updated_at.strftime("%d.%m %H:%M") }}</small></a>{% endfor %}
+    <details class="convs" id="convs"{% if not convs %} hidden{% endif %}>
+      <summary>Разговоры: <span id="convs-n">{{ convs|length }}</span></summary>
+      <div class="convs-list" id="convs-list">
+        {% for x in convs %}<a href="/agent?c={{ x.public_id }}" data-conv="{{ x.public_id }}"{% if conv and x.id == conv.id %} aria-current="page"{% endif %}>
+          <span>{{ x.title }}</span><small class="muted">{{ msk(x.updated_at) }}</small></a>{% endfor %}
       </div>
     </details>
-    {% endif %}
-    {% if conv %}<a class="btn btn-secondary" href="/agent">{{ icon("plus") }}Новый разговор</a>{% endif %}
+    <a class="btn btn-secondary" href="/agent" id="new-conv"{% if not conv %} hidden{% endif %}>{{ icon("plus") }}Новый разговор</a>
   </div>
 </div>
 
@@ -127,6 +125,27 @@
   showBudget({{ budget|tojson }});
   exhausted = {{ "true" if budget.left <= 0 else "false" }};
 
+  // список разговоров собран при загрузке страницы: начатый или продолженный сейчас разговор поднимаем наверх сами
+  function listed(id, title) {
+    const list = document.getElementById("convs-list");
+    let a = list.querySelector(`[data-conv="${id}"]`);
+    if (!a) {
+      a = document.createElement("a");
+      a.href = `/agent?c=${id}`; a.dataset.conv = id;
+      a.append(document.createElement("span"), document.createElement("small"));
+      a.querySelector("span").textContent = title;
+      a.querySelector("small").className = "muted";
+    }
+    list.querySelectorAll("[aria-current]").forEach(x => x.removeAttribute("aria-current"));
+    a.setAttribute("aria-current", "page");
+    a.querySelector("small").textContent = new Intl.DateTimeFormat("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit",
+      month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(new Date()).replace(",", "");
+    list.prepend(a);
+    document.getElementById("convs-n").textContent = list.children.length;
+    document.getElementById("convs").hidden = false;
+    document.getElementById("new-conv").hidden = false;
+  }
+
   const add = (cls, html, text) => {
     document.getElementById("empty")?.remove();
     const el = document.createElement("div");
@@ -192,9 +211,10 @@
         for (const line of lines) {
           if (!line.trim()) continue;
           const e = JSON.parse(line);
-          if (e.type === "conversation" && e.id !== conversation) {
+          if (e.type === "conversation") {
+            if (e.id !== conversation) history.replaceState(null, "", `/agent?c=${e.id}`);
             conversation = e.id;
-            history.replaceState(null, "", `/agent?c=${e.id}`);
+            listed(e.id, e.title);
           } else if (e.type === "tool" && e.status === "started") setStatus(e.text + "…");
           else if (e.type === "tool") {
             clearStatus();
