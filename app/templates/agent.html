@@ -35,7 +35,7 @@
     {% endif %}
     {% for m in feed %}
       {% if m.role == "user" %}<div class="msg user">{{ m.text }}</div>
-      {% elif m.role == "agent" %}<div class="msg agent">{{ md(m.text)|safe }}</div>
+      {% elif m.role == "agent" %}<div class="msg agent">{{ md(m.text, known)|safe }}</div>
       {% elif m.role == "tool" %}<div class="step {{ m.data.status if m.data else '' }}">{{ m.text }}</div>
       {% elif m.role == "chart" and charts.get(m.data.id) %}{% with c = charts[m.data.id] %}{% set chart, svg, palette, chart_id = c.chart, c.svg, c.palette, c.chart_id %}<div class="msg chart">{% include "_agent_chart.html" %}</div>{% endwith %}
       {% elif m.role == "proposal" and proposals.get(m.data.id) %}{% with pr = proposals[m.data.id] %}{% include "_agent_proposal.html" %}{% endwith %}

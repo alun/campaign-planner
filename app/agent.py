@@ -365,13 +365,28 @@ TOOLS = {"accounts": "Смотрю подключённые кабинеты", "
 COMPACTED = "ИИ-ассистент сократил старую часть разговора, чтобы уместить её в память модели."
 
 
-def md(text: str) -> str:
+def links(user_id: int) -> dict[str, str]:
+    """Номер кампании, созданной через сервис → её страница в сервисе: такие номера в ответе становятся ссылками."""
+    return {str(cid): v["url"] for (_, cid), v in mcp._service_campaigns(user_id).items()}
+
+
+def _linked(html_: str, known: dict[str, str]) -> str:
+    """Номера кампаний сервиса в тексте ответа — ссылки; внутри готовых ссылок и тегов не трогаем."""
+    if not known:
+        return html_
+    pattern = re.compile(r"(?<![\w/.=-])(" + "|".join(map(re.escape, known)) + r")(?![\w/])")
+    parts = re.split(r"(<a\b.*?</a>|<[^>]+>)", html_, flags=re.S)
+    return "".join(x if i % 2 else pattern.sub(lambda m: f'<a href="{known[m[1]]}">{m[1]}</a>', x) for i, x in enumerate(parts))
+
+
+def md(text: str, known: dict[str, str] | None = None) -> str:
     """Markdown ответа агента → HTML. Свой HTML модели не пропускаем: экранируем до разметки; ссылки — только http(s)."""
     text = re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "\u00a0", text)  # 8 830 ₽ не разрывается между разрядами
     # модель ставит список или таблицу сразу после строки текста; Markdown без пустой строки склеил бы их в абзац
     text = re.sub(r"(?m)^(?![ \t]*(?:[-*+] |\d+[.)] |\|))(.*\S.*)\n(?=[ \t]*(?:[-*+] |\d+[.)] |\|))", r"\1\n\n", text)
     text = re.sub(r"(?m)^(\|.*)\n(?=[ \t]*[^|\s])", r"\1\n\n", text)  # и текст сразу после таблицы
     out = markdown.markdown(html.escape(text, quote=False), extensions=["tables", "sane_lists"])
+    out = _linked(out, known or {})
     return re.sub(r'<a href="(?!https?://)[^"]*"', '<a href="#"', out).replace("<a href=", '<a target="_blank" rel="noopener" href=')
 
 
@@ -597,7 +612,7 @@ async def _turn(user_id: int, conv_id: int, message: str):
                 _touch(user_id)
                 if out["type"] == "message":
                     _add(conv_id, "agent", out["text"])
-                    out["html"] = md(out["text"])
+                    out["html"] = md(out["text"], links(user_id))
                 elif out["type"] == "tool" and out["status"] != "started":
                     _add(conv_id, "tool", out["text"], {"tool": out["tool"], "status": out["status"]})
                     if "chart" in out:
@@ -633,7 +648,8 @@ def page(request: Request, c: str | None = None, new: int = 0):
     feed = messages(conv.id) if conv else []
     shown = mcp.charts(user.id, [m.data["id"] for m in feed if m.role == "chart" and m.data])
     proposals = edits.cards(user.id, [m.data["id"] for m in feed if m.role == "proposal" and m.data])
-    return render(request, "agent.html", user=user, conv=conv, convs=convs, feed=feed, md=md, charts=shown,
+    known = links(user.id)
+    return render(request, "agent.html", user=user, conv=conv, convs=convs, known=known, feed=feed, md=md, charts=shown,
                   proposals=proposals, budget=budget(user.id), limit_over=LIMIT_OVER, write=settings.agent_write,
                   msk=lambda dt: mcp._aware(dt).astimezone(MSK).strftime("%d.%m %H:%M"))
 

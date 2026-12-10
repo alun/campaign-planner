@@ -401,3 +401,12 @@ def test_turns_of_one_user_queue(on, monkeypatch):
     assert [e["type"] for e in first] == ["message", "done"]
     assert [e["type"] for e in second] == ["queued", "message", "done"] and second[0]["text"] == agent.QUEUED
     assert [m.role for m in agent.messages(ids[1])] == ["user", "agent"]  # реплика в ленте сразу, ещё до очереди
+
+
+def test_service_campaign_numbers_become_links():
+    known = {"717284637": "https://s/plan/a/campaign", "46503900": "https://s/plan/b/campaign"}
+    out = agent.md("- Директ, [кампания 717284637](https://s/plan/a/campaign): 1\n- VK, кампания 46503900: 1\n"
+                   "- чужая 99999999, сумма 1717284637 ₽, `46503900`", known)
+    assert out.count('href="https://s/plan/a/campaign"') == 1  # уже ссылка — вторую не ставим
+    assert 'href="https://s/plan/b/campaign">46503900</a>' in out and out.count("plan/b") == 2  # и в тексте, и в коде
+    assert "99999999</" not in out and "1717284637" in out and "plan/a/campaign\">1717284637" not in out
