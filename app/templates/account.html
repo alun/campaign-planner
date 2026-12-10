@@ -214,9 +214,29 @@
   <form method="post" action="/account/telegram/disconnect"><button class="btn btn-link" type="submit">Отключить</button></form>
   {% elif telegram.error %}<p class="warn">{{ telegram.error }}</p>
   {% else %}
-  <ol class="steps"><li>Откройте бота <a href="{{ telegram.url }}" target="_blank" rel="noopener">{{ telegram.bot }}</a> и нажмите «Старт».</li><li>Вернитесь сюда и проверьте подключение.</li></ol>
-  <form method="post" action="/account/telegram/check" class="actions"><a class="btn btn-ya-plain" href="{{ telegram.url }}" target="_blank" rel="noopener">Открыть бота</a>
-    <button class="btn btn-secondary" type="submit">Проверить подключение</button></form>
+  <p>Откройте бота <a href="{{ telegram.url }}" target="_blank" rel="noopener" data-tg>{{ telegram.bot }}</a> и нажмите «Старт» — сервис подключит чат сам.</p>
+  <p class="actions"><a class="btn btn-ya-plain" href="{{ telegram.url }}" target="_blank" rel="noopener" data-tg>Открыть бота</a></p>
+  <p class="loading" id="tg-wait" hidden>Ждём «Старт» в боте…</p>
+  <script>
+    (() => {
+      // После перехода к боту спрашиваем сервис, пока чат не подключится (не дольше 10 минут), и сразу — при возврате на вкладку
+      let until = 0, timer;
+      async function check() {
+        clearTimeout(timer);
+        try {
+          const r = await fetch("/account/telegram/wait", { cache: "no-store" });
+          if (r.ok && (await r.json()).linked) return location.reload();
+        } catch {}
+        if (Date.now() < until) timer = setTimeout(check, 3000);
+      }
+      document.querySelectorAll("[data-tg]").forEach(a => a.addEventListener("click", () => {
+        until = Date.now() + 600000;
+        document.getElementById("tg-wait").hidden = false;
+        timer = setTimeout(check, 3000);
+      }));
+      addEventListener("focus", () => { if (Date.now() < until) check(); });
+    })();
+  </script>
   {% endif %}
 </div>
 {% endblock %}

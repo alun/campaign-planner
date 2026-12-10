@@ -64,9 +64,12 @@ def test_connect_and_notify(bot, monkeypatch):
         page = c.get("/account").text
         code = page.split("?start=")[1].split('"')[0]
         assert c.get("/account").text.count(code) == 2 and "tg1" in page
-        assert c.post("/account/telegram/check").status_code == 400
+        assert c.get("/account/telegram/wait").json() == {"linked": False}
+        assert "Проверить подключение" not in page
         bot["updates"] = [{"message": {"text": f"/start {code}", "chat": {"id": 42, "type": "private", "username": "anna"}}}]
-        assert "Подключён <b>anna" in c.post("/account/telegram/check").text
+        assert c.get("/account/telegram/wait").json() == {"linked": True}
+        assert "Подключён <b>anna" in c.get("/account").text
+        assert c.get("/account/telegram/wait").json() == {"linked": True} and len(bot["sent"]) == 1
         assert bot["sent"][0][0] == 42
 
         async def switch(*a):

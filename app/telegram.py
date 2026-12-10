@@ -1,6 +1,7 @@
 """Telegram: подключение чата через бота и сообщения о действиях с кампанией. Без TELEGRAM_BOT_TOKEN выключено.
 
-Вебхук не нужен: владелец открывает бота по ссылке с кодом, нажимает «Старт», и сервис находит код в последних сообщениях.
+Вебхук не нужен: владелец открывает бота по ссылке с кодом и нажимает «Старт». Страница настроек тем временем
+спрашивает сервис, и он находит код в последних сообщениях бота.
 """
 
 import logging
@@ -8,13 +9,13 @@ import secrets
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import delete, select
 
 from app.config import settings
 from app.db import TelegramLink, get_session
 from app.errors import UserError
-from app.web import current_user, error_page
+from app.web import current_user
 
 log = logging.getLogger("shoutout.telegram")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # пишет в журнал адрес запроса, а в нём токен бота
@@ -98,27 +99,30 @@ async def admin(text: str, buttons: list[tuple[str, str]] = ()) -> bool:
     return False
 
 
-@router.post("/account/telegram/check")
-async def check(request: Request):
+@router.get("/account/telegram/wait")
+async def wait(request: Request):
+    """Страница настроек спрашивает раз в несколько секунд, пока владелец жмёт «Старт» в боте: кнопка «Проверить» не нужна."""
     user = current_user(request)
     if not user:
-        return RedirectResponse("/", status_code=303)
+        return JSONResponse({"linked": False}, status_code=401)
+    if link(user.id):
+        return {"linked": True}
     code = request.session.get("telegram_code")
     if not settings.telegram_bot_token or not code:
-        return RedirectResponse("/account", status_code=303)
+        return {"linked": False}
     try:
         chat = find(await call("getUpdates", offset=-100, limit=100, allowed_updates=["message"]), code)
-    except UserError as e:
-        return error_page(request, "Telegram не подключён", str(e))
+    except UserError:
+        return {"linked": False}
     if not chat:
-        return error_page(request, "Telegram не подключён", "Откройте бота по ссылке в настройках, нажмите «Старт» и проверьте ещё раз.")
+        return {"linked": False}
     with get_session() as s:
         s.execute(delete(TelegramLink).where(TelegramLink.user_id == user.id))
         s.add(TelegramLink(user_id=user.id, chat_id=chat["id"], name=(chat.get("username") or chat.get("first_name") or "")[:255]))
         s.commit()
     request.session.pop("telegram_code")
     await send(user.id, "Подключено. Сюда будут приходить сообщения о запуске, модерации, паузе и бюджете кампаний.")
-    return RedirectResponse("/account", status_code=303)
+    return {"linked": True}
 
 
 @router.post("/account/telegram/disconnect")
