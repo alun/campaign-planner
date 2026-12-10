@@ -108,7 +108,8 @@ async function session(req, res, url) {
 let busy = false;
 
 createServer(async (req, res) => {
-  if (req.method === "GET" && req.url === "/healthz") return res.end("ok");
+  // busy — Codex ещё дорабатывает реплику (например, web перезапустился или вкладку закрыли посреди ответа)
+  if (req.method === "GET" && req.url === "/healthz") return res.end(JSON.stringify({ ok: true, busy }));
   const url = new URL(req.url, "http://pod");
   if (url.pathname === "/session") {
     if (!authorized(req)) { res.statusCode = 401; return res.end(); }

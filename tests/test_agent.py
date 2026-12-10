@@ -197,6 +197,8 @@ class Pod:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = request.url
+        if url.path == "/healthz":
+            return httpx.Response(200, json={"busy": False})
         if url.path == "/session":
             thread = url.params["thread"]
             if request.method == "PUT":
@@ -367,6 +369,8 @@ def test_turns_of_one_user_queue(on, monkeypatch):
     state = {"now": 0, "max": 0, "turns": 0}
 
     async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/healthz":
+            return httpx.Response(200, json={"busy": False})
         if request.url.path == "/session":
             return httpx.Response(404)
         state["now"] += 1
@@ -410,3 +414,38 @@ def test_service_campaign_numbers_become_links():
     assert out.count('href="https://s/plan/a/campaign"') == 1  # уже ссылка — вторую не ставим
     assert 'href="https://s/plan/b/campaign">46503900</a>' in out and out.count("plan/b") == 2  # и в тексте, и в коде
     assert "99999999</" not in out and "1717284637" in out and "plan/a/campaign\">1717284637" not in out
+
+
+def test_turn_waits_while_pod_finishes_orphaned_turn(on, monkeypatch):
+    """Под дорабатывает реплику, которую web уже не ждёт (перезапуск web): новая реплика ждёт, а не получает «занят»."""
+    busy = [True, True]
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/healthz":
+            return httpx.Response(200, json={"ok": True, "busy": busy.pop(0) if busy else False})
+        if request.url.path == "/session":
+            return httpx.Response(404)
+        seen.append(len(busy))
+        events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ок"}}, {"type": "turn.completed", "usage": {}}]
+        return httpx.Response(200, content="".join(json.dumps(e) + "\n" for e in events).encode())
+    real = httpx.AsyncClient
+    monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(agent, "BUSY_POLL", 0)
+
+    async def ensure(user_id):
+        return "10.0.0.9"
+    monkeypatch.setattr(agent, "ensure", ensure)
+    with TestClient(app):
+        uid = _user("orphan")
+        with get_session() as s:
+            s.merge(AgentPod(user_id=uid, pod=f"agent-{uid}", key_enc=agent.encrypt("k"), created_at=utcnow(), active_at=utcnow()))
+            conv = AgentConversation(user_id=uid, title="р")
+            s.add(conv)
+            s.commit()
+            cid = conv.id
+
+        async def run():
+            return [e async for e in agent.turn(uid, cid, "вопрос")]
+        got = asyncio.run(run())
+    assert [e["type"] for e in got] == ["queued", "message", "done"] and seen == [0]  # реплика ушла, когда под освободился

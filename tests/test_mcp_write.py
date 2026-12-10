@@ -76,6 +76,8 @@ class Pod:
         self.turns, self.propose = [], None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/healthz":
+            return httpx.Response(200, json={"busy": False})
         if request.url.path == "/session":
             return httpx.Response(404)
         self.turns.append(json.loads(request.content))

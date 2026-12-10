@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -191,6 +192,8 @@ BUSY = "ИИ-ассистент ещё отвечает на прошлый во
 QUEUED = "ИИ-ассистент отвечает в другом разговоре — вопрос в очереди и уйдёт сам."
 # реплики одного пользователя идут в его под по очереди: под отвечает на одну за раз (web — один процесс)
 _turns: dict[int, asyncio.Lock] = {}
+BUSY_POLL = 2
+BUSY_WAIT = 660  # дольше предела реплики в поде (TURN_SECONDS = 600): дольше под занят не бывает
 
 
 def pods_on() -> bool:
@@ -573,6 +576,14 @@ async def turn(user_id: int, conv_id: int, message: str | None, prompt: str | No
             yield e
 
 
+async def _busy(c: httpx.AsyncClient, ip: str) -> bool:
+    """Под ещё дорабатывает реплику, которую web уже не ждёт (перезапуск web, закрытая вкладка)."""
+    try:
+        return bool((await c.get(f"http://{ip}:{POD_PORT}/healthz")).json().get("busy"))
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return False
+
+
 async def _turn(user_id: int, conv_id: int, message: str):
     ip = await ensure(user_id)
     with get_session() as s:
@@ -580,6 +591,12 @@ async def _turn(user_id: int, conv_id: int, message: str):
         conv = s.get(AgentConversation, conv_id)
     _touch(user_id)
     async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10)) as c:
+        until, told = time.monotonic() + BUSY_WAIT, False
+        while time.monotonic() < until and await _busy(c, ip):
+            if not told:
+                yield {"type": "queued", "text": QUEUED}
+                told = True
+            await asyncio.sleep(BUSY_POLL)
         thread, prompt = conv.thread_id, message
         if thread and not await _restore(c, ip, key, conv):
             thread, prompt = None, _seed(conv, message)  # файл разговора не восстановить: продолжаем по изложению
