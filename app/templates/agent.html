@@ -224,6 +224,7 @@
             if (e.chart) await chart(e.chart.id);
             setStatus("ИИ-ассистент думает…");
           } else if (e.type === "message") { clearStatus(); add("msg agent", e.html); setStatus("ИИ-ассистент думает…"); }
+          else if (e.type === "queued") setStatus(e.text);
           else if (e.type === "note") add("note", undefined, e.text);
           else if (e.type === "proposal") proposal(e.html);
           else if (e.type === "error") { clearStatus(); add("note warn", undefined, e.message); }

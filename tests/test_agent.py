@@ -357,3 +357,44 @@ def test_budget_battery(on, monkeypatch):
         lines = [json.loads(x) for x in c.post("/agent/turn", json={"message": "ещё"}).text.splitlines()]
         assert lines[0] == {"type": "error", "message": agent.LIMIT_OVER} and lines[1]["type"] == "budget"
         assert not called and agent.conversations(uid)[0].title == "t"  # под не будим, разговор не создаём
+
+
+def test_turns_of_one_user_queue(on, monkeypatch):
+    """Две реплики одного пользователя в разных разговорах: вторая ждёт очереди, под ни разу не получает две сразу."""
+    state = {"now": 0, "max": 0, "turns": 0}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/session":
+            return httpx.Response(404)
+        state["now"] += 1
+        state["max"] = max(state["max"], state["now"])
+        await asyncio.sleep(0.05)
+        state["now"] -= 1
+        state["turns"] += 1
+        events = [{"type": "item.completed", "item": {"type": "agent_message", "text": "ок"}}, {"type": "turn.completed", "usage": {}}]
+        return httpx.Response(200, content="".join(json.dumps(e) + "\n" for e in events).encode())
+    real = httpx.AsyncClient
+    monkeypatch.setattr(agent.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+
+    async def ensure(user_id):
+        return "10.0.0.9"
+    monkeypatch.setattr(agent, "ensure", ensure)
+    with TestClient(app):
+        uid = _user("queue")
+        with get_session() as s:
+            s.merge(AgentPod(user_id=uid, pod=f"agent-{uid}", key_enc=agent.encrypt("k"), created_at=utcnow(), active_at=utcnow()))
+            convs = [AgentConversation(user_id=uid, title=f"р{i}") for i in range(2)]
+            s.add_all(convs)
+            s.commit()
+            ids = [c.id for c in convs]
+
+        async def run(conv_id, text):
+            return [e async for e in agent.turn(uid, conv_id, text)]
+
+        async def both():
+            return await asyncio.gather(run(ids[0], "первый"), run(ids[1], "второй"))
+        first, second = asyncio.run(both())
+    assert state == {"now": 0, "max": 1, "turns": 2}
+    assert [e["type"] for e in first] == ["message", "done"]
+    assert [e["type"] for e in second] == ["queued", "message", "done"] and second[0]["text"] == agent.QUEUED
+    assert [m.role for m in agent.messages(ids[1])] == ["user", "agent"]  # реплика в ленте сразу, ещё до очереди

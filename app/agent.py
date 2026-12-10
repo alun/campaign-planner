@@ -188,6 +188,9 @@ LABEL = "app=shoutout-agent"
 READY_SECONDS = 120
 POD_PORT = 8080
 BUSY = "ИИ-ассистент ещё отвечает на прошлый вопрос. Дождитесь ответа."
+QUEUED = "ИИ-ассистент отвечает в другом разговоре — вопрос в очереди и уйдёт сам."
+# реплики одного пользователя идут в его под по очереди: под отвечает на одну за раз (web — один процесс)
+_turns: dict[int, asyncio.Lock] = {}
 
 
 def pods_on() -> bool:
@@ -545,14 +548,22 @@ def event(e: dict) -> dict | None:
 async def turn(user_id: int, conv_id: int, message: str | None, prompt: str | None = None):
     """Реплика владельца в разговоре → события ответа агента. Всё, что видно в чате, пишется в ленту разговора.
     message — что видно в ленте (None — реплики нет: сервис сам сообщает агенту итог правки), prompt — что получит Codex."""
+    if message is not None:
+        _add(conv_id, "user", message)
+    lock = _turns.setdefault(user_id, asyncio.Lock())
+    if lock.locked():
+        yield {"type": "queued", "text": QUEUED}
+    async with lock:
+        async for e in _turn(user_id, conv_id, prompt or message):
+            yield e
+
+
+async def _turn(user_id: int, conv_id: int, message: str):
     ip = await ensure(user_id)
     with get_session() as s:
         key = decrypt(s.get(AgentPod, user_id).key_enc)
         conv = s.get(AgentConversation, conv_id)
-    if message is not None:
-        _add(conv_id, "user", message)
     _touch(user_id)
-    message = prompt or message
     async with httpx.AsyncClient(timeout=httpx.Timeout(None, connect=10)) as c:
         thread, prompt = conv.thread_id, message
         if thread and not await _restore(c, ip, key, conv):
