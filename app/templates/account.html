@@ -222,11 +222,19 @@
     Ключ действует 30 дней; новый ключ отменяет прежний.</p>
   {% if agent.key %}
   <p class="ok">Ключ выпущен. Скопируйте его сейчас: больше сервис его не покажет.</p>
-  <pre class="key">{{ agent.key }}</pre>
+  <pre class="key" id="agent-key">{{ agent.key }}</pre>
+  <p class="actions"><button class="btn btn-ya-plain" type="button" data-copy="agent-key">Скопировать ключ</button></p>
   <p class="muted">Codex, <code>~/.codex/config.toml</code> (ключ — в переменной окружения <code>SHOUTOUT_KEY</code>):</p>
-  <pre class="key">[mcp_servers.shoutout]
+  <pre class="key" id="agent-codex">[mcp_servers.shoutout]
 url = "{{ agent.url }}"
 bearer_token_env_var = "SHOUTOUT_KEY"</pre>
+  <p class="actions"><button class="btn btn-link" type="button" data-copy="agent-codex">Скопировать настройки</button></p>
+  <script>
+    document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent.trim());
+      const was = b.textContent; b.textContent = "Скопировано ✓"; setTimeout(() => b.textContent = was, 2000);
+    }));
+  </script>
   <p class="muted">Claude Code: <code>claude mcp add --transport http shoutout {{ agent.url }} --header "Authorization: Bearer $SHOUTOUT_KEY"</code></p>
   {% elif agent.active %}
   <p class="ok">✓ Ключ действует до {{ agent.active.expires_at.strftime("%d.%m.%Y") }}</p>

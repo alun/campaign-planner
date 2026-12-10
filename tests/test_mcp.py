@@ -190,7 +190,7 @@ def test_key_on_account_page(on, monkeypatch):
         _login(c, uid)
         assert "Выпустить ключ" in c.get("/account").text
         page = c.post("/agent/key").text
-        key = page.split('<pre class="key">')[1].split("<")[0]
+        key = page.split('<pre class="key" id="agent-key">')[1].split("<")[0]
         assert key.startswith("shk_") and "bearer_token_env_var" in page
         assert _rpc(c, key, "ping").status_code == 200
         page = c.get("/account").text
