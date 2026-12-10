@@ -169,6 +169,11 @@ def test_codex_events():
     assert agent.event({"type": "turn.started"}) is None
 
 
+def test_markdown_lists_after_text():
+    out = agent.md("Подключены:\n- **Директ:** a\n- **VK:** b\n\nИтог:\n| A | B |\n|---|---|\n| 1 | 2 |\n1. раз\n2. два")
+    assert out.count("<li>") == 4 and "<ul>" in out and "<ol>" in out and "<table>" in out
+
+
 def test_markdown_is_safe():
     out = agent.md("**Итог**\n\n| Кабинет | ₽ |\n|---|---:|\n| Директ | 100 |\n\n<script>x</script> "
                    "[плохо](javascript:alert(1)) [график](https://qa/agent/chart/1)")

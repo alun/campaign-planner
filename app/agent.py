@@ -317,6 +317,9 @@ COMPACTED = "Агент сократил старую часть разгово�
 def md(text: str) -> str:
     """Markdown ответа агента → HTML. Свой HTML модели не пропускаем: экранируем до разметки; ссылки — только http(s)."""
     text = re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "\u00a0", text)  # 8 830 ₽ не разрывается между разрядами
+    # модель ставит список или таблицу сразу после строки текста; Markdown без пустой строки склеил бы их в абзац
+    text = re.sub(r"(?m)^(?![ \t]*(?:[-*+] |\d+[.)] |\|))(.*\S.*)\n(?=[ \t]*(?:[-*+] |\d+[.)] |\|))", r"\1\n\n", text)
+    text = re.sub(r"(?m)^(\|.*)\n(?=[ \t]*[^|\s])", r"\1\n\n", text)  # и текст сразу после таблицы
     out = markdown.markdown(html.escape(text, quote=False), extensions=["tables", "sane_lists"])
     return re.sub(r'<a href="(?!https?://)[^"]*"', '<a href="#"', out).replace("<a href=", '<a target="_blank" rel="noopener" href=')
 
