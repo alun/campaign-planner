@@ -46,6 +46,19 @@ KEY_FIELDS = {"type", "key", "code", "windowsVirtualKeyCode", "modifiers", "text
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("browser")
+
+
+class HideKey(logging.Filter):
+    """uvicorn пишет адрес WebSocket с параметрами даже без журнала запросов (--no-access-log) — ключ пода вырезаем."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        if "key=" in msg:
+            record.msg, record.args = re.sub(r"key=[^&\s\"']+", "key=***", msg), ()
+        return True
+
+
+logging.getLogger("uvicorn.error").addFilter(HideKey())
 app = FastAPI()
 busy = asyncio.Lock()  # один браузер на весь процесс
 
