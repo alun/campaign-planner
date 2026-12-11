@@ -91,7 +91,7 @@
     const open = async () => {
       if (map) return;
       map = L.map($("[data-geo-canvas]")).setView([55.7558, 37.6173], 11);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: "© OpenStreetMap"}).addTo(map);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
       marker = L.marker(map.getCenter(), {draggable: true}).addTo(map);
       circle = L.circle(map.getCenter(), {radius: km() * 1000, color: "#2688eb", fillOpacity: 0.1}).addTo(map);
       marker.on("dragend", () => { put(marker.getLatLng()); named(marker.getLatLng()); });
