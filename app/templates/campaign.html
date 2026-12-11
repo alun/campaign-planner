@@ -32,5 +32,5 @@
     <button class="btn btn-secondary" type="submit">Сохранить предел в Директе</button></form></details>{% endif %}
 </div>
 {% if events %}<div class="card"><h2>Что происходило</h2><table>
-{% for e in events %}<tr><td>{{ e.created_at.strftime("%d.%m %H:%M") }} UTC</td><td>{{ names.get(e.action) or (names.get(e.action.removesuffix("_failed"), e.action) ~ ": не получилось") }}</td><td>{{ e.result }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% for e in events %}<tr class="ev"><td class="nw">{{ e.created_at.strftime("%d.%m %H:%M") }} UTC</td><td class="nw">{{ names.get(e.action) or (names.get(e.action.removesuffix("_failed"), e.action) ~ ": не получилось") }}</td><td>{{ e.result }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endblock %}
