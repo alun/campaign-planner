@@ -1,8 +1,8 @@
 """Открыть адрес с сохранённой сессией в видимом браузере — для ручной проверки, что сессия открывает (Т-1/Т-2).
 
-    uv run --project poc/remote_browser python poc/remote_browser/open_session.py [URL] [файл.enc]
+    uv run --project browser python browser/open_session.py [URL] [файл.enc]
 
-URL по умолчанию — Яндекс ID (`https://id.yandex.ru/`), файл — самый свежий в private/poc-sessions/.
+URL по умолчанию — Яндекс ID (`https://id.yandex.ru/`), файл — самый свежий в private/browser-sessions/.
 Браузер остаётся открытым, пока не нажать Enter в терминале. Ничего не нажимает и не сохраняет.
 TOKEN_ENCRYPTION_KEY берётся из окружения. Это инструмент проверки, а не часть продукта.
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from playwright.async_api import async_playwright
 
-SESSION_DIR = Path("private/poc-sessions")
+SESSION_DIR = Path("private/browser-sessions")
 
 
 def latest_session() -> Path:

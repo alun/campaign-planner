@@ -4,3 +4,6 @@
 !app/
 app/**/__pycache__
 !agent/
+!browser/pyproject.toml
+!browser/uv.lock
+!browser/server.py

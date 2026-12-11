@@ -696,7 +696,7 @@ wheels = [
 ]
 
 [[package]]
-name = "remote-browser-poc"
+name = "shoutout-browser"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

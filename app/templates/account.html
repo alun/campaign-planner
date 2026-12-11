@@ -82,7 +82,7 @@
   let win = null, timer = null;
   bLogin.onclick = () => {
     const url = '/yandex/login';
-    win = window.open(url, 'poc-login', 'width=460,height=760');
+    win = window.open(url, 'yandex-login', 'width=460,height=760');
     if (!win) { location.href = url; return; }
     clearInterval(timer);
     timer = setInterval(async () => {

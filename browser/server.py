@@ -1,10 +1,10 @@
-"""Проверка концепции Т-1: вход в Яндекс через трансляцию браузера (specs/remote-browser.md).
+"""Под удалённого браузера: вход в Яндекс по QR, выход и браузерный фолбэк «региона на карте» (docs/remote-browser.md).
 
 Chromium без экрана на сервере, кадры через CDP Page.startScreencast по WebSocket в <canvas>, ввод обратно
 через Input.dispatch*. После входа storage_state шифруется TOKEN_ENCRYPTION_KEY и уходит в сообщении «done» тому, кто
 открыл WebSocket (приложению), — под сессии не хранит: выход и браузерный фолбэк получают сессию в теле запроса.
 Так у каждого владельца своя сессия и под не может перепутать их. Куки, адреса страниц и содержимое сессии в журнал не
-пишутся. POC_SESSION_DIR (только для локальной отладки) — дополнительно положить копию в файл.
+пишутся. BROWSER_SESSION_DIR (только для локальной отладки) — дополнительно положить копию в файл.
 
 Режим по умолчанию — QR (mode=qr): сервер сам открывает экран входа по QR-коду, владелец сканирует его приложением
 Яндекса, трансляция и ввод не нужны. Полный интерактивный вход (мышь и клавиатура) — mode=full, запасной вариант.
@@ -29,23 +29,23 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, PlainTextResponse
 from playwright.async_api import BrowserContext, CDPSession, Page, async_playwright
 
-POC_KEY = os.environ["POC_KEY"]
+BROWSER_KEY = os.environ["BROWSER_KEY"]
 FERNET = Fernet(os.environ["TOKEN_ENCRYPTION_KEY"].encode())
-SESSION_DIR = Path(os.environ["POC_SESSION_DIR"]) if os.environ.get("POC_SESSION_DIR") else None  # копия для отладки
+SESSION_DIR = Path(os.environ["BROWSER_SESSION_DIR"]) if os.environ.get("BROWSER_SESSION_DIR") else None  # копия для отладки
 START_URL = "https://passport.yandex.ru/auth?retpath=https://direct.yandex.ru/"
 LOGIN_TIMEOUT = 600  # секунд без входа — браузер закрывается
 MAX_FPS = 15
 JPEG_QUALITY = 60
 SETTLE_AFTER_LOGIN = 15  # секунд ждём перехода в Директ после появления Директа
 # Разведка «регион на карте» (Т-5, только чтение): id тестовой кампании и группы, если известны
-RECON_CAMPAIGN = os.environ.get("POC_RECON_CAMPAIGN", "")
-RECON_GROUP = os.environ.get("POC_RECON_GROUP", "")
+RECON_CAMPAIGN = os.environ.get("BROWSER_RECON_CAMPAIGN", "")
+RECON_GROUP = os.environ.get("BROWSER_RECON_GROUP", "")
 
 MOUSE_FIELDS = {"type", "x", "y", "button", "buttons", "clickCount", "deltaX", "deltaY", "modifiers"}
 KEY_FIELDS = {"type", "key", "code", "windowsVirtualKeyCode", "modifiers", "text", "unmodifiedText", "commands"}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("poc")
+log = logging.getLogger("browser")
 app = FastAPI()
 busy = asyncio.Lock()  # один браузер на весь процесс
 
@@ -67,7 +67,7 @@ def session_context_args(browser) -> dict:
 
 
 def key_ok(key: str | None) -> bool:
-    return bool(key) and hmac.compare_digest(key, POC_KEY)
+    return bool(key) and hmac.compare_digest(key, BROWSER_KEY)
 
 
 def browser_rss_mb() -> float:
@@ -333,12 +333,12 @@ class LoginSession:
                 await browser.close()
 
 
-@app.get("/poc/healthz", response_class=PlainTextResponse)
+@app.get("/healthz", response_class=PlainTextResponse)
 async def healthz():
     return "ok"
 
 
-@app.post("/poc/logout")
+@app.post("/logout")
 async def session_logout(payload: dict, key: str | None = None):
     """Выйти на стороне Яндекса с сессией из тела запроса. Под ничего не хранит, стирать нечего."""
     if not key_ok(key):
@@ -424,7 +424,7 @@ async def apply_geo(state: dict, campaign_id: str, group_ids: list[str], segment
     return results
 
 
-@app.post("/poc/geo/apply")
+@app.post("/geo/apply")
 async def geo_apply(payload: dict, key: str | None = None):
     if not key_ok(key):
         return JSONResponse({"error": "not found"}, status_code=404)
@@ -448,7 +448,7 @@ async def geo_apply(payload: dict, key: str | None = None):
             return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.websocket("/poc/ws")
+@app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket, key: str | None = None):
     if not key_ok(key):
         await ws.close(code=4403)

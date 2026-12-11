@@ -1,6 +1,6 @@
 """Т-2: жива ли сохранённая сессия. Открывает список кампаний Директа в новом контексте с этой сессией.
 
-    uv run --project poc/remote_browser python poc/remote_browser/check_session.py private/poc-sessions/<файл>.enc
+    uv run --project browser python browser/check_session.py private/browser-sessions/<файл>.enc
 
 Печатает время, исходящий IP, итог («вошли», «вошли, Директ не подключён» или «просит вход») и адрес без параметров. Скриншот кладёт рядом с сессией.
 Куки и содержимое сессии не печатает. TOKEN_ENCRYPTION_KEY берётся из окружения.

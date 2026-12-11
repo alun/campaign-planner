@@ -1,6 +1,6 @@
 """Удалённый браузер: сессия Яндекса хранится в БД, под-воркер её получает на время задачи.
 
-Браузер владельца к поду не ходит и ключа пода (`POC_KEY`) не знает: страницы входа и карты отдаёт приложение под обычным
+Браузер владельца к поду не ходит и ключа пода (`BROWSER_KEY`) не знает: страницы входа и карты отдаёт приложение под обычным
 входом в сервис, а к поду обращается сервер — по внутреннему адресу кластера, снаружи под не опубликован. Живой экран
 входа по QR приложение пробрасывает в под через свой WebSocket.
 
@@ -39,7 +39,7 @@ def enabled() -> bool:
 
 
 def _url(path: str) -> str:
-    return f"{settings.poc_url}{path}"
+    return f"{settings.browser_url}{path}"
 
 
 def save_session(account_id: int, enc: str) -> bool:
@@ -54,15 +54,15 @@ def save_session(account_id: int, enc: str) -> bool:
     return True
 
 
-async def logout_on_poc(enc: str | None) -> bool:
+async def logout_on_browser(enc: str | None) -> bool:
     """Выйти из Яндекса браузером пода (закрыть сессию на стороне Яндекса). Сессия — в теле запроса, под её не хранит."""
     if not (enabled() and enc):
         return False
     try:
         async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(_url("/poc/logout"), params={"key": settings.remote_browser_key}, json={"enc": enc})
+            r = await c.post(_url("/logout"), params={"key": settings.remote_browser_key}, json={"enc": enc})
     except httpx.HTTPError as e:
-        log.warning("logout_on_poc: под недоступен: %s", type(e).__name__)
+        log.warning("logout_on_browser: под недоступен: %s", type(e).__name__)
         return False
     return r.status_code == 200
 
@@ -125,7 +125,7 @@ async def logout(request: Request):
     if not acc:
         return JSONResponse({"error": "no auth"}, status_code=403)
     if acc.browser_session_enc:
-        await logout_on_poc(acc.browser_session_enc)  # не вышло на стороне Яндекса — сессию всё равно забываем
+        await logout_on_browser(acc.browser_session_enc)  # не вышло на стороне Яндекса — сессию всё равно забываем
     with get_session() as s:
         row = s.get(AdAccount, acc.id)
         row.browser_session_enc = None
@@ -142,7 +142,7 @@ async def login_ws(ws: WebSocket):
         await ws.close(code=4403)
         return
     await ws.accept()
-    url = settings.poc_url.replace("http", "ws", 1) + "/poc/ws?key=" + settings.remote_browser_key
+    url = settings.browser_url.replace("http", "ws", 1) + "/ws?key=" + settings.remote_browser_key
     try:
         async with websockets.connect(url, max_size=None, open_timeout=15) as pod:
             async def to_owner():

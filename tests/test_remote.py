@@ -53,8 +53,8 @@ def pod(monkeypatch):
         return True
 
     monkeypatch.setattr(remote, "settings", dataclasses.replace(
-        remote.settings, remote_browser=True, remote_browser_key=KEY, poc_url=f"http://127.0.0.1:{port}"))
-    monkeypatch.setattr(remote, "logout_on_poc", logout)
+        remote.settings, remote_browser=True, remote_browser_key=KEY, browser_url=f"http://127.0.0.1:{port}"))
+    monkeypatch.setattr(remote, "logout_on_browser", logout)
     yield seen
     loop.call_soon_threadsafe(server.close)
     loop.call_soon_threadsafe(loop.stop)
@@ -89,7 +89,7 @@ def test_key_never_reaches_browser(pod, monkeypatch):
         assert 'id="rb-card"' in page and KEY not in page
         for path in ("/yandex/login", "/yandex/login?mode=full", "/geo/map"):
             r = c.get(path)
-            assert r.status_code == 200 and KEY not in r.text and "/poc/" not in r.text
+            assert r.status_code == 200 and KEY not in r.text and "/ws?key" not in r.text
 
 
 def test_pages_need_login(pod):
@@ -124,7 +124,7 @@ def test_login_screen_is_proxied_with_server_side_key(pod):
             assert json.loads(ws.receive_text())["t"] == "resize"
             ws.send_text(json.dumps({"t": "finish"}))
             assert json.loads(ws.receive_text()) == {"t": "done"}  # сессия в браузер владельца не уходит
-    assert pod["keys"] == [f"/poc/ws?key={KEY}"]
+    assert pod["keys"] == [f"/ws?key={KEY}"]
     with get_session() as s:
         assert s.get(AdAccount, _account_id(uid)).browser_session_enc == "pod-enc"
 
@@ -172,7 +172,7 @@ def test_browser_fallback_sends_owner_session(monkeypatch):
     monkeypatch.setattr(remote, "settings", dataclasses.replace(remote.settings, remote_browser=True, remote_browser_key=KEY))
     monkeypatch.setattr(jobs.httpx, "AsyncClient", Client)
     asyncio.run(jobs._geo_browser("owner-enc", {"campaign_id": "1", "group_ids": ["2"], "segments": [{"lat": 1}]}))
-    assert sent["url"].endswith("/poc/geo/apply") and sent["json"]["enc"] == "owner-enc"
+    assert sent["url"].endswith("/geo/apply") and sent["json"]["enc"] == "owner-enc"
 
 
 def test_login_screen_refuses_strangers(pod):

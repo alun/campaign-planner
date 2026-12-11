@@ -118,7 +118,7 @@ async def _geo_browser(session_enc: str, p: dict) -> None:
     if not remote.enabled():
         raise RuntimeError("удалённый браузер выключен")
     async with httpx.AsyncClient(timeout=280) as c:
-        r = await c.post(f"{settings.poc_url}/poc/geo/apply", params={"key": settings.remote_browser_key},
+        r = await c.post(f"{settings.browser_url}/geo/apply", params={"key": settings.remote_browser_key},
                          json={"enc": session_enc, "campaign_id": p["campaign_id"], "group_ids": p["group_ids"],
                                "segments": p["segments"]})
         r.raise_for_status()
