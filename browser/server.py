@@ -226,6 +226,14 @@ class LoginSession:
 
     # --- QR-вход и разведка ---
 
+    async def dismiss_cookies(self):
+        """Баннер cookies (у IP вне России — на английском) перекрывает кнопку «QR-код»: принимаем только необходимые."""
+        try:
+            btn = self.page.get_by_role("button", name=re.compile(r"essential|необходим", re.I))
+            await btn.first.click(timeout=5000)
+        except Exception:
+            pass  # баннера нет
+
     async def goto_qr(self):
         """Открыть экран входа по QR-коду. Если не вышло — остаётся обычный экран, вход через mode=full."""
         await self.status("Открываем вход по QR-коду…")
@@ -233,6 +241,7 @@ class LoginSession:
             await self.page.wait_for_load_state("domcontentloaded")
         except Exception:
             pass
+        await self.dismiss_cookies()
         for _ in range(6):
             try:
                 qr = self.page.get_by_role("button", name=re.compile("QR", re.I))
